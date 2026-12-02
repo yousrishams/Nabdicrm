@@ -994,7 +994,7 @@ async function runReport() {
     }
     if (type.id === 'pipe') {
       const today = cairoDate();
-      html = repPipe(await loadAllClients(), dept, empId, Math.max(1, +$('repStale').value || 7));
+      html = repPipe(await loadPipeClients(), dept, empId, Math.max(1, +$('repStale').value || 7));
       const emp = state.employees.find(e => e.id === empId);
       RP.last = { type, from: today, to: today, scope: emp ? emp.name : (dept || 'جميع الأقسام') };
       $('repDoc').innerHTML = repWrap(type.t, today, today, RP.last.scope, html);
@@ -1197,7 +1197,7 @@ function repConv(r, rAll, pr) {
   return sum + kp + convFunnelSec(cv, pcv, 'قمع التحويل') + outSec + empSec + citySec + entSec + listSec;
 }
 // ---------- تقرير خط المبيعات الحالي ----------
-async function loadAllClients() {
+async function loadPipeClients() {
   if (accessOf(state.me) === 'employee') return liveClients();
   const hit = D.cache.get('allClients');
   if (hit && Date.now() - hit.at < 300000) return hit.list;
@@ -1222,7 +1222,7 @@ function repPipe(all, dept, empSel, staleDays) {
   const hot = list.filter(x => x.g.k === 'hot'), won = list.filter(x => x.g.k === 'won');
   const stale = hot.filter(x => x.idle == null || x.idle >= staleDays);
   const avgIdle = hot.length ? Math.round(hot.reduce((s, x) => s + (x.idle || 0), 0) / hot.length) : 0;
-  const kp = `<div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('إجمالي العملاء', fmt(list.length))}${rk('في التواصل الأولي', fmt(list.length - hot.length - won.length))}${rk('في خط المبيعات النشط', fmt(hot.length), '<em>من «عميل مهتم» حتى قبل التوقيع</em>')}${rk('متعاقدون', fmt(won.length))}${rk('عملاء راكدون', `<span style="color:${stale.length ? '#dc2626' : 'inherit'}">${fmt(stale.length)}</span>`, `<em>بدون إجراء منذ ${staleDays} أيام أو أكثر</em>`)}${rk('نسبة الركود', convRate(stale.length, hot.length) + '%', '<em>من خط المبيعات النشط</em>')}${rk('متوسط أيام آخر إجراء', avgIdle + ' يوم', '<em>للعملاء في خط المبيعات</em>')}</div></div>`;
+  const kp = `<div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('إجمالي العملاء', fmt(list.length))}${rk('في التواصل الأولي', fmt(list.length - hot.length - won.length))}${rk('في خط المبيعات النشط', fmt(hot.length), '<em>من «عميل مهتم» حتى قبل التوقيع</em>')}${rk('متعاقدون', fmt(won.length))}${rk('عملاء راكدون', `<em style="display:inline;font-size:20px;font-weight:800;color:${stale.length ? '#dc2626' : 'inherit'}">${fmt(stale.length)}</em>`, `<em>بدون إجراء منذ ${staleDays} أيام أو أكثر</em>`)}${rk('نسبة الركود', convRate(stale.length, hot.length) + '%', '<em>من خط المبيعات النشط</em>')}${rk('متوسط أيام آخر إجراء', avgIdle + ' يوم', '<em>للعملاء في خط المبيعات</em>')}</div></div>`;
   const sum = `<div class="rsec"><h3>الملخص التنفيذي</h3><div class="rnote">يوجد حاليًا <b>${fmt(list.length)}</b> عميلًا، منهم <b>${fmt(hot.length)}</b> في خط المبيعات النشط و<b>${fmt(won.length)}</b> متعاقدًا. ${stale.length ? `يحتاج <b style="color:#dc2626">${fmt(stale.length)}</b> عميلًا من خط المبيعات إلى متابعة عاجلة، إذ لم يُسجَّل عليهم أي إجراء منذ ${staleDays} أيام أو أكثر.` : 'جميع عملاء خط المبيعات تمت متابعتهم مؤخرًا.'}</div></div>`;
   const byStage = STAGES.map((s, i) => { const xs = list.filter(x => x.i === i); return { s, i, n: xs.length, st: xs.filter(x => x.g.k === 'hot' && (x.idle == null || x.idle >= staleDays)).length }; });
   const max = Math.max(1, ...byStage.map(x => x.n));
@@ -1238,7 +1238,6 @@ function repPipe(all, dept, empSel, staleDays) {
 }
 
 // ---------- المقارنة الشهرية ----------
-const monthName = m => new Intl.DateTimeFormat('ar-EG', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + '-15T12:00:00Z'));
 function monthsChart(rs, series) {
   const W = 640, H = 230, pl = 34, pb = 30, pt = 12, n = rs.length;
   const max = Math.max(4, ...rs.flatMap(r => series.map(s => s.v(r))));
@@ -1961,7 +1960,7 @@ function kpiDetailHtml(r, L) {
   return `<table class="rtbl"><thead><tr><th class="l">المعيار</th><th>الوزن</th><th>المحقق</th><th>المستهدف</th><th>نسبة التحقيق</th><th>الدرجة</th></tr></thead><tbody>${KPI_DEF.map(d => `<tr><td class="l">${d.l}</td><td>${kw(d)}%</td><td>${d.t ? r.v[d.k] : d.k === 'commit' ? (r.v.commitReq ? `${r.v.commitOk} من ${r.v.commitReq}` : '—') : d.k === 'disc' ? `${r.v.disc ?? '—'}%${r.v.discManual ? ' (يدوي)' : ` (${r.v.daysP} من ${r.v.wd} يوم)`}` : (r.v.quality == null ? 'لم يُقيَّم' : r.v.quality + '%')}</td><td>${d.t ? r.sc[d.k + 'T'] : '100%'}</td><td>${r.sc[d.k + 'R']}%</td><td><b>${r.sc[d.k]}</b></td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td><td>100%</td><td></td><td></td><td></td><td>${r.total}</td></tr></tbody></table>`;
 }
 const MEDAL = ['🥇', '🥈', '🥉'];
-const monthName = m => new Intl.DateTimeFormat('ar-EG', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + '-15T12:00:00Z'));
+const monthName = m => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + '-15T12:00:00Z'));
 function renderKpi() {
   const L = KP.last; if (!L) return;
   $('kpiNote').textContent = `${monthName(L.m)} — أيام العمل المحتسبة: ${L.wdNow} من ${L.wdAll}${L.factor < 1 ? ' (المستهدف محسوب بنسبة الأيام المنقضية)' : ''}`;

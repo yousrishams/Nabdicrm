@@ -1,6 +1,7 @@
 // اختبار تقرير التحويل: العميل المهتم يفضل محسوب حتى لو اتعمل بعده إجراء
 const fs = require('fs'), vm = require('vm'), assert = require('assert'), path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '../v2/app.js'), 'utf8');
+{ const f = require('os').tmpdir() + '/nabdi-app-check.mjs'; fs.writeFileSync(f, src); require('child_process').execFileSync('node', ['--check', f]); }
 const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); assert(i >= 0 && j > i, 'missing ' + a); return src.slice(i, j); };
 const code = [
   cut('const STAGES =', 'const CHANNELS'), cut('const normStage =', 'const digits'),
@@ -36,6 +37,7 @@ console.log('PASS: interested stays counted after later actions; outcomes tracke
 const code2 = [cut('// ---------- تقرير خط المبيعات الحالي', 'function repSupport(')].join('\n');
 const emps = [{ id: 'e1', name: 'أماني' }, { id: 'e2', name: 'ملك' }];
 Object.assign(ctx, { dashEmployees: () => emps, empMatcher: () => (id, n) => emps.find(e => e.id === id || e.name === n) || null, cairoDate: d => (d || new Date()).toISOString().slice(0, 10), D: { cache: new Map() } });
+ctx.monthName = m => m;
 vm.runInContext(code2 + '\nthis.repPipe=repPipe;this.repMonthly=repMonthly;', ctx);
 const now = Date.now(), day = 864e5;
 const clients = [
@@ -46,7 +48,7 @@ const clients = [
   { name: 'X', addedById: 'e2', stage: 'إرسال العقد', updatedAt: now - 9 * day }
 ];
 const ph = ctx.repPipe(clients, '', '', 7);
-assert(/عملاء راكدون<\/span><b><span style="color:#dc2626">2</.test(ph), 'A و X راكدين، B لأ، C متعاقد و D أولي');
+assert(/#dc2626">2<\/em>/.test(ph), 'A و X راكدين، B لأ، C متعاقد و D أولي');
 assert(ph.indexOf('>X<') < ph.indexOf('>A<'), 'الأقرب للتعاقد الأول');
 const mk = (from, to, T, interested, signed) => ({ from, to, T, rows: [{ e: emps[0], n: T.length, interested, signed, daysP: 20 }], k: { n: T.length, calls: 3, na: 1, rate: 75, wa: 2, touched: 4, newC: 1, interested, meetSet: 1, meet: 1, sent: 1, signed } });
 const mh = ctx.repMonthly([mk('2026-10-01', '2026-10-31', T, 3, 0), mk('2026-11-01', '2026-11-30', Tall, 3, 1)]);
