@@ -935,6 +935,8 @@ const REP_TYPES = [
   { id: 'actions', icon: 'fa-list-ol', t: 'سجل الإجراءات التفصيلي', d: 'جميع الإجراءات مع إمكانية التصفية', cat: true },
   { id: 'att', icon: 'fa-user-clock', t: 'تقرير الحضور والانصراف', d: 'أيام وساعات العمل لكل موظف' },
   { id: 'conv', icon: 'fa-filter-circle-dollar', t: 'تقرير التحويل والمبيعات', d: 'نسب تحول العملاء من التواصل إلى الاهتمام ثم التعاقد، ومصير العملاء المهتمين' },
+  { id: 'pipe', icon: 'fa-bars-progress', t: 'تقرير خط المبيعات الحالي', d: 'توزيع كل العملاء على المراحل الآن، والعملاء الراكدون بدون متابعة' },
+  { id: 'monthly', icon: 'fa-chart-column', t: 'المقارنة الشهرية', d: 'نفس المؤشرات لعدة شهور جنبًا إلى جنب لمتابعة تطور الفريق' },
   { id: 'clients', icon: 'fa-user-plus', t: 'تقرير العملاء الجدد', d: 'العملاء المسجلون خلال الفترة' },
   { id: 'support', icon: 'fa-headset', t: 'تقرير الدعم الفني', d: 'الملفات المستلمة والمنجزة والمتأخرة' },
   { id: 'kpi', icon: 'fa-trophy', t: 'تقييم الأداء الشهري', d: 'درجات الموظفين والموظف المثالي (اختر موظفًا أو الكل)' }
@@ -949,6 +951,14 @@ function repPeriod() {
 const fmtDate = ds => { if (!ds) return '—'; const [y, m, d] = ds.split('-'); return `${d}/${m}/${y}`; };
 const fmtTime = ms => ms ? new Intl.DateTimeFormat('ar-EG', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(ms)) : '—';
 const dayName = ds => new Intl.DateTimeFormat('ar-EG', { weekday: 'long', timeZone: 'UTC' }).format(new Date(ds + 'T12:00:00Z'));
+const REP_HINT = { pipe: 'هذا التقرير يعرض وضع العملاء الآن، ولا يعتمد على الفترة المختارة.', monthly: 'تُعرض الشهور المنتهية بشهر تاريخ «إلى» في الفترة المختارة (الشهر الحالي افتراضيًا).' };
+function repTypeUi() {
+  $('repCatWrap').classList.toggle('hidden', RP.type !== 'actions');
+  $('repStaleWrap').classList.toggle('hidden', RP.type !== 'pipe');
+  $('repMonthsWrap').classList.toggle('hidden', RP.type !== 'monthly');
+  $('repHint').textContent = REP_HINT[RP.type] || ''; $('repHint').classList.toggle('hidden', !REP_HINT[RP.type]);
+  $('repRange').classList.toggle('dim', RP.type === 'pipe');
+}
 function setupReports() {
   $('repTypes').innerHTML = REP_TYPES.map(x => `<button class="rtype ${x.id === RP.type ? 'on' : ''}" data-rtype="${x.id}"><i class="fa-solid ${x.icon}"></i><b>${x.t}</b><span>${x.d}</span></button>`).join('');
   const lvl = accessOf(state.me);
@@ -958,7 +968,7 @@ function setupReports() {
   fillEmp();
   $('repCat').innerHTML = '<option value="">جميع الإجراءات</option>' + STAGES.map(s => `<option>${esc(s)}</option>`).join('');
   $('repFrom').value = $('repTo').value = cairoDate();
-  $('repTypes').onclick = e => { const b = e.target.closest('[data-rtype]'); if (!b) return; RP.type = b.dataset.rtype; $('repTypes').querySelectorAll('.rtype').forEach(x => x.classList.toggle('on', x === b)); $('repCatWrap').classList.toggle('hidden', RP.type !== 'actions'); $('repMsg').textContent = ''; };
+  $('repTypes').onclick = e => { const b = e.target.closest('[data-rtype]'); if (!b) return; RP.type = b.dataset.rtype; $('repTypes').querySelectorAll('.rtype').forEach(x => x.classList.toggle('on', x === b)); repTypeUi(); $('repMsg').textContent = ''; };
   $('repRange').onclick = e => { const b = e.target.closest('button[data-r]'); if (!b) return; RP.range = b.dataset.r; $('repRange').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('repCustom').classList.toggle('hidden', RP.range !== 'custom'); };
   $('repDept').onchange = fillEmp;
   $('repRun').onclick = runReport;
@@ -981,6 +991,30 @@ async function runReport() {
       if (!KP.last) throw new Error('تعذّر حساب التقييم');
       if (empId) { if (!KP.last.rows.some(r => r.e.id === empId)) throw new Error('هذا الموظف ليس ضمن فريق خدمة العملاء المشمول بالتقييم'); kpiEmpDetail(empId); } else kpiReport();
       $('repMsg').textContent = ''; return;
+    }
+    if (type.id === 'pipe') {
+      const today = cairoDate();
+      html = repPipe(await loadAllClients(), dept, empId, Math.max(1, +$('repStale').value || 7));
+      const emp = state.employees.find(e => e.id === empId);
+      RP.last = { type, from: today, to: today, scope: emp ? emp.name : (dept || 'جميع الأقسام') };
+      $('repDoc').innerHTML = repWrap(type.t, today, today, RP.last.scope, html);
+      document.querySelector('.repbuilder').classList.add('hidden'); $('repOut').classList.remove('hidden'); $('repMsg').textContent = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' }); return;
+    }
+    if (type.id === 'monthly') {
+      const nM = +$('repMonths').value || 6, endM = to.slice(0, 7);
+      const months = []; for (let i = nM - 1; i >= 0; i--) { const d = new Date(endM + '-15T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - i); months.push(d.toISOString().slice(0, 7)); }
+      const today = cairoDate(), lastDay = m => addDays(addDays(m + '-01', 32).slice(0, 8) + '01', -1);
+      const ranges = months.map(m => [m + '-01', lastDay(m) > today ? today : lastDay(m)]).filter(([f]) => f <= today);
+      $('repMsg').textContent = `جارٍ تحميل بيانات ${ranges.length} شهور…`;
+      const packs = await Promise.all(ranges.map(([f, t]) => loadPack(f, t)));
+      const rs = packs.map((pk, i) => computeDash({ from: ranges[i][0], to: ranges[i][1], ...pk }, dept, empId));
+      html = repMonthly(rs);
+      const emp = state.employees.find(e => e.id === empId);
+      RP.last = { type, from: ranges[0][0], to: ranges[ranges.length - 1][1], scope: emp ? emp.name : (dept || 'جميع الأقسام') };
+      $('repDoc').innerHTML = repWrap(type.t, RP.last.from, RP.last.to, RP.last.scope, html);
+      document.querySelector('.repbuilder').classList.add('hidden'); $('repOut').classList.remove('hidden'); $('repMsg').textContent = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' }); return;
     }
     if (type.id === 'conv') {
       const today = cairoDate(), n = daysBetween(from, to).length;
@@ -1161,6 +1195,85 @@ function repConv(r, rAll, pr) {
   RP.conv = lst;
   const listSec = `<div class="rsec"><h3>قائمة العملاء المهتمين ومتابعتهم (${lst.length})</h3>${lst.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th class="l">الموظف</th><th>تاريخ الاهتمام</th><th>أبعد مرحلة وصل لها</th><th>النتيجة</th><th>آخر إجراء</th><th>المتابعة التالية</th></tr></thead><tbody>${lst.map((x, i) => `<tr><td>${i + 1}</td><td class="l">${esc(x.name)}</td><td dir="ltr">${esc(x.phone)}</td><td>${esc(x.city)}</td><td class="l">${esc(x.agent)}</td><td>${fmtDate(x.intAt)}</td><td>${esc(STAGES[x.now] || '')}</td><td><b style="color:${x.out.c}">${x.out.l}</b></td><td>${esc(ccat(x.nowLast) || '')}<div class="small muted">${fmtDate(x.nowLast?.date)}</div></td><td>${x.nowLast?.nextFollowUpDate ? fmtDate(x.nowLast.nextFollowUpDate) : '<span class="red">لا توجد</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>`;
   return sum + kp + convFunnelSec(cv, pcv, 'قمع التحويل') + outSec + empSec + citySec + entSec + listSec;
+}
+// ---------- تقرير خط المبيعات الحالي ----------
+async function loadAllClients() {
+  if (accessOf(state.me) === 'employee') return liveClients();
+  const hit = D.cache.get('allClients');
+  if (hit && Date.now() - hit.at < 300000) return hit.list;
+  const snap = await getDocs(col('clients')); const list = [];
+  snap.forEach(d => { const c = d.data(); if (!c.deletedAt) list.push({ ...c, id: c.id || d.id, _docId: d.id }); });
+  D.cache.set('allClients', { at: Date.now(), list });
+  return list;
+}
+const PIPE_GROUPS = [
+  { k: 'early', l: 'تواصل أولي', c: '#64748b', from: 0 },
+  { k: 'hot', l: 'خط المبيعات النشط (مهتم حتى قبل التوقيع)', c: '#7c3aed', from: SIDX('عميل مهتم') },
+  { k: 'won', l: 'متعاقدون (توقيع العقد فما بعده)', c: '#16a34a', from: SIDX('توقيع العقد') }
+];
+const pipeGroup = i => [...PIPE_GROUPS].reverse().find(g => i >= g.from);
+const lastTouch = c => Math.max(+c.updatedAt || 0, Date.parse(c.stageUpdatedAt || '') || 0, Date.parse(c.lastActionAt || '') || 0, +c.createdAt || 0);
+function repPipe(all, dept, empSel, staleDays) {
+  RP.sheet = null; RP.rows = null;
+  const emps = dashEmployees(dept), allowed = new Set(emps.map(e => e.id)), match = empMatcher();
+  const now = Date.now(), dayMs = 864e5;
+  const list = all.map(c => { const e = match(c.addedById, c.addedBy); const i = SIDX(normStage(c.stage)); const lt = lastTouch(c); return { c, e, i, g: pipeGroup(i), lt, idle: lt ? Math.floor((now - lt) / dayMs) : null }; })
+    .filter(x => x.e && allowed.has(x.e.id) && (!empSel || x.e.id === empSel));
+  const hot = list.filter(x => x.g.k === 'hot'), won = list.filter(x => x.g.k === 'won');
+  const stale = hot.filter(x => x.idle == null || x.idle >= staleDays);
+  const avgIdle = hot.length ? Math.round(hot.reduce((s, x) => s + (x.idle || 0), 0) / hot.length) : 0;
+  const kp = `<div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('إجمالي العملاء', fmt(list.length))}${rk('في التواصل الأولي', fmt(list.length - hot.length - won.length))}${rk('في خط المبيعات النشط', fmt(hot.length), '<em>من «عميل مهتم» حتى قبل التوقيع</em>')}${rk('متعاقدون', fmt(won.length))}${rk('عملاء راكدون', `<span style="color:${stale.length ? '#dc2626' : 'inherit'}">${fmt(stale.length)}</span>`, `<em>بدون إجراء منذ ${staleDays} أيام أو أكثر</em>`)}${rk('نسبة الركود', convRate(stale.length, hot.length) + '%', '<em>من خط المبيعات النشط</em>')}${rk('متوسط أيام آخر إجراء', avgIdle + ' يوم', '<em>للعملاء في خط المبيعات</em>')}</div></div>`;
+  const sum = `<div class="rsec"><h3>الملخص التنفيذي</h3><div class="rnote">يوجد حاليًا <b>${fmt(list.length)}</b> عميلًا، منهم <b>${fmt(hot.length)}</b> في خط المبيعات النشط و<b>${fmt(won.length)}</b> متعاقدًا. ${stale.length ? `يحتاج <b style="color:#dc2626">${fmt(stale.length)}</b> عميلًا من خط المبيعات إلى متابعة عاجلة، إذ لم يُسجَّل عليهم أي إجراء منذ ${staleDays} أيام أو أكثر.` : 'جميع عملاء خط المبيعات تمت متابعتهم مؤخرًا.'}</div></div>`;
+  const byStage = STAGES.map((s, i) => { const xs = list.filter(x => x.i === i); return { s, i, n: xs.length, st: xs.filter(x => x.g.k === 'hot' && (x.idle == null || x.idle >= staleDays)).length }; });
+  const max = Math.max(1, ...byStage.map(x => x.n));
+  const stageSec = `<div class="rsec"><h3>توزيع العملاء على المراحل الآن</h3><table class="rtbl"><thead><tr><th class="l">المرحلة</th><th>عدد العملاء</th><th>النسبة</th><th class="l" style="width:35%">الحجم</th><th>منهم راكدون</th></tr></thead><tbody>${byStage.map(x => `<tr><td class="l"><b>${esc(x.s)}</b></td><td>${fmt(x.n)}</td><td>${convRate(x.n, list.length)}%</td><td class="l"><div style="height:12px;border-radius:4px;background:${pipeGroup(x.i).c};width:${Math.max(x.n ? 2 : 0, x.n * 100 / max)}%"></div></td><td>${x.st ? `<b class="red">${x.st}</b>` : '—'}</td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td><td>${fmt(list.length)}</td><td>100%</td><td></td><td>${stale.length}</td></tr></tbody></table></div>`;
+  const per = new Map(); list.forEach(x => { const r = per.get(x.e.id) || { e: x.e, t: 0, early: 0, hot: 0, won: 0, st: 0 }; r.t++; r[x.g.k]++; if (x.g.k === 'hot' && (x.idle == null || x.idle >= staleDays)) r.st++; per.set(x.e.id, r); });
+  const pr = [...per.values()].sort((a, b) => b.hot - a.hot || b.won - a.won);
+  const P = pr.reduce((a, r) => ({ t: a.t + r.t, early: a.early + r.early, hot: a.hot + r.hot, won: a.won + r.won, st: a.st + r.st }), { t: 0, early: 0, hot: 0, won: 0, st: 0 });
+  const empSec = pr.length ? `<div class="rsec"><h3>خط المبيعات حسب الموظف</h3><table class="rtbl"><thead><tr><th class="l">الموظف</th><th>إجمالي العملاء</th><th>تواصل أولي</th><th>خط المبيعات النشط</th><th>متعاقدون</th><th>راكدون</th><th>نسبة الركود</th></tr></thead><tbody>${pr.map(r => `<tr><td class="l"><b>${esc(r.e.name)}</b></td><td>${r.t}</td><td>${r.early}</td><td>${r.hot}</td><td>${r.won}</td><td>${r.st ? `<b class="red">${r.st}</b>` : 0}</td><td>${convRate(r.st, r.hot)}%</td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td><td>${P.t}</td><td>${P.early}</td><td>${P.hot}</td><td>${P.won}</td><td>${P.st}</td><td>${convRate(P.st, P.hot)}%</td></tr></tbody></table></div>` : '';
+  const sl = [...stale].sort((a, b) => b.i - a.i || (b.idle ?? 1e9) - (a.idle ?? 1e9));
+  RP.pipe = sl;
+  const staleSec = `<div class="rsec"><h3>العملاء الراكدون — يحتاجون متابعة (${sl.length})</h3><div class="rnote" style="margin-bottom:8px">مرتبون من الأقرب إلى التعاقد، ثم الأطول مدة بدون إجراء.</div>${sl.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th>نوع الجهة</th><th class="l">الموظف</th><th>المرحلة الحالية</th><th>آخر نشاط</th><th>أيام بدون إجراء</th></tr></thead><tbody>${sl.map((x, i) => `<tr><td>${i + 1}</td><td class="l">${esc(x.c.name || '')}</td><td dir="ltr">${esc(x.c.phone || '')}</td><td>${esc(x.c.city || '')}</td><td>${esc(x.c.entityType || '')}</td><td class="l">${esc(x.e.name)}</td><td>${esc(STAGES[x.i])}</td><td>${x.lt ? fmtDate(cairoDate(new Date(x.lt))) : '—'}</td><td><b class="red">${x.idle ?? '—'}</b></td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا يوجد عملاء راكدون 👏</div>'}</div>`;
+  return sum + kp + stageSec + empSec + staleSec;
+}
+
+// ---------- المقارنة الشهرية ----------
+const monthName = m => new Intl.DateTimeFormat('ar-EG', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + '-15T12:00:00Z'));
+function monthsChart(rs, series) {
+  const W = 640, H = 230, pl = 34, pb = 30, pt = 12, n = rs.length;
+  const max = Math.max(4, ...rs.flatMap(r => series.map(s => s.v(r))));
+  const step = Math.ceil(max / 4), top = step * 4, gw = (W - pl - 8) / n, bw = gw * 0.8 / series.length;
+  const y = v => pt + (H - pt - pb) * (1 - v / top);
+  let g = '';
+  for (let i = 0; i <= 4; i++) { const v = step * i; g += `<line x1="${pl}" x2="${W - 4}" y1="${y(v)}" y2="${y(v)}" stroke="#eee9f5"/><text x="${pl - 6}" y="${y(v) + 4}" font-size="10" fill="#8a85a0" text-anchor="end">${v}</text>`; }
+  rs.forEach((r, i) => {
+    series.forEach((s, j) => { const v = s.v(r), x = pl + i * gw + gw * 0.1 + j * bw; g += `<rect x="${x}" y="${y(v)}" width="${Math.max(2, bw - 2)}" height="${H - pb - y(v)}" rx="2" fill="${s.c}"/>${v ? `<text x="${x + bw / 2 - 1}" y="${y(v) - 3}" font-size="9" fill="#555" text-anchor="middle">${v}</text>` : ''}`; });
+    g += `<text x="${pl + i * gw + gw / 2}" y="${H - 10}" font-size="10" fill="#555" text-anchor="middle">${monthName(r.from.slice(0, 7))}</text>`;
+  });
+  const legend = `<div style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap;font-size:11px;margin-top:4px">${series.map(s => `<span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${s.c};margin-left:4px"></i>${s.l}</span>`).join('')}</div>`;
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;display:block;margin:auto;direction:ltr" direction="ltr">${g}</svg>${legend}`;
+}
+function repMonthly(rs) {
+  RP.sheet = null; RP.rows = null;
+  const cvs = rs.map(r => convCompute(r.T).cnt);
+  const M = [
+    ['إجمالي الإجراءات', (r) => r.k.n], ['مكالمات تم الرد عليها', r => r.k.calls], ['مكالمات لم يُرد عليها', r => r.k.na], ['نسبة الرد', r => r.k.rate, '%'], ['رسائل واتساب', r => r.k.wa],
+    ['عملاء تم التواصل معهم', r => r.k.touched], ['عملاء جدد', r => r.k.newC], ['عملاء مهتمون', r => r.k.interested], ['نسبة الاهتمام', (r, i) => convRate(cvs[i].interested, cvs[i].touched), '%'],
+    ['اجتماعات تم الاتفاق عليها', r => r.k.meetSet], ['اجتماعات تمت', r => r.k.meet], ['عقود مُرسلة', r => r.k.sent], ['عقود موقّعة', r => r.k.signed],
+    ['من مهتم إلى تعاقد', (r, i) => convRate(cvs[i].signed, cvs[i].interested), '%'], ['التحويل الكلي', (r, i) => convRate(cvs[i].signed, cvs[i].touched), '%'], ['أيام حضور الفريق', r => r.rows.reduce((s, x) => s + x.daysP, 0)]
+  ];
+  const last = rs.length - 1, cur = rs[last], partial = cur.to < addDays(addDays(cur.from, 32).slice(0, 8) + '01', -1);
+  const chg = (a, b, unit) => { if (b == null) return '—'; if (unit === '%') { const d = Math.round((a - b) * 10) / 10; return `<b style="color:${d >= 0 ? '#16a34a' : '#dc2626'}">${d > 0 ? '▲' : d < 0 ? '▼' : ''} ${Math.abs(d)} نقطة</b>`; } return rdelta(a, b).replace(' عن الفترة السابقة', '') || '—'; };
+  const tbl = `<div class="rsec"><h3>جدول المقارنة</h3><table class="rtbl"><thead><tr><th class="l">المؤشر</th>${rs.map((r, i) => `<th>${monthName(r.from.slice(0, 7))}${i === last && partial ? '<div style="font-size:9px;font-weight:400">(حتى ' + fmtDate(r.to) + ')</div>' : ''}</th>`).join('')}<th>التغير عن الشهر السابق</th><th>المتوسط الشهري</th></tr></thead><tbody>${M.map(([l, f, u = '']) => { const vs = rs.map((r, i) => f(r, i)); const avg = Math.round(vs.reduce((a, b) => a + b, 0) / vs.length * 10) / 10; return `<tr><td class="l"><b>${l}</b></td>${vs.map(v => `<td>${fmt(v)}${u}</td>`).join('')}<td>${chg(vs[last], last ? vs[last - 1] : null, u)}</td><td>${avg}${u}</td></tr>`; }).join('')}</tbody></table>${partial ? `<div class="rnote" style="margin-top:8px">الشهر الأخير لم يكتمل بعد (حتى ${fmtDate(cur.to)})، لذا قد تكون أرقامه أقل من الشهور المكتملة.</div>` : ''}</div>`;
+  const ch1 = `<div class="rsec"><h3>تطور نتائج المبيعات</h3>${monthsChart(rs, [{ l: 'عملاء مهتمون', c: '#d946ef', v: r => r.k.interested }, { l: 'اجتماعات تمت', c: '#7c3aed', v: r => r.k.meet }, { l: 'عقود موقّعة', c: '#16a34a', v: r => r.k.signed }])}</div>`;
+  const ch2 = `<div class="rsec"><h3>تطور حجم النشاط</h3>${monthsChart(rs, [{ l: 'مكالمات تم الرد عليها', c: '#0d9488', v: r => r.k.calls }, { l: 'لم يُرد', c: '#f59e0b', v: r => r.k.na }, { l: 'واتساب', c: '#2563eb', v: r => r.k.wa }])}</div>`;
+  const emps = new Map(); rs.forEach((r, i) => r.rows.forEach(x => { const e = emps.get(x.e.id) || { e: x.e, v: rs.map(() => null) }; e.v[i] = x; emps.set(x.e.id, e); }));
+  const EL = [...emps.values()].filter(e => e.v.some(x => x && x.n));
+  const empTbl = (title, f) => EL.length ? `<div class="rsec"><h3>${title}</h3><table class="rtbl"><thead><tr><th class="l">الموظف</th>${rs.map(r => `<th>${monthName(r.from.slice(0, 7))}</th>`).join('')}<th>الإجمالي</th></tr></thead><tbody>${[...EL].sort((a, b) => b.v.reduce((s, x) => s + (x ? f(x) : 0), 0) - a.v.reduce((s, x) => s + (x ? f(x) : 0), 0)).map(e => `<tr><td class="l"><b>${esc(e.e.name)}</b></td>${e.v.map(x => `<td>${x ? f(x) : '—'}</td>`).join('')}<td><b>${e.v.reduce((s, x) => s + (x ? f(x) : 0), 0)}</b></td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td>${rs.map(r => `<td>${r.rows.reduce((s, x) => s + f(x), 0)}</td>`).join('')}<td>${rs.reduce((s, r) => s + r.rows.reduce((a, x) => a + f(x), 0), 0)}</td></tr></tbody></table></div>` : '';
+  const first = rs[0].k, k = cur.k;
+  const best = [...rs].sort((a, b) => b.k.signed - a.k.signed || b.k.interested - a.k.interested)[0];
+  const note = `<div class="rsec"><h3>الملخص التنفيذي</h3><div class="rnote">خلال <b>${rs.length}</b> شهور، سجّل الفريق <b>${fmt(rs.reduce((s, r) => s + r.k.n, 0))}</b> إجراءً، وأبدى <b>${fmt(rs.reduce((s, r) => s + r.k.interested, 0))}</b> عميلًا اهتمامهم، وتم توقيع <b>${fmt(rs.reduce((s, r) => s + r.k.signed, 0))}</b> عقدًا. ${best.k.signed || best.k.interested ? `أفضل شهر كان <b>${monthName(best.from.slice(0, 7))}</b> بعدد <b>${best.k.signed}</b> عقدًا و<b>${best.k.interested}</b> عميلًا مهتمًا.` : ''} ${rs.length > 1 ? `مقارنةً بـ${monthName(rs[0].from.slice(0, 7))}، ${k.interested >= first.interested ? 'ارتفع' : 'انخفض'} عدد العملاء المهتمين من <b>${first.interested}</b> إلى <b>${k.interested}</b>.` : ''}</div></div>`;
+  return note + tbl + ch1 + ch2 + empTbl('العملاء المهتمون حسب الموظف شهريًا', x => x.interested) + empTbl('العقود الموقّعة حسب الموظف شهريًا', x => x.signed) + empTbl('إجمالي الإجراءات حسب الموظف شهريًا', x => x.n);
 }
 function repSupport(from, to, empId) {
   RP.sheet = null; RP.rows = null;

@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="nabdi-app-version" content="3.4.0">
+<meta name="nabdi-app-version" content="3.5.0">
 <meta name="theme-color" content="#5A3B8B">
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=220">
+<link rel="stylesheet" href="./app.css?v=221">
 </head>
 <body>
 
@@ -53,7 +53,7 @@
       <button data-tab="log" class="tab"><i class="fa-solid fa-clock-rotate-left"></i><span>سجل اليوم</span></button>
       <button data-tab="dash" class="tab agentrep"><i class="fa-solid fa-chart-line"></i><span>تقرير أدائي</span></button>
     </nav>
-    <div class="sidefoot muted small">نبضي CRM · الإصدار 3.4</div>
+    <div class="sidefoot muted small">نبضي CRM · الإصدار 3.5</div>
   </aside>
   <div id="syncBar" class="sync"></div>
 
@@ -91,7 +91,10 @@
         <div class="seg" id="repRange"><button data-r="today">اليوم</button><button data-r="yest">أمس</button><button data-r="7">آخر 7 أيام</button><button data-r="month" class="on">الشهر الحالي</button><button data-r="last">الشهر السابق</button><button data-r="custom">فترة محددة</button></div>
         <div class="frow" style="margin-top:10px"><span id="repCustom" class="frow hidden"><label>من</label><input type="date" id="repFrom"><label>إلى</label><input type="date" id="repTo"></span>
           <label>القسم</label><select id="repDept"></select><label>الموظف</label><select id="repEmp"></select>
-          <span id="repCatWrap" class="frow hidden"><label>نوع الإجراء</label><select id="repCat"></select></span></div>
+          <span id="repCatWrap" class="frow hidden"><label>نوع الإجراء</label><select id="repCat"></select></span>
+          <span id="repStaleWrap" class="frow hidden"><label>يُعد العميل راكدًا بعد</label><input type="number" id="repStale" min="1" max="90" value="7" style="width:70px">يوم بدون إجراء</span>
+          <span id="repMonthsWrap" class="frow hidden"><label>عدد الشهور</label><select id="repMonths"><option value="3">3 شهور</option><option value="6" selected>6 شهور</option><option value="12">12 شهرًا</option></select></span></div>
+        <div class="muted small hidden" id="repHint" style="margin-top:6px"></div>
         <div class="steplbl"><b>3</b> عرض التقرير</div>
         <div class="frow"><button class="btn primary" id="repRun"><i class="fa-solid fa-file-circle-check"></i> عرض التقرير</button><span class="muted small" id="repMsg"></span></div>
       </div>
@@ -444,6 +447,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=220"></script>
+<script type="module" src="./app.js?v=221"></script>
 </body>
 </html>

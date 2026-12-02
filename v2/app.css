@@ -253,3 +253,4 @@ h3 i{color:var(--p2)}
   .filters{border:0;padding:0}
   .frow select,.frow input{border:0;padding:0;min-width:0;appearance:none;font-weight:700}
 }
+.seg.dim{opacity:.45;pointer-events:none}
