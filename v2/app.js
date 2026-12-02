@@ -456,13 +456,13 @@ function renderTeam(data, d) {
   const rows = emps.map(e => {
     const ts = mine(e), a = attOf(e), st = a?.status || 'not_started', m = attMetrics(a);
     const c = cat => ts.filter(t => t.category === cat).length;
-    return { e, ts, st, m, calls: c('مكالمة هاتفية'), na: c('مكالمة لم يتم الرد عليها'), wa: c('إرسال واتساب'), meet: c('عقد اجتماع'), contract: c('إرسال العقد') + c('توقيع العقد') };
+    return { e, ts, st, m, calls: c('مكالمة هاتفية'), na: c('مكالمة لم يتم الرد عليها'), wa: c('إرسال واتساب'), interested: c('عميل مهتم') + c('مهتم'), meet: c('عقد اجتماع'), contract: c('إرسال العقد') + c('توقيع العقد') };
   }).sort((x, y) => y.ts.length - x.ts.length);
   const tot = k => rows.reduce((s, r) => s + (typeof r[k] === 'number' ? r[k] : r[k].length), 0);
   $('teamNote').textContent = `تاريخ ${d} — ${rows.length} موظف — ${tot('ts')} إجراء`;
-  $('teamTable').innerHTML = '<tr><th>الموظف</th><th>الحضور</th><th>ساعات العمل</th><th>الإجراءات</th><th>تم الرد</th><th>لم يتم الرد</th><th>واتساب</th><th>اجتماعات</th><th>عقود</th></tr>' +
-    rows.map(r => `<tr data-emp="${esc(r.e.id)}" style="cursor:pointer"><td><b>${esc(r.e.name)}</b><div class="small muted">${esc(r.e.department || '')} · ${esc(r.e.shift || '')}</div></td><td><span class="st ${r.st}">${ATT_LABEL[r.st]}</span></td><td>${dur(r.m.work)}</td><td><b>${r.ts.length}</b></td><td>${r.calls}</td><td>${r.na}</td><td>${r.wa}</td><td>${r.meet}</td><td>${r.contract}</td></tr>`).join('') +
-    `<tr><th>الإجمالي</th><th></th><th></th><th>${tot('ts')}</th><th>${tot('calls')}</th><th>${tot('na')}</th><th>${tot('wa')}</th><th>${tot('meet')}</th><th>${tot('contract')}</th></tr>`;
+  $('teamTable').innerHTML = '<tr><th>الموظف</th><th>الحضور</th><th>ساعات العمل</th><th>الإجراءات</th><th>تم الرد</th><th>لم يتم الرد</th><th>واتساب</th><th>مهتمون</th><th>اجتماعات</th><th>عقود</th></tr>' +
+    rows.map(r => `<tr data-emp="${esc(r.e.id)}" style="cursor:pointer"><td><b>${esc(r.e.name)}</b><div class="small muted">${esc(r.e.department || '')} · ${esc(r.e.shift || '')}</div></td><td><span class="st ${r.st}">${ATT_LABEL[r.st]}</span></td><td>${dur(r.m.work)}</td><td><b>${r.ts.length}</b></td><td>${r.calls}</td><td>${r.na}</td><td>${r.wa}</td><td>${r.interested}</td><td>${r.meet}</td><td>${r.contract}</td></tr>`).join('') +
+    `<tr><th>الإجمالي</th><th></th><th></th><th>${tot('ts')}</th><th>${tot('calls')}</th><th>${tot('na')}</th><th>${tot('wa')}</th><th>${tot('interested')}</th><th>${tot('meet')}</th><th>${tot('contract')}</th></tr>`;
 }
 
 
@@ -599,13 +599,14 @@ function computeDash(data = D.data, dept = $('dashDept').value, empSel = $('dash
   const C = clients.filter(c => keep(match(c.addedById, c.addedBy)));
   const count = (arr, cat) => arr.filter(t => ccat(t) === cat).length;
   const uniq = (arr, cat) => new Set(arr.filter(t => ccat(t) === cat).map(t => (t.clientId || plain(t.customer)) + '|' + t.date)).size;
+  const uniqC = (arr, cat) => new Set(arr.filter(t => ccat(t) === cat).map(t => t.clientId || plain(t.customer))).size;
   const days = daysBetween(from, to);
   const rows = emps.filter(e => !empSel || e.id === empSel).map(e => {
     const ts = T.filter(t => match(t.agentId, t.agent)?.id === e.id);
     const as = A.filter(r => match(r.employeeId, r.employeeName)?.id === e.id);
     const work = as.reduce((s, r) => s + attMetrics(r).work, 0);
     const calls = count(ts, CAT.call), na = count(ts, CAT.na);
-    return { e, n: ts.length, calls, na, rate: pct(calls, calls + na), wa: count(ts, CAT.wa), meet: uniq(ts, CAT.meet), meetSet: uniq(ts, CAT.meetSet), sent: uniq(ts, CAT.sent), signed: uniq(ts, CAT.signed), newC: C.filter(c => match(c.addedById, c.addedBy)?.id === e.id).length, daysP: as.filter(r => r.checkInAt).length, work, clientsTouched: new Set(ts.map(t => t.clientId || plain(t.customer))).size };
+    return { e, n: ts.length, calls, na, rate: pct(calls, calls + na), wa: count(ts, CAT.wa), interested: uniqC(ts, CAT.interested), meet: uniq(ts, CAT.meet), meetSet: uniq(ts, CAT.meetSet), sent: uniq(ts, CAT.sent), signed: uniq(ts, CAT.signed), newC: C.filter(c => match(c.addedById, c.addedBy)?.id === e.id).length, daysP: as.filter(r => r.checkInAt).length, work, clientsTouched: new Set(ts.map(t => t.clientId || plain(t.customer))).size };
   }).sort((x, y) => y.n - x.n || y.signed - x.signed);
   const byDay = days.map(d => { const ts = T.filter(t => t.date === d); return { d, n: ts.length, calls: count(ts, CAT.call), na: count(ts, CAT.na), wa: count(ts, CAT.wa) }; });
   const funnel = STAGES.map(s => ({ s, n: T.filter(t => normStage(t.category) === s && (LEGACY[t.category] || t.category) === s).length })).filter(x => x.n);
@@ -613,7 +614,7 @@ function computeDash(data = D.data, dept = $('dashDept').value, empSel = $('dash
   const cities = [...cityMap].sort((a, b) => b[1] - a[1]).slice(0, 8);
   const calls = count(T, CAT.call), na = count(T, CAT.na);
   const activeEmps = rows.filter(r => r.n).length;
-  return { from, to, days, T, A, C, match, rows, byDay, funnel, cities, k: { n: T.length, calls, na, rate: pct(calls, calls + na), wa: count(T, CAT.wa), meet: uniq(T, CAT.meet), meetSet: uniq(T, CAT.meetSet), sent: uniq(T, CAT.sent), signed: uniq(T, CAT.signed), newC: C.length, touched: new Set(T.map(t => t.clientId || plain(t.customer))).size, avg: activeEmps ? Math.round(T.length / activeEmps / Math.max(1, days.length) * 10) / 10 : 0, activeEmps } };
+  return { from, to, days, T, A, C, match, rows, byDay, funnel, cities, k: { n: T.length, calls, na, rate: pct(calls, calls + na), wa: count(T, CAT.wa), interested: uniqC(T, CAT.interested), meet: uniq(T, CAT.meet), meetSet: uniq(T, CAT.meetSet), sent: uniq(T, CAT.sent), signed: uniq(T, CAT.signed), newC: C.length, touched: new Set(T.map(t => t.clientId || plain(t.customer))).size, avg: activeEmps ? Math.round(T.length / activeEmps / Math.max(1, days.length) * 10) / 10 : 0, activeEmps } };
 }
 function trendSvg(byDay) {
   const W = 640, H = 220, pl = 34, pb = 26, pt = 10, n = byDay.length;
@@ -650,16 +651,16 @@ function renderDash() {
   $('dashCities').innerHTML = barsHtml(r.cities.map(([l, v]) => ({ l, v })), '#0d9488');
   const tot = f => r.rows.reduce((s, x) => s + x[f], 0);
   const tCalls = tot('calls'), tNa = tot('na');
-  $('dashTable').innerHTML = '<tr><th>الموظف</th><th>أيام الحضور</th><th>ساعات العمل</th><th>الإجراءات</th><th>عملاء تم التواصل معهم</th><th>تم الرد</th><th>لم يتم الرد</th><th>نسبة الرد</th><th>واتساب</th><th>اجتماعات تمت</th><th>عقود مُرسلة</th><th>عقود موقّعة</th><th>عملاء جدد</th></tr>' +
-    r.rows.map((x, i) => `<tr data-emp="${esc(x.e.id)}" style="cursor:pointer"><td><span class="medal ${x.n && i < 3 ? 'm' + (i + 1) : ''}">${i + 1}</span><b>${esc(x.e.name)}</b><div class="small muted">${esc(x.e.department || '')}</div></td><td>${x.daysP}</td><td>${hrsTxt(x.work)}</td><td><b>${fmt(x.n)}</b></td><td>${x.clientsTouched}</td><td>${x.calls}</td><td>${x.na}</td><td><span class="rate ${rateCls(x.rate)}">${x.calls + x.na ? x.rate + '%' : '—'}</span></td><td>${x.wa}</td><td>${x.meet}</td><td>${x.sent}</td><td><b>${x.signed}</b></td><td>${x.newC}</td></tr>`).join('') +
-    `<tr class="tot"><th>الإجمالي</th><th>${tot('daysP')}</th><th>${hrsTxt(tot('work'))}</th><th>${fmt(tot('n'))}</th><th>${k.touched}</th><th>${tCalls}</th><th>${tNa}</th><th>${pct(tCalls, tCalls + tNa)}%</th><th>${tot('wa')}</th><th>${tot('meet')}</th><th>${tot('sent')}</th><th>${tot('signed')}</th><th>${tot('newC')}</th></tr>`;
+  $('dashTable').innerHTML = '<tr><th>الموظف</th><th>أيام الحضور</th><th>ساعات العمل</th><th>الإجراءات</th><th>عملاء تم التواصل معهم</th><th>تم الرد</th><th>لم يتم الرد</th><th>نسبة الرد</th><th>واتساب</th><th>عملاء مهتمون</th><th>اجتماعات محددة</th><th>اجتماعات تمت</th><th>عقود مُرسلة</th><th>عقود موقّعة</th><th>عملاء جدد</th></tr>' +
+    r.rows.map((x, i) => `<tr data-emp="${esc(x.e.id)}" style="cursor:pointer"><td><span class="medal ${x.n && i < 3 ? 'm' + (i + 1) : ''}">${i + 1}</span><b>${esc(x.e.name)}</b><div class="small muted">${esc(x.e.department || '')}</div></td><td>${x.daysP}</td><td>${hrsTxt(x.work)}</td><td><b>${fmt(x.n)}</b></td><td>${x.clientsTouched}</td><td>${x.calls}</td><td>${x.na}</td><td><span class="rate ${rateCls(x.rate)}">${x.calls + x.na ? x.rate + '%' : '—'}</span></td><td>${x.wa}</td><td>${x.interested}</td><td>${x.meetSet}</td><td>${x.meet}</td><td>${x.sent}</td><td><b>${x.signed}</b></td><td>${x.newC}</td></tr>`).join('') +
+    `<tr class="tot"><th>الإجمالي</th><th>${tot('daysP')}</th><th>${hrsTxt(tot('work'))}</th><th>${fmt(tot('n'))}</th><th>${k.touched}</th><th>${tCalls}</th><th>${tNa}</th><th>${pct(tCalls, tCalls + tNa)}%</th><th>${tot('wa')}</th><th>${tot('interested')}</th><th>${tot('meetSet')}</th><th>${tot('meet')}</th><th>${tot('sent')}</th><th>${tot('signed')}</th><th>${tot('newC')}</th></tr>`;
 }
 function dashExcel() {
   const r = D.last; if (!r) return;
   const cell = v => `<td>${esc(v)}</td>`, head = v => `<th style="background:#5A3B8B;color:#fff">${esc(v)}</th>`;
   const hrs = ms => Math.round(ms / 36e5 * 10) / 10;
-  const sum = `<table border="1"><tr><th colspan="13" style="font-size:16px">تقرير أداء الفريق — ${esc(r.from)} إلى ${esc(r.to)}</th></tr><tr>${['الموظف', 'القسم', 'أيام الحضور', 'ساعات العمل', 'الإجراءات', 'عملاء تم التواصل معهم', 'تم الرد', 'لم يتم الرد', 'نسبة الرد %', 'واتساب', 'اجتماعات', 'عقود مُرسلة', 'عقود موقّعة'].map(head).join('')}</tr>` +
-    r.rows.map(x => `<tr>${[x.e.name, x.e.department || '', x.daysP, hrs(x.work), x.n, x.clientsTouched, x.calls, x.na, x.rate, x.wa, x.meet, x.sent, x.signed].map(cell).join('')}</tr>`).join('') + '</table>';
+  const sum = `<table border="1"><tr><th colspan="15" style="font-size:16px">تقرير أداء الفريق — ${esc(r.from)} إلى ${esc(r.to)}</th></tr><tr>${['الموظف', 'القسم', 'أيام الحضور', 'ساعات العمل', 'الإجراءات', 'عملاء تم التواصل معهم', 'تم الرد', 'لم يتم الرد', 'نسبة الرد %', 'واتساب', 'عملاء مهتمون', 'اجتماعات محددة', 'اجتماعات تمت', 'عقود مُرسلة', 'عقود موقّعة'].map(head).join('')}</tr>` +
+    r.rows.map(x => `<tr>${[x.e.name, x.e.department || '', x.daysP, hrs(x.work), x.n, x.clientsTouched, x.calls, x.na, x.rate, x.wa, x.interested, x.meetSet, x.meet, x.sent, x.signed].map(cell).join('')}</tr>`).join('') + '</table>';
   const det = `<br><table border="1"><tr><th colspan="11" style="font-size:16px">تفاصيل الإجراءات</th></tr><tr>${['التاريخ', 'الوقت', 'الموظف', 'العميل', 'الجوال', 'المدينة', 'الإجراء', 'القناة', 'الملاحظات', 'موعد المتابعة التالية', 'ساعة المتابعة'].map(head).join('')}</tr>` +
     [...r.T].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(t => `<tr>${[t.date, t.time, t.agent, t.customer, t.phone, t.city, t.category, t.channel, t.notes, t.nextFollowUpDate, t.nextFollowUpTime].map(v => `<td style="mso-number-format:'\\@'">${esc(v || '')}</td>`).join('')}</tr>`).join('') + '</table>';
   const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>التقرير</x:Name><x:WorksheetOptions><x:DisplayRightToLeft/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head><body dir="rtl" style="font-family:Arial">${sum}${det}</body></html>`;
@@ -933,6 +934,7 @@ const REP_TYPES = [
   { id: 'emp', icon: 'fa-id-badge', t: 'تقرير موظف تفصيلي', d: 'أداء موظف واحد وحضوره وإجراءاته', needEmp: true },
   { id: 'actions', icon: 'fa-list-ol', t: 'سجل الإجراءات التفصيلي', d: 'جميع الإجراءات مع إمكانية التصفية', cat: true },
   { id: 'att', icon: 'fa-user-clock', t: 'تقرير الحضور والانصراف', d: 'أيام وساعات العمل لكل موظف' },
+  { id: 'conv', icon: 'fa-filter-circle-dollar', t: 'تقرير التحويل والمبيعات', d: 'نسب تحول العملاء من التواصل إلى الاهتمام ثم التعاقد، ومصير العملاء المهتمين' },
   { id: 'clients', icon: 'fa-user-plus', t: 'تقرير العملاء الجدد', d: 'العملاء المسجلون خلال الفترة' },
   { id: 'support', icon: 'fa-headset', t: 'تقرير الدعم الفني', d: 'الملفات المستلمة والمنجزة والمتأخرة' },
   { id: 'kpi', icon: 'fa-trophy', t: 'تقييم الأداء الشهري', d: 'درجات الموظفين والموظف المثالي (اختر موظفًا أو الكل)' }
@@ -980,7 +982,14 @@ async function runReport() {
       if (empId) { if (!KP.last.rows.some(r => r.e.id === empId)) throw new Error('هذا الموظف ليس ضمن فريق خدمة العملاء المشمول بالتقييم'); kpiEmpDetail(empId); } else kpiReport();
       $('repMsg').textContent = ''; return;
     }
-    if (type.id === 'support') { startSupport(); await new Promise(r => setTimeout(r, S.projects.size ? 0 : 1500)); html = repSupport(from, to, empId); }
+    if (type.id === 'conv') {
+      const today = cairoDate(), n = daysBetween(from, to).length;
+      const [pack, packAll, prev] = await Promise.all([loadPack(from, to), to >= today ? null : loadPack(from, today), loadPack(addDays(from, -n), addDays(from, -1)).catch(() => null)]);
+      const r = computeDash({ from, to, ...pack }, dept, empId); RP.cur = r;
+      const rAll = packAll ? computeDash({ from, to: today, ...packAll }, dept, empId) : r;
+      const pr = prev ? computeDash({ from: addDays(from, -n), to: addDays(from, -1), ...prev }, dept, empId) : null; RP.prev = pr;
+      html = repConv(r, rAll, pr);
+    } else if (type.id === 'support') { startSupport(); await new Promise(r => setTimeout(r, S.projects.size ? 0 : 1500)); html = repSupport(from, to, empId); }
     else {
       const n = daysBetween(from, to).length;
       const [pack, prev] = await Promise.all([loadPack(from, to), loadPack(addDays(from, -n), addDays(from, -1)).catch(() => null)]);
@@ -1020,20 +1029,21 @@ function summaryNote(r, pr) {
   parts.push(`سُجِّل خلال الفترة <b>${fmt(k.n)}</b> إجراءً، بنسبة رد على المكالمات بلغت <b>${k.rate}%</b>`);
   if (pr) { const d = pr.k.n ? Math.round((k.n - pr.k.n) * 100 / pr.k.n) : null; if (d != null) parts.push(`${d >= 0 ? 'بزيادة' : 'بانخفاض'} قدرها <b>${Math.abs(d)}%</b> مقارنة بالفترة السابقة`); }
   if (best && r.rows.length > 1) parts.push(`وجاء <b>${esc(best.e.name)}</b> في المركز الأول بعدد <b>${fmt(best.n)}</b> إجراءً`);
+  if (k.interested) parts.push(`وأبدى <b>${fmt(k.interested)}</b> عميلًا اهتمامهم`);
   if (k.signed) parts.push(`وتم توقيع <b>${k.signed}</b> عقدًا`);
   return `<div class="rsec"><h3>الملخص التنفيذي</h3><div class="rnote">${parts.join('، ')}.</div></div>`;
 }
 function empTable(r) {
   const tot = f => r.rows.reduce((s, x) => s + x[f], 0), tc = tot('calls'), tn = tot('na');
-  return `<div class="rsec"><h3>أداء الموظفين</h3><table class="rtbl"><thead><tr><th>#</th><th class="l">الموظف</th><th>القسم</th><th>أيام الحضور</th><th>ساعات العمل</th><th>الإجراءات</th><th>تم الرد</th><th>لم يُرد</th><th>نسبة الرد</th><th>واتساب</th><th>اجتماعات تمت</th><th>عقود مُرسلة</th><th>عقود موقّعة</th><th>عملاء جدد</th></tr></thead><tbody>
-    ${r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="l"><b>${esc(x.e.name)}</b></td><td>${esc(x.e.department || '')}</td><td>${x.daysP}</td><td>${hrsTxt(x.work)}</td><td><b>${x.n}</b></td><td>${x.calls}</td><td>${x.na}</td><td>${x.calls + x.na ? x.rate + '%' : '—'}</td><td>${x.wa}</td><td>${x.meet}</td><td>${x.sent}</td><td>${x.signed}</td><td>${x.newC}</td></tr>`).join('')}
-    <tr class="tot"><td></td><td class="l">الإجمالي</td><td></td><td>${tot('daysP')}</td><td>${hrsTxt(tot('work'))}</td><td>${tot('n')}</td><td>${tc}</td><td>${tn}</td><td>${pct(tc, tc + tn)}%</td><td>${tot('wa')}</td><td>${tot('meet')}</td><td>${tot('sent')}</td><td>${tot('signed')}</td><td>${tot('newC')}</td></tr></tbody></table></div>`;
+  return `<div class="rsec"><h3>أداء الموظفين</h3><table class="rtbl"><thead><tr><th>#</th><th class="l">الموظف</th><th>القسم</th><th>أيام الحضور</th><th>ساعات العمل</th><th>الإجراءات</th><th>تم الرد</th><th>لم يُرد</th><th>نسبة الرد</th><th>واتساب</th><th>عملاء مهتمون</th><th>اجتماعات محددة</th><th>اجتماعات تمت</th><th>عقود مُرسلة</th><th>عقود موقّعة</th><th>عملاء جدد</th></tr></thead><tbody>
+    ${r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="l"><b>${esc(x.e.name)}</b></td><td>${esc(x.e.department || '')}</td><td>${x.daysP}</td><td>${hrsTxt(x.work)}</td><td><b>${x.n}</b></td><td>${x.calls}</td><td>${x.na}</td><td>${x.calls + x.na ? x.rate + '%' : '—'}</td><td>${x.wa}</td><td>${x.interested}</td><td>${x.meetSet}</td><td>${x.meet}</td><td>${x.sent}</td><td>${x.signed}</td><td>${x.newC}</td></tr>`).join('')}
+    <tr class="tot"><td></td><td class="l">الإجمالي</td><td></td><td>${tot('daysP')}</td><td>${hrsTxt(tot('work'))}</td><td>${tot('n')}</td><td>${tc}</td><td>${tn}</td><td>${pct(tc, tc + tn)}%</td><td>${tot('wa')}</td><td>${tot('interested')}</td><td>${tot('meetSet')}</td><td>${tot('meet')}</td><td>${tot('sent')}</td><td>${tot('signed')}</td><td>${tot('newC')}</td></tr></tbody></table></div>`;
 }
 function dailyTable(r) {
   const rows = r.byDay.filter(x => x.n || r.days.length <= 31);
   const T = r.T, c = (d, cat) => new Set(T.filter(t => t.date === d && ccat(t) === cat).map(t => t.clientId || plain(t.customer))).size;
-  return `<div class="rsec"><h3>التوزيع اليومي</h3>${r.byDay.some(x => x.n) ? trendSvg(r.byDay) : ''}<table class="rtbl" style="margin-top:10px"><thead><tr><th class="l">اليوم</th><th>التاريخ</th><th>الإجراءات</th><th>تم الرد</th><th>لم يُرد</th><th>واتساب</th><th>اجتماعات تمت</th><th>عقود مُرسلة</th><th>عقود موقّعة</th></tr></thead><tbody>
-    ${rows.map(x => `<tr><td class="l">${dayName(x.d)}</td><td>${fmtDate(x.d)}</td><td><b>${x.n}</b></td><td>${x.calls}</td><td>${x.na}</td><td>${x.wa}</td><td>${c(x.d, CAT.meet)}</td><td>${c(x.d, CAT.sent)}</td><td>${c(x.d, CAT.signed)}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="rsec"><h3>التوزيع اليومي</h3>${r.byDay.some(x => x.n) ? trendSvg(r.byDay) : ''}<table class="rtbl" style="margin-top:10px"><thead><tr><th class="l">اليوم</th><th>التاريخ</th><th>الإجراءات</th><th>تم الرد</th><th>لم يُرد</th><th>واتساب</th><th>عملاء مهتمون</th><th>اجتماعات تمت</th><th>عقود مُرسلة</th><th>عقود موقّعة</th></tr></thead><tbody>
+    ${rows.map(x => `<tr><td class="l">${dayName(x.d)}</td><td>${fmtDate(x.d)}</td><td><b>${x.n}</b></td><td>${x.calls}</td><td>${x.na}</td><td>${x.wa}</td><td>${c(x.d, CAT.interested)}</td><td>${c(x.d, CAT.meet)}</td><td>${c(x.d, CAT.sent)}</td><td>${c(x.d, CAT.signed)}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function funnelTable(r) {
   const tot = r.funnel.reduce((s, x) => s + x.n, 0);
@@ -1047,7 +1057,7 @@ function actionsTable(T, title = 'تفاصيل الإجراءات') {
   RP.rows = list;
   return `<div class="rsec"><h3>${title} (${list.length})</h3>${list.length ? `<table class="rtbl"><thead><tr><th>#</th><th>التاريخ</th><th>الوقت</th><th class="l">الموظف</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th>الإجراء</th><th class="l">الملاحظات</th><th>المتابعة التالية</th></tr></thead><tbody>${list.map((t, i) => `<tr><td>${i + 1}</td><td>${fmtDate(t.date)}</td><td>${esc(t.time || '')}</td><td class="l">${esc(t.agent || '')}</td><td class="l">${esc(t.customer || '')}</td><td dir="ltr">${esc(t.phone || '')}</td><td>${esc(t.city || '')}</td><td>${esc(t.category || '')}</td><td class="note">${esc(t.notes || '')}</td><td>${t.nextFollowUpDate ? fmtDate(t.nextFollowUpDate) + ' ' + esc(t.nextFollowUpTime || '') : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا توجد إجراءات خلال الفترة</div>'}</div>`;
 }
-function repTeam(r, pr) { RP.rows = null; RP.sheet = r; return summaryNote(r, pr) + kpiBlock(r, pr) + empTable(r) + dailyTable(r) + funnelTable(r) + cityTable(r); }
+function repTeam(r, pr) { RP.rows = null; RP.sheet = r; return summaryNote(r, pr) + kpiBlock(r, pr) + empTable(r) + convFunnelSec(convCompute(r.T), convCompute(pr?.T || []), 'قمع التحويل خلال الفترة') + dailyTable(r) + funnelTable(r) + cityTable(r); }
 function repEmp(r, pr, empId) {
   const x = r.rows[0]; RP.sheet = r;
   const att = r.A.filter(a => r.match(a.employeeId, a.employeeName)?.id === empId).sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -1070,6 +1080,87 @@ function repClients(r) {
   const by = new Map(); list.forEach(c => by.set(c.addedBy || '—', (by.get(c.addedBy || '—') || 0) + 1));
   return `<div class="rsec"><h3>العملاء الجدد حسب الموظف</h3><table class="rtbl"><thead><tr><th class="l">الموظف</th><th>العدد</th></tr></thead><tbody>${[...by].sort((a, b) => b[1] - a[1]).map(([n, v]) => `<tr><td class="l">${esc(n)}</td><td>${v}</td></tr>`).join('') || '<tr><td colspan="2">لا يوجد</td></tr>'}<tr class="tot"><td class="l">الإجمالي</td><td>${list.length}</td></tr></tbody></table></div>
   <div class="rsec"><h3>قائمة العملاء (${list.length})</h3>${list.length ? `<table class="rtbl"><thead><tr><th>#</th><th>تاريخ التسجيل</th><th class="l">اسم الجهة</th><th>الجوال</th><th>المدينة</th><th>نوع الجهة</th><th>المرحلة الحالية</th><th class="l">سجّله</th></tr></thead><tbody>${list.map((c, i) => `<tr><td>${i + 1}</td><td>${fmtDate(cairoDate(new Date(c.createdAt)))}</td><td class="l">${esc(c.name)}</td><td dir="ltr">${esc(c.phone || '')}</td><td>${esc(c.city || '')}</td><td>${esc(c.entityType || '')}</td><td>${esc(normStage(c.stage))}</td><td class="l">${esc(c.addedBy || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا يوجد عملاء جدد خلال الفترة</div>'}</div>`;
+}
+// ---------- تقرير التحويل والمبيعات ----------
+// المرحلة تُحسب من سجل الإجراءات (مش من المرحلة الحالية للعميل)، فالعميل المهتم يفضل محسوب حتى لو اتعمل بعده إجراء
+const SIDX = s => STAGES.indexOf(s);
+const CONV_STEPS = [
+  { k: 'touched', l: 'تم التواصل', i: 0 },
+  { k: 'interested', l: 'عميل مهتم', i: SIDX('عميل مهتم') },
+  { k: 'meetSet', l: 'اتفاق على اجتماع', i: SIDX('الاتفاق على الاجتماع') },
+  { k: 'meet', l: 'اجتماع تم', i: SIDX('عقد اجتماع') },
+  { k: 'sent', l: 'عقد مُرسل', i: SIDX('إرسال العقد') },
+  { k: 'signed', l: 'عقد موقّع (مبيعات)', i: SIDX('توقيع العقد') },
+  { k: 'active', l: 'جهة مفعّلة', i: SIDX('تفعيل الجهة') }
+];
+const CONV_OUT = [
+  { k: 'won', l: 'تحوّل إلى تعاقد', c: '#16a34a', min: SIDX('توقيع العقد') },
+  { k: 'contract', l: 'في مرحلة التعاقد', c: '#ea580c', min: SIDX('الاتفاق على التعاقد') },
+  { k: 'meeting', l: 'في مرحلة الاجتماعات', c: '#7c3aed', min: SIDX('الاتفاق على الاجتماع') },
+  { k: 'only', l: 'مهتم فقط', c: '#d946ef', min: SIDX('عميل مهتم') }
+];
+const convOutcome = idx => CONV_OUT.find(o => idx >= o.min) || CONV_OUT[CONV_OUT.length - 1];
+function convCompute(T) {
+  const m = new Map();
+  [...T].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).forEach(t => {
+    const key = t.clientId || plain(t.customer); if (!key) return;
+    const idx = t.affectsFunnel === false ? 0 : Math.max(0, SIDX(normStage(t.category)));
+    let c = m.get(key);
+    if (!c) { c = { key, name: t.customer || '', phone: t.phone || '', city: t.city || 'غير محدد', entity: t.entityType || 'غير محدد', agent: t.agent || '—', max: -1, firstAt: t.date, last: t, stageAt: {} }; m.set(key, c); }
+    if (idx > c.max) c.max = idx;
+    CONV_STEPS.forEach(s => { if (idx >= s.i && !c.stageAt[s.k]) c.stageAt[s.k] = t.date; });
+    c.last = t; c.agent = t.agent || c.agent;
+    if (t.city) c.city = t.city; if (t.entityType) c.entity = t.entityType;
+  });
+  const list = [...m.values()];
+  const cnt = Object.fromEntries(CONV_STEPS.map(s => [s.k, list.filter(c => c.max >= s.i).length]));
+  return { list, cnt };
+}
+const convRate = (a, b) => b ? Math.round(a * 1000 / b) / 10 : 0;
+function convFunnelSec(cv, pcv, title) {
+  const c = cv.cnt, p = pcv?.list.length ? pcv.cnt : null, base = c.touched;
+  const W = 640, rowH = 34, H = CONV_STEPS.length * rowH + 6;
+  const bars = CONV_STEPS.map((s, i) => {
+    const v = c[s.k], w = base ? Math.max(4, (W - 230) * v / base) : 4, y = i * rowH + 4;
+    return `<text x="${W - 4}" y="${y + 20}" font-size="12" font-weight="700" fill="#333" text-anchor="end">${s.l}</text><rect x="${W - 140 - w}" y="${y + 4}" width="${w}" height="${rowH - 10}" rx="5" fill="hsl(${290 - i * 22} 55% ${50 + i * 2}%)"/><text x="${W - 146 - w}" y="${y + 21}" font-size="12" font-weight="700" fill="#333" text-anchor="end">${fmt(v)} · ${convRate(v, base)}%</text>`;
+  }).join('');
+  const svg = base ? `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;display:block;margin:0 auto 10px;direction:ltr" direction="ltr">${bars}</svg>` : '';
+  return `<div class="rsec"><h3>${title}</h3>${base ? svg + `<table class="rtbl"><thead><tr><th class="l">المرحلة</th><th>عدد العملاء</th><th>النسبة من المرحلة السابقة</th><th>النسبة من إجمالي من تم التواصل معهم</th>${p ? '<th>الفترة السابقة</th>' : ''}</tr></thead><tbody>${CONV_STEPS.map((s, i) => `<tr><td class="l"><b>${s.l}</b></td><td><b>${fmt(c[s.k])}</b></td><td>${i ? convRate(c[s.k], c[CONV_STEPS[i - 1].k]) + '%' : '—'}</td><td>${convRate(c[s.k], base)}%</td>${p ? `<td>${fmt(p[s.k])}</td>` : ''}</tr>`).join('')}</tbody></table><div class="rnote" style="margin-top:8px">يُحتسب العميل مرة واحدة في كل مرحلة وصل إليها أو تجاوزها خلال الفترة، حتى لو انتقل بعدها إلى مرحلة أخرى. مثال: العميل الذي أبدى اهتمامه ثم حُدد له اجتماع يُحتسب في «عميل مهتم» وفي «اتفاق على اجتماع» معًا.</div>` : '<div class="rempty">لا توجد بيانات خلال الفترة</div>'}</div>`;
+}
+function convGroupTable(list, by, title, label) {
+  const g = new Map();
+  list.forEach(c => { const k = by(c) || 'غير محدد'; const x = g.get(k) || { t: 0, i: 0, m: 0, s: 0 }; x.t++; if (c.max >= CONV_STEPS[1].i) x.i++; if (c.max >= CONV_STEPS[2].i) x.m++; if (c.max >= CONV_STEPS[5].i) x.s++; g.set(k, x); });
+  const rows = [...g].sort((a, b) => b[1].s - a[1].s || b[1].i - a[1].i || b[1].t - a[1].t);
+  if (!rows.length) return '';
+  const T = rows.reduce((a, [, x]) => ({ t: a.t + x.t, i: a.i + x.i, m: a.m + x.m, s: a.s + x.s }), { t: 0, i: 0, m: 0, s: 0 });
+  const tr = (n, x, cls = '') => `<tr${cls}><td class="l">${cls ? n : `<b>${esc(n)}</b>`}</td><td>${x.t}</td><td>${x.i}</td><td>${convRate(x.i, x.t)}%</td><td>${x.m}</td><td>${x.s}</td><td>${convRate(x.s, x.i)}%</td><td><b>${convRate(x.s, x.t)}%</b></td></tr>`;
+  return `<div class="rsec"><h3>${title}</h3><table class="rtbl"><thead><tr><th class="l">${label}</th><th>تم التواصل</th><th>مهتمون</th><th>نسبة الاهتمام</th><th>وصلوا لاجتماع</th><th>عقود موقّعة</th><th>من مهتم إلى تعاقد</th><th>التحويل الكلي</th></tr></thead><tbody>${rows.map(([n, x]) => tr(n, x)).join('')}${tr('الإجمالي', T, ' class="tot"')}</tbody></table></div>`;
+}
+function repConv(r, rAll, pr) {
+  RP.sheet = null; RP.rows = null;
+  const cv = convCompute(r.T), pcv = pr ? convCompute(pr.T) : null;
+  const allMap = new Map(convCompute(rAll.T).list.map(c => [c.key, c]));
+  // العملاء اللي أبدوا اهتمامهم خلال الفترة ومصيرهم حتى اليوم
+  const coh = cv.list.filter(c => c.max >= CONV_STEPS[1].i).map(c => { const a = allMap.get(c.key) || c; return { ...c, now: a.max, nowLast: a.last, out: convOutcome(a.max), signedAt: a.stageAt.signed, intAt: c.stageAt.interested }; });
+  const oc = Object.fromEntries(CONV_OUT.map(o => [o.k, coh.filter(c => c.out.k === o.k).length]));
+  const won = coh.filter(c => c.out.k === 'won' && c.signedAt && c.intAt);
+  const avgDays = won.length ? Math.round(won.reduce((s, c) => s + Math.max(0, daysBetween(c.intAt, c.signedAt).length - 1), 0) / won.length * 10) / 10 : null;
+  const c = cv.cnt, pc = pcv?.cnt;
+  const lateNote = rAll !== r ? `حتى تاريخ ${fmtDate(rAll.to)}` : 'حتى نهاية الفترة';
+  const kp = `<div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('عملاء تم التواصل معهم', fmt(c.touched), rdelta(c.touched, pc?.touched))}${rk('عملاء مهتمون', fmt(c.interested), rdelta(c.interested, pc?.interested))}${rk('نسبة الاهتمام', convRate(c.interested, c.touched) + '%', '<em>من تم التواصل معهم</em>')}${rk('وصلوا لاجتماع', fmt(c.meetSet), rdelta(c.meetSet, pc?.meetSet))}${rk('عقود موقّعة', fmt(c.signed), rdelta(c.signed, pc?.signed))}${rk('من مهتم إلى تعاقد', convRate(c.signed, c.interested) + '%', '<em>خلال الفترة</em>')}${rk('التحويل الكلي', convRate(c.signed, c.touched) + '%', '<em>من التواصل إلى التعاقد</em>')}${rk('متوسط مدة التحويل', avgDays == null ? '—' : avgDays + ' يوم', '<em>من الاهتمام إلى التوقيع</em>')}</div></div>`;
+  const parts = [`تم التواصل مع <b>${fmt(c.touched)}</b> عميلًا خلال الفترة`, `أبدى منهم <b>${fmt(c.interested)}</b> اهتمامهم (<b>${convRate(c.interested, c.touched)}%</b>)`];
+  if (coh.length) parts.push(`ومن بين العملاء المهتمين، تحوّل <b>${oc.won}</b> إلى تعاقد (<b>${convRate(oc.won, coh.length)}%</b>) ${lateNote}، بينما بقي <b>${oc.only}</b> في مرحلة «مهتم فقط» (<b>${convRate(oc.only, coh.length)}%</b>) ويحتاجون إلى متابعة`);
+  const sum = `<div class="rsec"><h3>الملخص التنفيذي</h3><div class="rnote">${parts.join('، ')}.</div></div>`;
+  const outBar = coh.length ? `<div style="display:flex;height:22px;border-radius:6px;overflow:hidden;margin:4px 0 10px">${CONV_OUT.filter(o => oc[o.k]).map(o => `<div title="${o.l}" style="background:${o.c};width:${oc[o.k] * 100 / coh.length}%;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center">${convRate(oc[o.k], coh.length)}%</div>`).join('')}</div>` : '';
+  const outSec = `<div class="rsec"><h3>مصير العملاء المهتمين (${coh.length}) — ${lateNote}</h3>${coh.length ? outBar + `<table class="rtbl"><thead><tr><th class="l">النتيجة</th><th>عدد العملاء</th><th>النسبة</th></tr></thead><tbody>${CONV_OUT.map(o => `<tr><td class="l"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${o.c};margin-left:6px"></span><b>${o.l}</b></td><td>${oc[o.k]}</td><td>${convRate(oc[o.k], coh.length)}%</td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td><td>${coh.length}</td><td>100%</td></tr></tbody></table>` : '<div class="rempty">لا يوجد عملاء مهتمون خلال الفترة</div>'}</div>`;
+  const empSec = convGroupTable(cv.list, x => x.agent, 'التحويل حسب الموظف', 'الموظف');
+  const citySec = convGroupTable(cv.list, x => x.city, 'التحويل حسب المدينة', 'المدينة');
+  const entSec = convGroupTable(cv.list, x => x.entity, 'التحويل حسب نوع الجهة', 'نوع الجهة');
+  const order = Object.fromEntries(CONV_OUT.map((o, i) => [o.k, i]));
+  const lst = [...coh].sort((a, b) => order[b.out.k] - order[a.out.k] || String(a.intAt).localeCompare(String(b.intAt)));
+  RP.conv = lst;
+  const listSec = `<div class="rsec"><h3>قائمة العملاء المهتمين ومتابعتهم (${lst.length})</h3>${lst.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th class="l">الموظف</th><th>تاريخ الاهتمام</th><th>أبعد مرحلة وصل لها</th><th>النتيجة</th><th>آخر إجراء</th><th>المتابعة التالية</th></tr></thead><tbody>${lst.map((x, i) => `<tr><td>${i + 1}</td><td class="l">${esc(x.name)}</td><td dir="ltr">${esc(x.phone)}</td><td>${esc(x.city)}</td><td class="l">${esc(x.agent)}</td><td>${fmtDate(x.intAt)}</td><td>${esc(STAGES[x.now] || '')}</td><td><b style="color:${x.out.c}">${x.out.l}</b></td><td>${esc(ccat(x.nowLast) || '')}<div class="small muted">${fmtDate(x.nowLast?.date)}</div></td><td>${x.nowLast?.nextFollowUpDate ? fmtDate(x.nowLast.nextFollowUpDate) : '<span class="red">لا توجد</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>`;
+  return sum + kp + convFunnelSec(cv, pcv, 'قمع التحويل') + outSec + empSec + citySec + entSec + listSec;
 }
 function repSupport(from, to, empId) {
   RP.sheet = null; RP.rows = null;
@@ -1587,6 +1678,7 @@ const KPI_LIST = [
   { k: 'na', l: 'مكالمات لم يُرد عليها', c: '#f59e0b', f: t => ccat(t) === CAT.na },
   { k: 'rate', l: 'نسبة الرد', c: '#0d9488', f: t => ccat(t) === CAT.call || ccat(t) === CAT.na },
   { k: 'wa', l: 'رسائل واتساب', c: '#2563eb', f: t => ccat(t) === CAT.wa },
+  { k: 'interested', l: 'عملاء مهتمون', c: '#d946ef', f: t => ccat(t) === CAT.interested, uniqC: true },
   { k: 'meetSet', l: 'اجتماعات تم الاتفاق عليها', c: '#a855f7', f: t => ccat(t) === CAT.meetSet, uniq: true },
   { k: 'meet', l: 'اجتماعات تمت', c: '#7c3aed', f: t => ccat(t) === CAT.meet, uniq: true },
   { k: 'sent', l: 'عقود مُرسلة', c: '#ea580c', f: t => ccat(t) === CAT.sent, uniq: true },
@@ -1597,7 +1689,7 @@ const KPI_LIST = [
 function dedupe(list) { const seen = new Set(); return list.filter(t => { const key = (t.clientId || plain(t.customer)) + '|' + t.date; if (seen.has(key)) return false; seen.add(key); return true; }); }
 function kpiReportHtml(def, r, pr) {
   const k = r.k, p = pr?.k;
-  const head = `<div class="rsec"><h3>الملخص</h3><div class="rkpis">${rk(def.l, def.k === 'rate' ? k.rate + '%' : fmt(k[def.k]), rdelta(k[def.k], p?.[def.k]))}${p ? rk('الفترة السابقة', def.k === 'rate' ? p.rate + '%' : fmt(p[def.k])) : ''}${def.uniq ? rk('ملاحظة', '<span style="font-size:12px">يُحتسب العميل مرة واحدة في اليوم</span>') : ''}</div></div>`;
+  const head = `<div class="rsec"><h3>الملخص</h3><div class="rkpis">${rk(def.l, def.k === 'rate' ? k.rate + '%' : fmt(k[def.k]), rdelta(k[def.k], p?.[def.k]))}${p ? rk('الفترة السابقة', def.k === 'rate' ? p.rate + '%' : fmt(p[def.k])) : ''}${def.uniq ? rk('ملاحظة', '<span style="font-size:12px">يُحتسب العميل مرة واحدة في اليوم</span>') : ''}${def.uniqC ? rk('ملاحظة', '<span style="font-size:12px">يُحتسب العميل مرة واحدة خلال الفترة، ويظل محسوبًا حتى إذا انتقل بعدها إلى مرحلة أخرى</span>') : ''}</div></div>`;
   if (def.clients) return head + repClients(r);
   const byEmp = new Map();
   let list;
@@ -1609,7 +1701,7 @@ function kpiReportHtml(def, r, pr) {
     RP.rows = list;
     return head + empT + `<div class="rsec"><h3>قائمة العملاء (${list.length}) — آخر إجراء خلال الفترة</h3><table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th class="l">الموظف</th><th>آخر إجراء</th><th>التاريخ</th></tr></thead><tbody>${list.map((t, i) => `<tr><td>${i + 1}</td><td class="l">${esc(t.customer || '')}</td><td dir="ltr">${esc(t.phone || '')}</td><td>${esc(t.city || '')}</td><td class="l">${esc(t.agent || '')}</td><td>${esc(t.category || '')}</td><td>${fmtDate(t.date)}</td></tr>`).join('')}</tbody></table></div>`;
   }
-  list = r.T.filter(def.f); if (def.uniq) list = dedupe(list);
+  list = r.T.filter(def.f); if (def.uniq) list = dedupe(list); if (def.uniqC) { const sn = new Set(); list = [...list].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).filter(t => { const key = t.clientId || plain(t.customer); if (sn.has(key)) return false; sn.add(key); return true; }); }
   list.forEach(t => byEmp.set(t.agent || '—', (byEmp.get(t.agent || '—') || 0) + 1));
   const empRows = [...byEmp].sort((a, b) => b[1] - a[1]);
   let empT;
