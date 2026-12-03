@@ -170,23 +170,28 @@ function buildWeeklyReport_() {
   ${waitM.length ? h3(`بانتظار توقيع الإدارة (${waitM.length})`) + table(['#', 'العميل', 'الموظف'], waitM.map((f, i) => `<tr><td style="${td}">${i + 1}</td><td style="${tdl}">${esc_(f.clientName)}</td><td style="${td}">${esc_(f.agent || '—')}</td></tr>`)) : ''}
   <p style="margin-top:24px;font-size:12px;color:#888">التفاصيل الكاملة وملفات العملاء متاحة في نظام نبضي CRM: <a href="${CFG.crmUrl}">${CFG.crmUrl}</a></p>
   </div></div>`;
-  return { html, subject: `التقرير الأسبوعي لملفات العملاء — منصة نبضي (${today})` };
+  return { html, date: today, subject: `التقرير الأسبوعي لملفات العملاء — منصة نبضي (${today})` };
 }
 
+/** نسخة PDF من التقرير لإرفاقها بالبريد */
+function reportPdf_(r) {
+  const page = `<html dir="rtl" lang="ar"><head><meta charset="UTF-8"><style>body{font-family:Arial,Tahoma,sans-serif;direction:rtl;text-align:right;margin:0;padding:10px}table{page-break-inside:auto}tr{page-break-inside:avoid}</style></head><body>${r.html.replace('background:#5A3B8B;color:#fff;padding:16px 20px', 'border-bottom:4px solid #5A3B8B;color:#5A3B8B;padding:16px 20px')}</body></html>`;
+  return Utilities.newBlob(page, 'text/html', 'report.html').getAs('application/pdf').setName(`التقرير-الأسبوعي-لملفات-العملاء-${r.date}.pdf`);
+}
 /** يُرسل تلقائيًا كل خميس */
 function sendWeeklyReport() {
   const to = prop('REPORT_TO');
   if (!to) throw new Error('يرجى إضافة REPORT_TO في إعدادات البرنامج');
   const r = buildWeeklyReport_();
-  MailApp.sendEmail({ to, subject: r.subject, htmlBody: r.html, name: 'منصة نبضي' });
+  MailApp.sendEmail({ to, subject: r.subject, htmlBody: r.html, name: 'منصة نبضي', attachments: [reportPdf_(r)] });
 }
 /** تجربة: يرسل التقرير لصاحب الحساب فقط */
 function testReportToMe() {
   const r = buildWeeklyReport_();
-  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: '[تجربة] ' + r.subject, htmlBody: r.html, name: 'منصة نبضي' });
+  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: '[تجربة ' + Utilities.formatDate(new Date(), 'Africa/Cairo', 'HH:mm') + '] ' + r.subject, htmlBody: r.html, name: 'منصة نبضي', attachments: [reportPdf_(r)] });
 }
-/** تشغيل مرة واحدة: جدولة الإرسال كل خميس الساعة 9 صباحًا بتوقيت الرياض */
+/** تشغيل مرة واحدة: جدولة الإرسال كل خميس الساعة 9 مساءً بتوقيت القاهرة */
 function setupWeeklySchedule() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendWeeklyReport').forEach(t => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('sendWeeklyReport').timeBased().onWeekDay(ScriptApp.WeekDay.THURSDAY).atHour(9).create();
+  ScriptApp.newTrigger('sendWeeklyReport').timeBased().onWeekDay(ScriptApp.WeekDay.THURSDAY).atHour(21).inTimezone('Africa/Cairo').create();
 }
