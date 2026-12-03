@@ -35,10 +35,17 @@ function doGet() { return json({ ok: true, service: 'nabdi-ai', model: CFG.model
 
 function verifyUser_(idToken) {
   if (!idToken) throw new Error('يرجى تسجيل الدخول أولًا');
-  const r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + CFG.firebaseWebKey, {
-    method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken }), muteHttpExceptions: true });
-  const u = (JSON.parse(r.getContentText()).users || [])[0];
-  if (!u || !(u.providerUserInfo || []).length) throw new Error('هذه الخدمة متاحة لأصحاب الحسابات المسجلة فقط');
+  const parts = String(idToken).split('.');
+  if (parts.length !== 3) throw new Error('جلسة الدخول غير صالحة');
+  const p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(parts[1])).getDataAsString());
+  const now = Math.floor(Date.now() / 1000);
+  if (p.aud !== CFG.projectId || p.iss !== 'https://securetoken.google.com/' + CFG.projectId || !p.exp || p.exp < now) throw new Error('انتهت جلسة الدخول، يرجى تحديث الصفحة');
+  if (!p.firebase || p.firebase.sign_in_provider === 'anonymous') throw new Error('هذه الخدمة متاحة لأصحاب الحسابات المسجلة فقط');
+  // التحقق من صحة التوقيع: قاعدة البيانات ترفض أي رمز مزوّر
+  const r = UrlFetchApp.fetch(`https://firestore.googleapis.com/v1/projects/${CFG.projectId}/databases/(default)/documents/artifacts/${CFG.appId}/public/data/clientFolders?pageSize=1&mask.fieldPaths=id`, {
+    headers: { Authorization: 'Bearer ' + idToken }, muteHttpExceptions: true });
+  if (r.getResponseCode() === 401) throw new Error('جلسة الدخول غير صالحة');
+  const u = { localId: p.user_id || p.sub, email: p.email || '' };
   // حد يومي لكل مستخدم لحماية الرصيد
   const cache = CacheService.getScriptCache(), key = 'n_' + u.localId + '_' + Utilities.formatDate(new Date(), 'Asia/Riyadh', 'yyyyMMdd');
   const n = Number(cache.get(key) || 0);
