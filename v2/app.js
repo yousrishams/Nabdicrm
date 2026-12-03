@@ -889,7 +889,8 @@ const fdNeeded = f => FD_DOCS.filter(([k]) => String(f.docs?.[k] || '').trim() !
 const fdDoneDocs = f => FD_DOCS.filter(([k]) => yes(f.docs?.[k])).length;
 const fdComplete = f => f.contractStatus === 'مكتمل';
 const fdLive = () => [...FD.map.values()].filter(f => !f.deletedAt);
-const canEditFolders = () => isMgr() || isSupport(state.me) || canManageSupport();
+const canEditFolders = () => canManageSupport();
+const canSeeFolders = () => canManageSupport();
 function startFolders() {
   if (FD.unsub) return;
   FD.unsub = onSnapshot(col('clientFolders'), snap => {
@@ -898,7 +899,9 @@ function startFolders() {
   }, e => { $('fdGrid').innerHTML = `<div class="card empty">تعذّر تحميل ملفات العملاء: ${esc(e.message)}</div>`; });
 }
 function setSupView(v) {
+  if (!canSeeFolders()) v = 'work';
   FD.view = v;
+  $('supView').classList.toggle('hidden', !canSeeFolders());
   $('supView').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $('supWork').classList.toggle('hidden', v !== 'work'); $('supFolders').classList.toggle('hidden', v !== 'folders');
   $('supAddTask').classList.toggle('hidden', v !== 'work' || !canManageSupport());
@@ -963,10 +966,52 @@ function fdCard(f) {
     <div class="prog"><i style="width:${p}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}</div>
     ${miss.length ? `<div class="miss">${miss.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--grn);font-weight:700"><i class="fa-solid fa-circle-check"></i> جميع المستندات مكتملة</div>'}
     ${f.lastUpdate ? `<div class="small muted">آخر تحديث: ${esc(f.lastUpdate)}</div>` : ''}
+    ${fdFileCount(f) ? `<div class="small" style="color:var(--p2);font-weight:700"><i class="fa-solid fa-paperclip"></i> ${fdFileCount(f)} ملف مرفق</div>` : ''}
   </div>`;
 }
+const fdFilesOf = k => { const f = FD.cur && FD.map.get(FD.cur); return Array.isArray(f?.files?.[k]) ? f.files[k] : []; };
+const fdFileCount = f => Object.values(f?.files || {}).reduce((s, a) => s + (Array.isArray(a) ? a.length : 0), 0);
+function fdFilesHtml(k) {
+  const list = fdFilesOf(k), ed = canEditFolders();
+  return `<div class="fdfiles">${list.map((x, i) => `<div class="fdfile"><a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.name)}"><i class="fa-solid ${/pdf/i.test(x.type || x.name) ? 'fa-file-pdf' : /image/i.test(x.type || '') ? 'fa-file-image' : 'fa-file-lines'}"></i> ${esc(x.name)}</a>${ed ? `<button type="button" class="iconbtn" data-fdfdel="${k}|${i}" title="إزالة"><i class="fa-solid fa-xmark"></i></button>` : ''}</div>`).join('')}
+    ${ed ? `<label class="btn line sm fdup"><i class="fa-solid fa-paperclip"></i> ${FD.cur ? 'إرفاق ملف' : 'احفظ الملف أولًا للإرفاق'}<input type="file" multiple data-fdup="${k}" ${FD.cur ? '' : 'disabled'} accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx"></label>` : ''}</div>`;
+}
 function renderFdDocs() {
-  $('fdDocs').innerHTML = FD_DOCS.map(([k, l]) => { const v = FD.docs[k] || ''; return `<div class="fddoc"><b>${esc(l)}</b><div class="seg">${[['نعم', 'y', 'متوفر'], ['لا', 'n', 'ناقص'], ['لا يوجد', 'na', 'غير مطلوب']].map(([val, c, t]) => `<button type="button" class="${c} ${v === val ? 'on' : ''}" data-fddoc="${k}|${val}">${t}</button>`).join('')}</div></div>`; }).join('');
+  $('fdDocs').innerHTML = FD_DOCS.map(([k, l]) => { const v = FD.docs[k] || ''; return `<div class="fddoc"><b>${esc(l)}</b><div class="seg">${[['نعم', 'y', 'متوفر'], ['لا', 'n', 'ناقص'], ['لا يوجد', 'na', 'غير مطلوب']].map(([val, c, t]) => `<button type="button" class="${c} ${v === val ? 'on' : ''}" data-fddoc="${k}|${val}">${t}</button>`).join('')}</div>${fdFilesHtml(k)}</div>`; }).join('')
+    + `<div class="fddoc" style="grid-column:1/-1"><b>ملفات أخرى (عقد موقّع، قائمة خدمات، أسعار…)</b>${fdFilesHtml('other')}</div>`;
+}
+function renderFdLog(f) {
+  const log = (f?.log || []).slice(-15).reverse();
+  $('fdLog').innerHTML = log.length ? log.map(x => `<div class="fdlog"><b>${esc(x.by || '')}</b> <span class="muted">${esc(new Date(x.at).toLocaleString('ar-EG'))}</span><div>${esc(x.what || '')}</div></div>`).join('') : '<div class="muted small">لا يوجد سجل بعد</div>';
+}
+const fdLogEntry = what => ({ at: Date.now(), by: actor(), what });
+async function fdUpload(k, files) {
+  const id = FD.cur; if (!id || !files.length) return;
+  const label = k === 'other' ? 'ملفات أخرى' : (FD_DOCS.find(x => x[0] === k) || [, k])[1];
+  const msg = $('fdMsg'); msg.className = 'msg'; 
+  try {
+    const up = [];
+    for (const file of files) {
+      if (file.size > 20 * 1024 * 1024) throw new Error(`الملف ${file.name} أكبر من 20 ميجابايت`);
+      msg.textContent = `جارٍ رفع ${file.name}…`;
+      up.push({ ...(await uploadDoc(file, 'folder_' + id, k)), by: actor() });
+    }
+    const cur = FD.map.get(id) || {}; const files0 = { ...(cur.files || {}) }; files0[k] = [...(files0[k] || []), ...up];
+    const patch = { files: files0, log: [...(cur.log || []), fdLogEntry(`إرفاق ${up.length} ملف في «${label}»`)], updatedAt: Date.now(), updatedBy: actor() };
+    if (k !== 'other') { FD.docs[k] = 'نعم'; patch.docs = { ...(cur.docs || {}), [k]: 'نعم' }; }
+    await withTimeout(setDoc(doc(col('clientFolders'), id), patch, { merge: true }), 15000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
+    FD.map.set(id, { ...cur, ...patch, _docId: id });
+    msg.className = 'msg ok'; msg.textContent = `✓ تم رفع ${up.length} ملف${k !== 'other' ? ` وتم تعليم «${label}» كمتوفر` : ''}`;
+    renderFdDocs(); renderFdLog(FD.map.get(id)); renderFolders();
+  } catch (e) { msg.className = 'msg err'; msg.textContent = /unauthorized|permission/i.test(e.message || e.code || '') ? 'لا توجد صلاحية لرفع الملفات' : (e.message || 'تعذّر رفع الملف'); }
+}
+async function fdRemoveFile(k, i) {
+  const id = FD.cur, cur = id && FD.map.get(id); if (!cur) return;
+  const arr = [...(cur.files?.[k] || [])], x = arr[i]; if (!x || !confirm(`إزالة الملف «${x.name}» من ملف العميل؟`)) return;
+  arr.splice(i, 1);
+  const patch = { files: { ...(cur.files || {}), [k]: arr }, log: [...(cur.log || []), fdLogEntry(`إزالة الملف «${x.name}»`)], updatedAt: Date.now(), updatedBy: actor() };
+  try { await withTimeout(setDoc(doc(col('clientFolders'), id), patch, { merge: true }), 12000, 'تأخر الحفظ'); FD.map.set(id, { ...cur, ...patch, _docId: id }); renderFdDocs(); renderFdLog(FD.map.get(id)); renderFolders(); }
+  catch (e) { toast(e.message, 'err'); }
 }
 function openFolder(id) {
   const f = id ? FD.map.get(id) : null; FD.cur = f ? f._docId : null; FD.docs = { ...(f?.docs || {}) };
@@ -984,8 +1029,15 @@ function openFolder(id) {
   $('fdDel').classList.toggle('hidden', !f || !isMgr());
   $('fdSave').classList.toggle('hidden', ro);
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
-  $('fdMsg').textContent = ''; renderFdDocs();
+  $('fdMsg').textContent = ''; renderFdDocs(); renderFdLog(f);
   $('fdModal').classList.remove('hidden');
+}
+function fdDiff(a, b) {
+  const out = [], L = { contractStatus: 'حالة العقد', signClient: 'توقيع العميل', signMgmt: 'توقيع الإدارة', dashboard: 'الداش بورد', agent: 'الموظف المسؤول', specialty: 'التخصص', clientStatus: 'حالة العميل', lastUpdate: 'آخر تحديث' };
+  if (a.uploadStatus !== b.uploadStatus) out.push(`حالة الرفع: ${fdUpLabel(b.uploadStatus)}`);
+  for (const [k, l] of Object.entries(L)) if (String(a[k] || '') !== String(b[k] || '')) out.push(k === 'clientStatus' || k === 'lastUpdate' ? `تحديث ${l}` : `${l}: ${b[k] || '—'}`);
+  for (const [k, l] of FD_DOCS) if (String(a.docs?.[k] || '') !== String(b.docs?.[k] || '')) out.push(`${l}: ${b.docs?.[k] === 'نعم' ? 'متوفر' : b.docs?.[k] === 'لا' ? 'ناقص' : b.docs?.[k] === 'لا يوجد' ? 'غير مطلوب' : '—'}`);
+  return out.length ? out.join(' · ') : 'تعديل البيانات';
 }
 async function saveFolder() {
   const msg = $('fdMsg'); msg.className = 'msg err';
@@ -998,6 +1050,9 @@ async function saveFolder() {
     contractStatus: $('fdContract').value, contractSentAt: $('fdSentAt').value.trim(), signClient: $('fdSignC').value, signMgmt: $('fdSignM').value,
     docs: { ...FD.docs }, uploadStatus: $('fdUpload').value, dashboard: $('fdDash').value, clientStatus: $('fdStatus').value.trim(), lastUpdate: $('fdLast').value.trim(), file: $('fdFile').value.trim(), notes: $('fdNotes').value.trim(),
     updatedAt: Date.now(), updatedBy: actor() };
+  rec.log = [...(old?.log || []), fdLogEntry(old ? fdDiff(old, rec) : 'إنشاء ملف العميل')].slice(-200);
+  if (old && rec.uploadStatus === 'done' && old.uploadStatus !== 'done') rec.uploadDoneAt = Date.now();
+  if (old && rec.contractStatus === 'مكتمل' && old.contractStatus !== 'مكتمل') rec.contractDoneAt = Date.now();
   $('fdSave').disabled = true;
   try {
     await withTimeout(setDoc(doc(col('clientFolders'), id), rec), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
@@ -1091,6 +1146,9 @@ $('supFolders').addEventListener('click', e => {
   const sp = e.target.closest('[data-fdspec]'); if (sp) { const k = sp.dataset.fdspec; FD.f.spec = FD.f.spec === k ? '' : k; renderFolders(); return; }
   const op = e.target.closest('[data-fdopen]'); if (op) openFolder(op.dataset.fdopen);
 });
+$('fdDocs').addEventListener('change', e => { const inp = e.target.closest('[data-fdup]'); if (inp) { const fl = [...inp.files]; inp.value = ''; fdUpload(inp.dataset.fdup, fl); } });
+$('fdRep').onclick = () => { setTab('reports'); RP.type = 'folders'; const b = document.querySelector('#repTypes [data-rtype="folders"]'); if (b) b.click(); runReport(); };
+$('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
 $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !canEditFolders()) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
 
@@ -1154,6 +1212,7 @@ const REP_TYPES = [
   { id: 'monthly', icon: 'fa-chart-column', t: 'المقارنة الشهرية', d: 'نفس المؤشرات لعدة شهور جنبًا إلى جنب لمتابعة تطور الفريق' },
   { id: 'clients', icon: 'fa-user-plus', t: 'تقرير العملاء الجدد', d: 'العملاء المسجلون خلال الفترة' },
   { id: 'support', icon: 'fa-headset', t: 'تقرير الدعم الفني', d: 'الملفات المستلمة والمنجزة والمتأخرة' },
+  { id: 'folders', icon: 'fa-folder-open', t: 'تقرير ملفات العملاء', d: 'العقود والمستندات الناقصة وحالة الرفع لكل عميل، وما تم إنجازه خلال الفترة', sup: true },
   { id: 'kpi', icon: 'fa-trophy', t: 'تقييم الأداء الشهري', d: 'درجات الموظفين والموظف المثالي (اختر موظفًا أو الكل)' }
 ];
 const RP = { type: 'team', range: 'month', last: null };
@@ -1175,7 +1234,7 @@ function repTypeUi() {
   $('repRange').classList.toggle('dim', RP.type === 'pipe');
 }
 function setupReports() {
-  $('repTypes').innerHTML = REP_TYPES.map(x => `<button class="rtype ${x.id === RP.type ? 'on' : ''}" data-rtype="${x.id}"><i class="fa-solid ${x.icon}"></i><b>${x.t}</b><span>${x.d}</span></button>`).join('');
+  $('repTypes').innerHTML = REP_TYPES.filter(x => !x.sup || canSeeFolders()).map(x => `<button class="rtype ${x.id === RP.type ? 'on' : ''}" data-rtype="${x.id}"><i class="fa-solid ${x.icon}"></i><b>${x.t}</b><span>${x.d}</span></button>`).join('');
   const lvl = accessOf(state.me);
   const depts = [...new Set(state.employees.map(e => e.department).filter(Boolean))];
   $('repDept').innerHTML = lvl === 'manager' ? '<option value="">جميع الأقسام</option>' + depts.map(d => `<option>${esc(d)}</option>`).join('') : `<option>${esc(state.me.department || '')}</option>`;
@@ -1238,7 +1297,8 @@ async function runReport() {
       const rAll = packAll ? computeDash({ from, to: today, ...packAll }, dept, empId) : r;
       const pr = prev ? computeDash({ from: addDays(from, -n), to: addDays(from, -1), ...prev }, dept, empId) : null; RP.prev = pr;
       html = repConv(r, rAll, pr);
-    } else if (type.id === 'support') { startSupport(); await new Promise(r => setTimeout(r, S.projects.size ? 0 : 1500)); html = repSupport(from, to, empId); }
+    } else if (type.id === 'folders') { if (!canSeeFolders()) throw new Error('هذا التقرير متاح للإدارة ومشرفي الدعم الفني'); startFolders(); await new Promise(r => setTimeout(r, FD.map.size ? 0 : 2500)); html = repFolders(from, to, $('repEmp').value); }
+    else if (type.id === 'support') { startSupport(); await new Promise(r => setTimeout(r, S.projects.size ? 0 : 1500)); html = repSupport(from, to, empId); }
     else {
       const n = daysBetween(from, to).length;
       const [pack, prev] = await Promise.all([loadPack(from, to), loadPack(addDays(from, -n), addDays(from, -1)).catch(() => null)]);
@@ -1509,6 +1569,51 @@ function repSupport(from, to, empId) {
     <div class="rsec"><h3>الملفات المسلّمة للعملاء (${done.length})</h3>${done.length ? `<table class="rtbl">${head}<tbody>${pRows(done)}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>
     <div class="rsec"><h3>الملفات المستلمة (${recv.length})</h3>${recv.length ? `<table class="rtbl">${head}<tbody>${pRows(recv)}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>
     <div class="rsec"><h3>المهام المتأخرة (${late.length})</h3>${late.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th class="l">المهمة</th><th>المسؤول</th><th>تاريخ التسليم</th><th>الحالة</th></tr></thead><tbody>${late.map((t, i) => `<tr><td>${i + 1}</td><td class="l">${esc(t.client)}</td><td class="l">${esc(t.title)}</td><td>${esc(t.agent || '')}</td><td>${fmtDate(t.due)}</td><td>${esc(t.status || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا توجد مهام متأخرة</div>'}</div>`;
+}
+function repFolders(from, to, empId) {
+  RP.sheet = null; RP.rows = null;
+  const emp = state.employees.find(e => e.id === empId);
+  const inR = ms => { if (!ms) return false; const d = cairoDate(new Date(ms)); return d >= from && d <= to; };
+  let all = fdLive();
+  if (emp) all = all.filter(f => normName(f.agent) === normName(emp.name));
+  const n = all.length, P = v => `${pct(v, n)}%`;
+  const cDone = all.filter(fdComplete).length, uDone = all.filter(f => f.uploadStatus === 'done').length;
+  const needT = all.reduce((s, f) => s + fdNeeded(f).length, 0), haveT = all.reduce((s, f) => s + fdDoneDocs(f), 0);
+  const ready = all.filter(f => fdComplete(f) && f.uploadStatus === 'done' && !fdNeeded(f).some(([k]) => fdMissing(f, k)));
+  const tbl = (head, rows, empty = 'لا يوجد') => rows.length ? `<table class="rtbl"><thead><tr>${head.map((h, i) => `<th${i === 1 ? ' class="l"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>` : `<div class="rempty">${empty}</div>`;
+  const missOf = f => fdNeeded(f).filter(([k]) => fdMissing(f, k)).map(([, l]) => l);
+  const sortNo = l => l.slice().sort((a, b) => (+a.no || 1e9) - (+b.no || 1e9));
+  // نشاط الفترة من سجل التعديلات
+  const acts = all.flatMap(f => (f.log || []).filter(x => inR(x.at)).map(x => ({ ...x, client: f.clientName })));
+  const actBy = new Map(); acts.forEach(x => actBy.set(x.by || '—', (actBy.get(x.by || '—') || 0) + 1));
+  const upNow = all.filter(f => inR(f.uploadDoneAt)), cNow = all.filter(f => inR(f.contractDoneAt));
+  const filesNow = all.flatMap(f => Object.values(f.files || {}).flat().filter(x => inR(x.uploadedAt)));
+  // حسب الموظف
+  const byAgent = new Map();
+  for (const f of all) { const k = String(f.agent || '').trim() || 'غير محدد'; const r = byAgent.get(k) || { n: 0, c: 0, u: 0, m: 0, need: 0, have: 0 }; r.n++; if (fdComplete(f)) r.c++; if (f.uploadStatus === 'done') r.u++; if (missOf(f).length) r.m++; r.need += fdNeeded(f).length; r.have += fdDoneDocs(f); byAgent.set(k, r); }
+  // حسب التخصص
+  const bySpec = new Map();
+  for (const f of all) { const k = specKey(f.specialty) || 'غير محدد'; const r = bySpec.get(k) || { l: String(f.specialty || 'غير محدد').trim(), n: 0, c: 0, u: 0 }; r.n++; if (fdComplete(f)) r.c++; if (f.uploadStatus === 'done') r.u++; bySpec.set(k, r); }
+  const docBars = FD_DOCS.map(([k, l]) => ({ l, v: all.filter(f => fdMissing(f, k)).length, c: '#dc2626' })).sort((a, b) => b.v - a.v);
+  const upBars = FD_UP.map(([k, l, c]) => ({ l, v: all.filter(f => f.uploadStatus === k).length, c }));
+  const waitC = sortNo(all.filter(f => !yes(f.signClient))), waitM = sortNo(all.filter(f => !yes(f.signMgmt)));
+  const missList = sortNo(all.filter(f => missOf(f).length));
+  const notUp = sortNo(all.filter(f => fdComplete(f) && f.uploadStatus !== 'done'));
+  return `<div class="rnote">هذا التقرير يعرض الوضع الحالي لملفات العملاء لدى الدعم الفني${emp ? ` للموظف ${esc(emp.name)}` : ''}، أما قسم «الإنجاز خلال الفترة» فيعتمد على الفترة المختارة.</div>
+  <div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('إجمالي العملاء', n)}${rk('عقود مكتملة', cDone, `<em>${P(cDone)}</em>`)}${rk('تم الرفع بالكامل', uDone, `<em>${P(uDone)}</em>`)}${rk('ملفات جاهزة 100%', ready.length, `<em>${P(ready.length)}</em>`)}${rk('نسبة اكتمال المستندات', `${pct(haveT, needT)}%`)}${rk('بانتظار توقيع العميل', waitC.length)}${rk('بانتظار توقيع الإدارة', waitM.length)}${rk('عملاء لديهم نواقص', missList.length)}${rk('تعاقدوا ولم يُرفعوا بالكامل', notUp.length)}${rk('تسليم الداش بورد', all.filter(f => f.dashboard === 'تم').length)}</div></div>
+  <div class="rsec"><h3>الإنجاز خلال الفترة</h3><div class="rkpis">${rk('تحديثات على الملفات', acts.length)}${rk('عملاء اكتمل رفعهم', upNow.length)}${rk('عقود اكتملت', cNow.length)}${rk('مستندات مرفوعة', filesNow.length)}</div>
+    ${tbl(['#', 'الموظف', 'عدد التحديثات'], [...actBy].sort((a, b) => b[1] - a[1]).map(([k, v], i) => `<tr><td>${i + 1}</td><td class="l">${esc(k)}</td><td>${v}</td></tr>`), 'لا توجد تحديثات مسجلة خلال الفترة')}</div>
+  <div class="rsec"><h3>المستندات الناقصة حسب النوع</h3>${barsHtml(docBars, '#dc2626')}
+    ${tbl(['#', 'المستند', 'عدد العملاء الناقص لديهم', 'النسبة'], docBars.map((x, i) => `<tr><td>${i + 1}</td><td class="l">${esc(x.l)}</td><td>${x.v}</td><td>${P(x.v)}</td></tr>`))}</div>
+  <div class="rsec"><h3>حالة الرفع على المنصة</h3>${barsHtml(upBars)}</div>
+  <div class="rsec"><h3>الأداء حسب الموظف المسؤول</h3>${tbl(['#', 'الموظف', 'العملاء', 'عقود مكتملة', 'تم الرفع بالكامل', 'عملاء بنواقص', 'اكتمال المستندات'], [...byAgent].sort((a, b) => b[1].n - a[1].n).map(([k, r], i) => `<tr><td>${i + 1}</td><td class="l">${esc(k)}</td><td>${r.n}</td><td>${r.c}</td><td>${r.u}</td><td>${r.m}</td><td>${pct(r.have, r.need)}%</td></tr>`))}</div>
+  <div class="rsec"><h3>العملاء حسب التخصص</h3>${tbl(['#', 'التخصص', 'العملاء', 'عقود مكتملة', 'تم الرفع بالكامل'], [...bySpec.values()].sort((a, b) => b.n - a.n).map((r, i) => `<tr><td>${i + 1}</td><td class="l">${esc(r.l)}</td><td>${r.n}</td><td>${r.c}</td><td>${r.u}</td></tr>`))}</div>
+  <div class="rsec"><h3>العملاء الذين لديهم مستندات ناقصة (${missList.length})</h3>${tbl(['#', 'العميل', 'التخصص', 'الموظف', 'حالة العقد', 'حالة الرفع', 'المستندات الناقصة', 'آخر تحديث'], missList.map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.specialty || '')}</td><td>${esc(f.agent || '—')}</td><td>${esc(f.contractStatus || '')}</td><td>${esc(fdUpLabel(f.uploadStatus))}</td><td class="note">${esc(missOf(f).join('، '))}</td><td class="note">${esc(f.lastUpdate || '')}</td></tr>`))}</div>
+  <div class="rsec"><h3>تم التعاقد ولم يكتمل الرفع (${notUp.length})</h3>${tbl(['#', 'العميل', 'الموظف', 'حالة الرفع', 'حالة العميل'], notUp.map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.agent || '—')}</td><td>${esc(fdUpLabel(f.uploadStatus))}</td><td class="note">${esc(f.clientStatus || '')}</td></tr>`))}</div>
+  <div class="rsec"><h3>بانتظار توقيع العميل (${waitC.length})</h3>${tbl(['#', 'العميل', 'الموظف', 'تاريخ إرسال العقد', 'حالة العميل'], waitC.map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.agent || '—')}</td><td>${esc(f.contractSentAt || '—')}</td><td class="note">${esc(f.clientStatus || '')}</td></tr>`))}</div>
+  <div class="rsec"><h3>بانتظار توقيع الإدارة (${waitM.length})</h3>${tbl(['#', 'العميل', 'الموظف', 'تاريخ إرسال العقد'], waitM.map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.agent || '—')}</td><td>${esc(f.contractSentAt || '—')}</td></tr>`))}</div>
+  <div class="rsec"><h3>الملفات الجاهزة بالكامل (${ready.length})</h3>${tbl(['#', 'العميل', 'التخصص', 'الموظف'], sortNo(ready).map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.specialty || '')}</td><td>${esc(f.agent || '—')}</td></tr>`))}</div>
+  <div class="rsign"><div>توقيع مشرف الدعم الفني: ....................</div><div>اعتماد الإدارة: ....................</div></div>`;
 }
 function repExcel() {
   const L = RP.last; if (!L) return;
@@ -2288,7 +2393,7 @@ function setTab(tab) {
   if (tab === 'accounts') loadAccounts();
   if (tab === 'itasks') { startItasks(); renderItasks(); }
   if (tab === 'support') { startBulletins(); renderBulletins(); }
-  if (tab === 'support') { startSupport(); renderSupport(); if (FD.view === 'folders') { startFolders(); renderFolders(); } }
+  if (tab === 'support') { startSupport(); renderSupport(); setSupView(FD.view); }
   if (tab === 'alllog') startAllLog(); else if (all.dayUnsub) { all.dayUnsub(); all.dayUnsub = null; }
   render();
 }

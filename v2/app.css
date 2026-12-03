@@ -285,3 +285,9 @@ h3 i{color:var(--p2)}
 .fddoc .seg button.on.y{color:var(--grn)}.fddoc .seg button.on.n{color:var(--red)}.fddoc .seg button.on.na{color:var(--m)}
 .fdtools{gap:8px}
 @media (max-width:900px){.fdash{grid-template-columns:1fr}}
+.fdfiles{margin-top:8px;display:flex;flex-direction:column;gap:4px}
+.fdfile{display:flex;align-items:center;justify-content:space-between;gap:4px;background:#fff;border:1px solid var(--b);border-radius:8px;padding:3px 8px;font-size:12px}
+.fdfile a{color:var(--p);text-decoration:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.fdup{margin:0;align-self:flex-start;cursor:pointer}.fdup input{display:none}
+.fdlogs{max-height:180px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.fdlog{font-size:12px;border-inline-start:3px solid var(--p3);padding-inline-start:8px}

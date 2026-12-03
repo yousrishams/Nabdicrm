@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=223">
+<link rel="stylesheet" href="./app.css?v=224">
 </head>
 <body>
 
@@ -136,7 +136,7 @@
     <section id="tab-support" class="hidden">
       <div class="pagehead"><h1>الدعم الفني وتنفيذ العملاء</h1>
         <div class="tools"><button class="btn primary sm hidden" id="supAddTask"><i class="fa-solid fa-plus"></i> مهمة جديدة</button></div></div>
-      <div class="seg supview" id="supView"><button data-v="work" class="on"><i class="fa-solid fa-list-check"></i> متابعة التنفيذ</button><button data-v="folders"><i class="fa-solid fa-folder-open"></i> ملفات العملاء</button></div>
+      <div class="seg supview hidden" id="supView"><button data-v="work" class="on"><i class="fa-solid fa-list-check"></i> متابعة التنفيذ</button><button data-v="folders"><i class="fa-solid fa-folder-open"></i> ملفات العملاء</button></div>
       <div id="supWork">
       <div class="kpis" id="supKpis"></div>
       <div class="card filters">
@@ -165,6 +165,7 @@
           <div class="frow fdtools">
             <button class="btn primary sm" id="fdAdd"><i class="fa-solid fa-folder-plus"></i> ملف عميل جديد</button>
             <button class="btn line sm hidden" id="fdImport"><i class="fa-solid fa-file-import"></i> استيراد من الشيت</button>
+            <button class="btn line sm" id="fdRep"><i class="fa-solid fa-file-lines"></i> تقرير ملفات العملاء</button>
             <button class="btn line sm" id="fdXls"><i class="fa-solid fa-file-excel"></i> تصدير Excel</button>
             <button class="btn line sm" id="fdClear"><i class="fa-solid fa-filter-circle-xmark"></i> مسح الفلاتر</button>
             <span class="muted small" id="fdCount"></span>
@@ -392,6 +393,8 @@
     <label>آخر تحديث</label><input id="fdLast" placeholder="آخر ما تم مع العميل">
     <label>الملف (رابط Google Drive أو اسم المجلد)</label><input id="fdFile" placeholder="https://drive.google.com/…">
     <label>ملاحظات</label><textarea id="fdNotes" rows="2"></textarea>
+    <div class="fsec">سجل التعديلات</div>
+    <div id="fdLog" class="fdlogs"></div>
     <div id="fdMeta" class="muted small" style="margin-top:8px"></div>
     <div class="frow" style="margin-top:14px;gap:8px">
       <button id="fdSave" class="btn primary" style="flex:1">حفظ الملف</button>
@@ -532,6 +535,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=223"></script>
+<script type="module" src="./app.js?v=224"></script>
 </body>
 </html>
