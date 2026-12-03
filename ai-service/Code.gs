@@ -210,6 +210,7 @@ function bv_(path, method, payload) {
 /** تشغيل يدوي: يعرض القنوات والقوالب المعتمدة في سجل التنفيذ */
 function bevatelSetup() {
   const ch = bv_('/conversations/channels?limit=50');
+  Logger.log('حالة الاتصال: ' + ch.code + ' — ' + JSON.stringify(ch.body).slice(0, 500));
   Logger.log('القنوات: ' + JSON.stringify((ch.body.data || []).map(c => ({ id: c.id, name: c.name, type: c.channel_type, active: c.is_active }))));
   (ch.body.data || []).filter(c => c.channel_type === 'whatsapp').forEach(c => {
     const t = bv_('/messages/whatsapp/templates?limit=100&channel_id=' + c.id);
