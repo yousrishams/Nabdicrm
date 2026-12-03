@@ -1234,7 +1234,7 @@ async function fdClientBox(c) {
 }
 
 // ---------- (4) مراجعة Claude للمستندات ----------
-const AI_URL = '';
+const AI_URL = 'https://script.google.com/macros/s/AKfycbz9PeKsCkoi1Ep7s09Wj53R2eYDeyEowCZ_lvkIi1H6Y8G_ROLyR1k0dAL1w3XtAB1p/exec';
 const AI_DOCS = ['cr', 'vat', 'license', 'address', 'iban'];
 const fdExpiry = f => Object.entries(f.ai || {}).map(([k, a]) => ({ k, l: (FD_DOCS.find(x => x[0] === k) || [, k])[1], d: a?.expiryDate })).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.d || ''));
 const daysTo = d => Math.round((new Date(d + 'T12:00:00Z') - new Date(cairoDate() + 'T12:00:00Z')) / 864e5);
