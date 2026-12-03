@@ -26,6 +26,7 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents || '{}');
     const user = verifyUser_(body.idToken);
     if (body.action === 'review') return json({ ok: true, result: reviewDoc_(body, user) });
+    if (body.action === 'remind') return json({ ok: true, result: sendReminder_(body) });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
     return json({ ok: false, error: String(err.message || err) });
@@ -194,4 +195,50 @@ function testReportToMe() {
 function setupWeeklySchedule() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendWeeklyReport').forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('sendWeeklyReport').timeBased().onWeekDay(ScriptApp.WeekDay.THURSDAY).atHour(21).inTimezone('Africa/Cairo').create();
+}
+
+// ================= (3) تذكير العملاء من رقم الشركة عبر بيفاتيل =================
+// الإعدادات: BEVATEL_API_KEY (يضعه المدير)، BEVATEL_CHANNEL_ID، BEVATEL_TEMPLATE_ID، BEVATEL_PARAMS (مثال: name,missing)
+function bv_(path, method, payload) {
+  const key = prop('BEVATEL_API_KEY');
+  if (!key) throw new Error('لم يتم إعداد مفتاح بيفاتيل بعد');
+  const r = UrlFetchApp.fetch('https://api.bevatel.com/v1' + path, { method: method || 'get', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + key }, payload: payload ? JSON.stringify(payload) : undefined });
+  let j = {}; try { j = JSON.parse(r.getContentText() || '{}'); } catch (e) {}
+  return { code: r.getResponseCode(), body: j };
+}
+/** تشغيل يدوي: يعرض القنوات والقوالب المعتمدة في سجل التنفيذ */
+function bevatelSetup() {
+  const ch = bv_('/conversations/channels?limit=50');
+  Logger.log('القنوات: ' + JSON.stringify((ch.body.data || []).map(c => ({ id: c.id, name: c.name, type: c.channel_type, active: c.is_active }))));
+  (ch.body.data || []).filter(c => c.channel_type === 'whatsapp').forEach(c => {
+    const t = bv_('/messages/whatsapp/templates?limit=100&channel_id=' + c.id);
+    Logger.log('قوالب ' + c.name + ': ' + JSON.stringify((t.body.data || []).map(x => ({ id: x._id, name: x.name, lang: x.language, status: x.status, body: ((x.components || []).find(k => String(k.type).toUpperCase() === 'BODY') || {}).text }))));
+  });
+}
+function bvContactId_(phone, name) {
+  const p = PropertiesService.getScriptProperties(), k = 'bvc_' + phone;
+  const cached = p.getProperty(k); if (cached) return cached;
+  const c = bv_('/contacts', 'post', { full_name: name || phone, phone_number: '+' + phone, type: 'external' });
+  let id = c.body && c.body.data && c.body.data.id;
+  if (!id) { // غالبًا الرقم مسجّل مسبقًا: نبحث عنه
+    for (let page = 1; page <= 40 && !id; page++) {
+      const l = bv_('/contacts?per_page=100&page=' + page), list = l.body.data || [];
+      const hit = list.find(x => String(x.phone_number || '').replace(/\D/g, '') === phone); if (hit) id = hit.id;
+      if (list.length < 100) break;
+    }
+  }
+  if (!id) throw new Error('تعذّر تسجيل العميل لدى بيفاتيل');
+  p.setProperty(k, id); return id;
+}
+function sendReminder_(b) {
+  const phone = String(b.phone || '').replace(/\D/g, '');
+  if (!/^9665\d{8}$/.test(phone)) throw new Error('رقم الجوال غير صالح للإرسال من رقم الشركة');
+  const ch = prop('BEVATEL_CHANNEL_ID'), tpl = prop('BEVATEL_TEMPLATE_ID');
+  if (!ch || !tpl) throw new Error('لم يتم إعداد قالب التذكير بعد');
+  const vals = { name: String(b.name || '').slice(0, 200), missing: (b.missing || []).join('، ').slice(0, 900) || 'استكمال البيانات' };
+  const params = (prop('BEVATEL_PARAMS') || 'name,missing').split(',').map(s => vals[s.trim()] || '');
+  const r = bv_('/messages/whatsapp/template', 'post', { contactId: bvContactId_(phone, b.name), channelId: ch, whatsappTemplateId: tpl, whatsAppContent: { body_params: params }, virtualId: 'nabdi-' + Date.now() });
+  if (r.code >= 300) throw new Error('بيفاتيل: ' + (r.body.message || r.code));
+  return { sent: true };
 }
