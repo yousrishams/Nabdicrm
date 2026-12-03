@@ -270,6 +270,7 @@ function openClient(c) {
     <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm"><i class="fa-solid fa-phone"></i> ${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm"><i class="fa-brands fa-whatsapp"></i> واتساب</a>` : ''}
     <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
+    <div id="clientFolderBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3>
     <div class="list timeline">${ts.length ? ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">موعد المتابعة التالية: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div>${t.isClientRegistration ? '' : `<div class="tl-act"><button class="btn line sm" data-tedit="${esc(t._docId || t.id)}"><i class="fa-solid fa-pen"></i> تعديل</button><button class="btn danger sm" data-tdel="${esc(t._docId || t.id)}"><i class="fa-solid fa-trash"></i> حذف</button></div>`}</div>`).join('') : '<div class="empty">لا توجد إجراءات بعد</div>'}</div>
     <p style="margin-top:14px"><button class="btn danger sm" id="clientDelete"><i class="fa-solid fa-trash"></i> حذف العميل</button></p>`;
@@ -278,6 +279,7 @@ function openClient(c) {
   $('clientHandoff').onclick = () => openHandoff(c);
   $('clientEdit').onclick = () => openClientForm(c);
   $('clientDelete').onclick = () => deleteClient(c);
+  fdClientBox(c);
 }
 
 // ---------------- تسجيل إجراء ----------------
@@ -356,6 +358,7 @@ async function saveAction() {
     const clientDocId = client._docId || client.id;
     let clientOk = true;
     try { await withTimeout(setDoc(doc(col('clients'), clientDocId), clientUpdate, { merge: true }), 12000, 'timeout'); state.clients.set(clientDocId, { ...client, ...clientUpdate, _docId: clientDocId }); } catch (e) { clientOk = false; }
+    if (clientOk) fdEnsureFromClient({ ...client, ...clientUpdate }, newStage);
     if ($('aAlsoWa').checked && category === 'مكالمة هاتفية') {
       const wid = `task_${now + 1}_wa_${Math.random().toString(36).slice(2, 7)}`;
       const wa = { ...task, id: wid, createdAt: now + 1, updatedAt: now + 1, category: 'إرسال واتساب', channel: 'واتساب', status: 'مكتمل', notes: `واتساب إضافي بعد المكالمة — ${notes}`, clientStatusNote: '', affectsFunnel: false, affectsFollowUp: false, relatedTaskId: taskId, nextFollowUpDate: '', nextFollowUpTime: '' };
@@ -918,7 +921,10 @@ const FD_STATS = [
   ['dash', 'تسليم الداش بورد', f => f.dashboard === 'تم', '#0891b2'],
   ['u_none', 'لم يتم رفعه', f => f.uploadStatus === 'none', '#dc2626'],
   ['u_basic', 'رفع البيانات الأساسية', f => f.uploadStatus === 'basic', '#2563eb'],
-  ['u_progress', 'جاري الرفع', f => f.uploadStatus === 'progress', '#7c3aed']
+  ['u_progress', 'جاري الرفع', f => f.uploadStatus === 'progress', '#7c3aed'],
+  ['remind', 'تحتاج تذكيرًا الآن', f => fdNeedsRemind(f), '#e11d48'],
+  ['fromsales', 'ملفات جديدة من المبيعات', f => f.source === 'sales' && f.uploadStatus === 'none', '#0891b2'],
+  ['expiring', 'مستندات تنتهي خلال 30 يومًا', f => fdExpSoon(f).length > 0, '#d97706']
 ];
 const specKey = v => normName(v).replace(/\s+/g, ' ');
 const FD_SPECS = ['أسنان', 'جلدية وتجميل', 'طب عام', 'علاج طبيعي', 'علاج طبيعي وتأهيل', 'رعاية صحية وتأهيل', 'رعاية منزلية', 'طب نفسي', 'عيون وبصريات', 'مختبرات', 'أشعة وتشخيص', 'تغذية', 'مجمع متكامل', 'مركز طبي شامل', 'متعدد التخصصات', 'صيدليات', 'أدوية', 'مستلزمات طبية', 'أخرى'];
@@ -998,15 +1004,17 @@ function fdCard(f) {
   const miss = need.filter(([k]) => fdMissing(f, k)).map(([, l]) => l);
   const up = FD_UP.find(x => x[0] === f.uploadStatus) || FD_UP[3];
   const color = f.uploadStatus === 'done' && !miss.length ? '#16a34a' : (fdComplete(f) ? '#f59e0b' : '#94a3b8');
-  return `<div class="fcard" data-fdopen="${esc(f._docId)}">
+  return `<div class="fcard ${fdNeedsRemind(f) && fdLastRemind(f) ? 'late' : ''}" data-fdopen="${esc(f._docId)}">
     <div class="fh"><i class="fa-solid fa-folder${f.uploadStatus === 'done' ? '-closed' : '-open'} fic" style="--fc:${color}"></i>
       <div style="flex:1;min-width:0"><h4>${f.no ? `<span class="muted">${esc(f.no)}.</span> ` : ''}${esc(f.clientName || 'عميل')}</h4>
       <div class="sub">${esc(f.specialty || 'بدون تخصص')}${f.agent ? ` · الموظف: <b>${esc(f.agent)}</b>` : ''}</div></div></div>
-    <div class="tags"><span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || 'غير مكتمل')}</span><span class="hs" style="background:${up[2]}1a;color:${up[2]}">${esc(up[1])}</span>${f.dashboard === 'تم' ? '<span class="hs sent">تم تسليم الداش بورد</span>' : ''}</div>
+    <div class="tags">${f.source === 'sales' && f.uploadStatus === 'none' ? '<span class="hs ret">جديد من المبيعات</span>' : ''}<span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || 'غير مكتمل')}</span><span class="hs" style="background:${up[2]}1a;color:${up[2]}">${esc(up[1])}</span>${f.dashboard === 'تم' ? '<span class="hs sent">تم تسليم الداش بورد</span>' : ''}</div>
     <div class="prog"><i style="width:${p}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}</div>
     ${miss.length ? `<div class="miss">${miss.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--grn);font-weight:700"><i class="fa-solid fa-circle-check"></i> جميع المستندات مكتملة</div>'}
     ${f.lastUpdate ? `<div class="small muted">آخر تحديث: ${esc(f.lastUpdate)}</div>` : ''}
     ${fdFileCount(f) ? `<div class="small" style="color:var(--p2);font-weight:700"><i class="fa-solid fa-paperclip"></i> ${fdFileCount(f)} ملف مرفق</div>` : ''}
+    ${fdExpSoon(f).map(x => `<div class="small ${daysTo(x.d) < 0 ? 'red' : 'amber'}" style="font-weight:700"><i class="fa-solid fa-hourglass-end"></i> ${esc(x.l)} ${daysTo(x.d) < 0 ? 'منتهي' : `ينتهي خلال ${daysTo(x.d)} يوم`}</div>`).join('')}
+    ${(miss.length || !yes(f.signClient)) ? `<div class="frow" style="justify-content:space-between"><span class="small ${fdNeedsRemind(f) && fdLastRemind(f) ? 'red' : 'muted'}">${fdLastRemind(f) ? `آخر تذكير منذ ${fdRemindAge(f)} يوم (${(f.reminders || []).length} مرة)` : 'لم يُرسل تذكير بعد'}</span>${canEditFolders() ? `<button class="btn line sm wa" data-fdwa="${esc(f._docId)}"><i class="fa-brands fa-whatsapp"></i> تذكير</button>` : ''}</div>` : ''}
   </div>`;
 }
 const fdFilesOf = k => { const f = FD.cur && FD.map.get(FD.cur); return Array.isArray(f?.files?.[k]) ? f.files[k] : []; };
@@ -1014,6 +1022,7 @@ const fdFileCount = f => Object.values(f?.files || {}).reduce((s, a) => s + (Arr
 function fdFilesHtml(k) {
   const list = fdFilesOf(k), ed = canEditFolders();
   return `<div class="fdfiles">${list.map((x, i) => `<div class="fdfile"><a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.name)}"><i class="fa-solid ${/pdf/i.test(x.type || x.name) ? 'fa-file-pdf' : /image/i.test(x.type || '') ? 'fa-file-image' : 'fa-file-lines'}"></i> ${esc(x.name)}</a>${ed ? `<button type="button" class="iconbtn" data-fdfdel="${k}|${i}" title="إزالة"><i class="fa-solid fa-xmark"></i></button>` : ''}</div>`).join('')}
+    ${ed && AI_DOCS.includes(k) && list.length ? `<button type="button" class="btn line sm" data-fdai="${k}|${list.length - 1}"><i class="fa-solid fa-wand-magic-sparkles"></i> مراجعة ذكية</button>` : ''}${fdAiHtml(k)}
     ${ed ? `<label class="btn line sm fdup"><i class="fa-solid fa-paperclip"></i> ${FD.cur ? 'إرفاق ملف' : 'احفظ الملف أولًا للإرفاق'}<input type="file" multiple data-fdup="${k}" ${FD.cur ? '' : 'disabled'} accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx"></label>` : ''}</div>`;
 }
 function renderFdDocs() {
@@ -1067,6 +1076,7 @@ function openFolder(id) {
   const link = /^https?:\/\//i.test(f?.file || '') ? ` · <a href="${esc(f.file)}" target="_blank" rel="noopener"><i class="fa-brands fa-google-drive"></i> فتح الملف</a>` : '';
   $('fdMeta').innerHTML = f ? `${f.updatedBy ? `آخر تعديل بواسطة ${esc(f.updatedBy)}` : ''}${f.updatedAt ? ` في ${esc(new Date(f.updatedAt).toLocaleString('ar-EG'))}` : ''}${link}` : '';
   $('fdDel').classList.toggle('hidden', !f || !isMgr());
+  $('fdRemind').classList.toggle('hidden', !f || !canEditFolders() || !(fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient)));
   $('fdSave').classList.toggle('hidden', ro);
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
   $('fdMsg').textContent = ''; renderFdDocs(); renderFdLog(f);
@@ -1160,6 +1170,103 @@ async function fdDoImport() {
   msg.textContent = `✓ تمت إضافة ${added} وتحديث ${updated} وتخطي ${skipped}${failed ? ` وتعذّر حفظ ${failed}` : ''}`;
   renderFolders();
 }
+
+// ---------- (2) تذكير النواقص بالواتساب ----------
+const FD_REMIND_DAYS = 3;
+const waPhone = v => { const all = String(v || '').split(/[-–,/|]| و /).map(digits).filter(Boolean); const pick = all.find(d => /^(9665|05|5)\d{8}$/.test(d)) || all[0] || ''; let d = pick; if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('9660')) d = '966' + d.slice(4); if (d.startsWith('05')) d = '966' + d.slice(1); else if (/^5\d{8}$/.test(d)) d = '966' + d; return d; };
+const fdLastRemind = f => Math.max(0, ...(f.reminders || []).map(r => r.at || 0));
+const fdNeedsRemind = f => { const miss = fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient); if (!miss) return false; const l = fdLastRemind(f); return !l || Date.now() - l > FD_REMIND_DAYS * 864e5; };
+const fdRemindAge = f => { const l = fdLastRemind(f); return l ? Math.floor((Date.now() - l) / 864e5) : null; };
+function fdRemindText(f) {
+  const miss = fdNeeded(f).filter(([k]) => fdMissing(f, k)).map(([, l]) => l);
+  const name = String(f.centerName || f.clientName || '').trim();
+  const lines = [`السادة/ ${name} المحترمين،`, 'السلام عليكم ورحمة الله وبركاته،', '', 'نشكر لكم انضمامكم إلى منصة نبضي. ولاستكمال ملفكم وتفعيل خدماتكم على المنصة، نأمل التكرم بتزويدنا بما يلي:'];
+  if (!yes(f.signClient)) lines.push('• توقيع العقد وإعادة إرساله');
+  miss.forEach(m => lines.push('• ' + m));
+  lines.push('', 'ويمكنكم إرسالها عبر هذه المحادثة، ونحن في خدمتكم لأي استفسار.', '', 'مع خالص التحية،', 'فريق الدعم الفني — منصة نبضي');
+  return lines.join('\n');
+}
+async function fdRemind(id) {
+  const f = FD.map.get(id); if (!f) return;
+  const ph = waPhone(f.ownerPhone);
+  if (!ph || ph.length < 11) { toast('لا يوجد رقم جوال صالح للواتساب في ملف هذا العميل', 'err'); return; }
+  window.open(`https://wa.me/${ph}?text=${encodeURIComponent(fdRemindText(f))}`, '_blank', 'noopener');
+  const r = { at: Date.now(), by: actor() };
+  const patch = { reminders: [...(f.reminders || []), r].slice(-50), log: [...(f.log || []), fdLogEntry('إرسال تذكير بالنواقص عبر واتساب')], updatedAt: Date.now(), updatedBy: actor() };
+  try { await withTimeout(setDoc(doc(col('clientFolders'), id), patch, { merge: true }), 12000, 'تأخر الحفظ'); FD.map.set(id, { ...f, ...patch }); renderFolders(); if (FD.cur === id) renderFdLog(FD.map.get(id)); }
+  catch (e) { toast('تم فتح الواتساب، لكن تعذّر تسجيل التذكير', 'err'); }
+}
+
+// ---------- (3) ربط المبيعات بالدعم ----------
+const FD_FROM_STAGE = 'توقيع العقد';
+const CLIENT_DOC_MAP = { docCr: 'cr', docVat: 'vat', docIban: 'iban' };
+async function fdFindForClient(c) {
+  const out = [];
+  try { (await getDocs(query(col('clientFolders'), where('clientId', '==', c.id)))).forEach(d => { const x = d.data(); if (!x.deletedAt) out.push({ ...x, _docId: d.id }); }); } catch (e) {}
+  if (!out.length && c.name) { try { (await getDocs(query(col('clientFolders'), where('clientName', '==', String(c.name).trim())))).forEach(d => { const x = d.data(); if (!x.deletedAt) out.push({ ...x, _docId: d.id }); }); } catch (e) {} }
+  return out[0] || null;
+}
+async function fdEnsureFromClient(c, stage) {
+  try {
+    if (!c || STAGES.indexOf(normStage(stage)) < STAGES.indexOf(FD_FROM_STAGE)) return;
+    const ex = await fdFindForClient(c);
+    if (ex) { if (!ex.clientId) await setDoc(doc(col('clientFolders'), ex._docId), { clientId: c.id }, { merge: true }); return; }
+    const id = 'fd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), now = Date.now();
+    const docs = {}, files = {};
+    for (const [ck, fk] of Object.entries(CLIENT_DOC_MAP)) { const d = c.docs?.[ck]; if (d?.url) { docs[fk] = 'نعم'; files[fk] = [{ ...d, by: c.addedBy || '' }]; } }
+    const rec = { id, clientId: c.id, no: '', clientName: String(c.name || '').trim(), centerName: String(c.contractTradeName || c.name || '').trim(), specialty: fdCanonSpec(c.specialty), ownerName: c.contactPerson || '', ownerPhone: c.phone || '', agent: c.addedBy || actor(),
+      contractStatus: 'غير مكتمل', contractSentAt: '', signClient: 'نعم', signMgmt: '', docs, files, uploadStatus: 'none', dashboard: '', clientStatus: 'تم توقيع العقد من العميل — بانتظار استكمال المستندات', lastUpdate: '', file: c.supportPackage?.driveLink || '', notes: '',
+      source: 'sales', createdAt: now, createdBy: actor(), updatedAt: now, updatedBy: actor(), log: [{ at: now, by: actor(), what: `إنشاء الملف تلقائيًا من المبيعات بعد «${FD_FROM_STAGE}»` }] };
+    await setDoc(doc(col('clientFolders'), id), rec);
+    if (FD.unsub) FD.map.set(id, { ...rec, _docId: id });
+    toast('✓ تم إنشاء ملف العميل لدى الدعم الفني تلقائيًا', 'ok');
+  } catch (e) { /* لا نوقف عمل المبيعات لو فشل الإنشاء */ }
+}
+async function fdClientBox(c) {
+  const box = $('clientFolderBox'); if (!box) return;
+  const f = await fdFindForClient(c);
+  if (!$('clientFolderBox') || $('clientFolderBox') !== box) return;
+  if (!f) { box.innerHTML = STAGES.indexOf(normStage(c.stage)) >= STAGES.indexOf(FD_FROM_STAGE) ? '<div class="small muted"><i class="fa-solid fa-folder"></i> لا يوجد ملف لدى الدعم الفني بعد</div>' : ''; return; }
+  const need = fdNeeded(f), done = fdDoneDocs(f), miss = need.filter(([k]) => fdMissing(f, k)).map(([, l]) => l);
+  box.innerHTML = `<div class="fdbox"><div><b><i class="fa-solid fa-folder-open"></i> ملف العميل لدى الدعم الفني</b> <span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || '')}</span> <span class="hs sent">${esc(fdUpLabel(f.uploadStatus))}</span></div>
+    <div class="prog" style="width:100%"><i style="width:${pct(done, need.length)}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}${!yes(f.signClient) ? ' · بانتظار توقيع العميل' : ''}</div>
+    ${miss.length ? `<div class="small"><b class="red">المطلوب من العميل:</b> ${esc(miss.join('، '))}</div>` : '<div class="small" style="color:var(--grn);font-weight:700">جميع المستندات مكتملة</div>'}</div>`;
+}
+
+// ---------- (4) مراجعة Claude للمستندات ----------
+const AI_URL = '';
+const AI_DOCS = ['cr', 'vat', 'license', 'address', 'iban'];
+const fdExpiry = f => Object.entries(f.ai || {}).map(([k, a]) => ({ k, l: (FD_DOCS.find(x => x[0] === k) || [, k])[1], d: a?.expiryDate })).filter(x => /^\d{4}-\d{2}-\d{2}$/.test(x.d || ''));
+const daysTo = d => Math.round((new Date(d + 'T12:00:00Z') - new Date(cairoDate() + 'T12:00:00Z')) / 864e5);
+const fdExpSoon = f => fdExpiry(f).filter(x => daysTo(x.d) <= 30);
+async function fdAiReview(k, i) {
+  const id = FD.cur, f = id && FD.map.get(id), file = f?.files?.[k]?.[i];
+  if (!file) return;
+  const msg = $('fdMsg');
+  if (!AI_URL) { msg.className = 'msg err'; msg.textContent = 'خدمة المراجعة الذكية لم تُفعّل بعد'; return; }
+  msg.className = 'msg'; msg.textContent = `جارٍ مراجعة «${file.name}» بواسطة Claude…`;
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'review', idToken, fileUrl: file.url, mimeType: file.type || '', docKey: k, docLabel: (FD_DOCS.find(x => x[0] === k) || [, k])[1], clientName: f.clientName, centerName: f.centerName }) }).then(r => r.json()), 90000, 'استغرقت المراجعة وقتًا أطول من المتوقع');
+    if (!res.ok) throw new Error(res.error || 'تعذّرت المراجعة');
+    const a = { ...res.result, at: Date.now(), by: actor(), fileName: file.name };
+    const cur = FD.map.get(id);
+    const patch = { ai: { ...(cur.ai || {}), [k]: a }, log: [...(cur.log || []), fdLogEntry(`مراجعة ذكية لـ«${file.name}»${a.expiryDate ? ` — ينتهي في ${a.expiryDate}` : ''}`)], updatedAt: Date.now(), updatedBy: actor() };
+    await withTimeout(setDoc(doc(col('clientFolders'), id), patch, { merge: true }), 12000, 'تأخر الحفظ');
+    FD.map.set(id, { ...cur, ...patch }); renderFdDocs(); renderFdLog(FD.map.get(id)); renderFolders();
+    msg.className = a.problems?.length ? 'msg err' : 'msg ok'; msg.textContent = a.problems?.length ? `⚠ ملاحظات: ${a.problems.join(' · ')}` : '✓ تمت المراجعة ولا توجد ملاحظات';
+  } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
+}
+function fdAiHtml(k) {
+  const f = FD.cur && FD.map.get(FD.cur), a = f?.ai?.[k]; if (!a) return '';
+  const exp = a.expiryDate ? daysTo(a.expiryDate) : null;
+  return `<div class="fdai"><b><i class="fa-solid fa-wand-magic-sparkles"></i> مراجعة Claude</b>
+    ${a.entityName ? `<div>الاسم: ${esc(a.entityName)} ${a.nameMatches === false ? '<b class="red">(غير مطابق لاسم العميل)</b>' : a.nameMatches ? '<span style="color:var(--grn)">✓ مطابق</span>' : ''}</div>` : ''}
+    ${a.number ? `<div>الرقم: <b dir="ltr">${esc(a.number)}</b></div>` : ''}
+    ${a.expiryDate ? `<div>تاريخ الانتهاء: <b class="${exp < 0 ? 'red' : exp <= 30 ? 'amber' : ''}">${esc(fmtDate(a.expiryDate))}</b> ${exp < 0 ? '<b class="red">— منتهي</b>' : exp <= 30 ? `<b class="amber">— باقي ${exp} يوم</b>` : ''}</div>` : ''}
+    ${(a.problems || []).length ? `<div class="red">⚠ ${esc(a.problems.join(' · '))}</div>` : ''}</div>`;
+}
+
 function fdExcel() {
   const list = fdFiltered(fdLive()).sort((a, b) => (+a.no || 1e9) - (+b.no || 1e9));
   const cols = ['رقم', 'اسم العميل', 'اسم المركز', 'التخصص', 'المسؤول', 'الموظف المسؤول', 'رقم المسؤول', 'حالة العميل', 'حالة العقد', 'تاريخ إرسال العقد', 'توقيع العميل', 'توقيع الإدارة', ...FD_DOCS.map(x => x[1]), 'رفع على النظام', 'آخر تحديث', 'تسليم الداش بورد', 'الملف', 'ملاحظات'];
@@ -1185,10 +1292,13 @@ $('fdImpGo').onclick = fdDoImport;
 $('supFolders').addEventListener('click', e => {
   const st = e.target.closest('[data-fdstat]'); if (st) { const k = st.dataset.fdstat; FD.f.stat = (k === 'all' || FD.f.stat === k) ? '' : k; renderFolders(); return; }
   const sp = e.target.closest('[data-fdspec]'); if (sp) { const k = sp.dataset.fdspec; FD.f.spec = FD.f.spec === k ? '' : k; renderFolders(); return; }
+  const wa = e.target.closest('[data-fdwa]'); if (wa) { e.stopPropagation(); fdRemind(wa.dataset.fdwa); return; }
   const op = e.target.closest('[data-fdopen]'); if (op) openFolder(op.dataset.fdopen);
 });
 $('fdDocs').addEventListener('change', e => { const inp = e.target.closest('[data-fdup]'); if (inp) { const fl = [...inp.files]; inp.value = ''; fdUpload(inp.dataset.fdup, fl); } });
 $('fdRep').onclick = () => { setTab('reports'); RP.type = 'folders'; const b = document.querySelector('#repTypes [data-rtype="folders"]'); if (b) b.click(); runReport(); };
+$('fdDocs').addEventListener('click', e => { const ai = e.target.closest('[data-fdai]'); if (ai) { const [k, i] = ai.dataset.fdai.split('|'); fdAiReview(k, +i); return; } });
+$('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
 $('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
 $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !canEditFolders()) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
@@ -1653,6 +1763,8 @@ function repFolders(from, to, empId) {
   <div class="rsec"><h3>تم التعاقد ولم يكتمل الرفع (${notUp.length})</h3>${tbl(['#', 'العميل', 'الموظف', 'حالة الرفع', 'حالة العميل'], notUp.map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.agent || '—')}</td><td>${esc(fdUpLabel(f.uploadStatus))}</td><td class="note">${esc(f.clientStatus || '')}</td></tr>`))}</div>
   <div class="rsec"><h3>بانتظار توقيع العميل (${waitC.length})</h3>${tbl(['#', 'العميل', 'الموظف', 'تاريخ إرسال العقد', 'حالة العميل'], waitC.map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.agent || '—')}</td><td>${esc(f.contractSentAt || '—')}</td><td class="note">${esc(f.clientStatus || '')}</td></tr>`))}</div>
   <div class="rsec"><h3>بانتظار توقيع الإدارة (${waitM.length})</h3>${tbl(['#', 'العميل', 'الموظف', 'تاريخ إرسال العقد'], waitM.map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.agent || '—')}</td><td>${esc(f.contractSentAt || '—')}</td></tr>`))}</div>
+  <div class="rsec"><h3>مستندات منتهية أو تنتهي خلال 30 يومًا</h3>${tbl(['#', 'العميل', 'المستند', 'تاريخ الانتهاء', 'المتبقي'], all.flatMap(f => fdExpSoon(f).map(x => ({ f, x }))).sort((a, b) => a.x.d.localeCompare(b.x.d)).map(({ f, x }, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(x.l)}</td><td>${fmtDate(x.d)}</td><td>${daysTo(x.d) < 0 ? 'منتهي' : daysTo(x.d) + ' يوم'}</td></tr>`), 'لا توجد مستندات قريبة الانتهاء (من المستندات التي تمت مراجعتها)')}</div>
+  <div class="rsec"><h3>متابعة التذكيرات</h3><div class="rkpis">${rk('تذكيرات خلال الفترة', all.reduce((s, f) => s + (f.reminders || []).filter(r => inR(r.at)).length, 0))}${rk('عملاء تحتاج تذكيرًا الآن', all.filter(fdNeedsRemind).length)}${rk('لم يُرسل لهم تذكير مطلقًا', all.filter(f => missOf(f).length && !fdLastRemind(f)).length)}</div></div>
   <div class="rsec"><h3>الملفات الجاهزة بالكامل (${ready.length})</h3>${tbl(['#', 'العميل', 'التخصص', 'الموظف'], sortNo(ready).map((f, i) => `<tr><td>${i + 1}</td><td class="l">${esc(f.clientName)}</td><td>${esc(f.specialty || '')}</td><td>${esc(f.agent || '—')}</td></tr>`))}</div>
   <div class="rsign"><div>توقيع مشرف الدعم الفني: ....................</div><div>اعتماد الإدارة: ....................</div></div>`;
 }
@@ -1746,6 +1858,7 @@ async function saveClientForm() {
     $('cfModal').classList.add('hidden');
     toast(c ? '✓ تم حفظ بيانات العميل' : '✓ تم تسجيل العميل بنجاح', 'ok');
     render(); if (state.tab === 'allclients') renderAllClients();
+    fdEnsureFromClient(merged, stage);
     if (stage === 'إرفاق رابط Google Drive بالبيانات' || stage === 'إرسال البيانات إلى الدعم الفني') setTimeout(() => openHandoff(merged), 200);
   } catch (e) { msg.textContent = e.message || 'تعذّر الحفظ'; }
   finally { btn.disabled = false; btn.textContent = 'حفظ بيانات العميل'; }

@@ -1,0 +1,185 @@
+/**
+ * خدمة نبضي الذكية — برنامج وسيط على حساب Google الخاص بالإدارة
+ * 1) مراجعة مستندات العملاء بواسطة Claude (يُستدعى من نبضي CRM)
+ * 2) التقرير الأسبوعي لملفات العملاء (يُرسل بالبريد كل خميس)
+ *
+ * الإعدادات (Project Settings ← Script properties):
+ *   ANTHROPIC_API_KEY : مفتاح Claude — يضعه المدير بنفسه
+ *   REPORT_TO         : عناوين البريد لاستلام التقرير الأسبوعي (مفصولة بفاصلة)
+ */
+const CFG = {
+  firebaseWebKey: 'AIzaSyDI1SJ696IKaAk8567rXWeyDRz6Yjv94Nc',
+  projectId: 'nabdi-crm',
+  appId: 'cs-shifts-app',
+  bucketPrefix: 'https://firebasestorage.googleapis.com/v0/b/nabdi-crm.firebasestorage.app/',
+  model: 'claude-sonnet-5-5',
+  dailyLimitPerUser: 150,
+  maxFileBytes: 15 * 1024 * 1024,
+  crmUrl: 'https://yousrishams.github.io/Nabdicrm/'
+};
+const prop = k => PropertiesService.getScriptProperties().getProperty(k) || '';
+const json = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+
+// ================= (1) مراجعة المستندات =================
+function doPost(e) {
+  try {
+    const body = JSON.parse(e.postData.contents || '{}');
+    const user = verifyUser_(body.idToken);
+    if (body.action === 'review') return json({ ok: true, result: reviewDoc_(body, user) });
+    return json({ ok: false, error: 'طلب غير معروف' });
+  } catch (err) {
+    return json({ ok: false, error: String(err.message || err) });
+  }
+}
+function doGet() { return json({ ok: true, service: 'nabdi-ai', model: CFG.model }); }
+
+function verifyUser_(idToken) {
+  if (!idToken) throw new Error('يرجى تسجيل الدخول أولًا');
+  const r = UrlFetchApp.fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' + CFG.firebaseWebKey, {
+    method: 'post', contentType: 'application/json', payload: JSON.stringify({ idToken }), muteHttpExceptions: true });
+  const u = (JSON.parse(r.getContentText()).users || [])[0];
+  if (!u || !(u.providerUserInfo || []).length) throw new Error('هذه الخدمة متاحة لأصحاب الحسابات المسجلة فقط');
+  // حد يومي لكل مستخدم لحماية الرصيد
+  const cache = CacheService.getScriptCache(), key = 'n_' + u.localId + '_' + Utilities.formatDate(new Date(), 'Asia/Riyadh', 'yyyyMMdd');
+  const n = Number(cache.get(key) || 0);
+  if (n >= CFG.dailyLimitPerUser) throw new Error('تم الوصول إلى الحد اليومي للمراجعات');
+  cache.put(key, String(n + 1), 6 * 60 * 60);
+  return u;
+}
+
+function reviewDoc_(b, user) {
+  const apiKey = prop('ANTHROPIC_API_KEY');
+  if (!apiKey) throw new Error('لم يتم إعداد مفتاح Claude بعد');
+  if (!String(b.fileUrl || '').startsWith(CFG.bucketPrefix)) throw new Error('رابط الملف غير مسموح');
+  const file = UrlFetchApp.fetch(b.fileUrl, { muteHttpExceptions: true });
+  if (file.getResponseCode() !== 200) throw new Error('تعذّر تحميل الملف');
+  const blob = file.getBlob(), bytes = blob.getBytes();
+  if (bytes.length > CFG.maxFileBytes) throw new Error('حجم الملف أكبر من المسموح للمراجعة (15 ميجابايت)');
+  const type = String(b.mimeType || blob.getContentType() || '').toLowerCase();
+  const data = Utilities.base64Encode(bytes);
+  let block;
+  if (type.includes('pdf')) block = { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } };
+  else if (/image\/(png|jpe?g|gif|webp)/.test(type)) block = { type: 'image', source: { type: 'base64', media_type: type.replace('jpg', 'jpeg'), data } };
+  else throw new Error('المراجعة الذكية تدعم ملفات PDF والصور فقط');
+
+  const prompt = [
+    'أنت مراجع مستندات لدى منصة نبضي الطبية في المملكة العربية السعودية.',
+    `المستند المتوقع: «${b.docLabel || b.docKey}». اسم العميل المسجل لدينا: «${b.clientName || ''}»${b.centerName && b.centerName !== b.clientName ? ` (الاسم التجاري: «${b.centerName}»)` : ''}.`,
+    'اقرأ المستند بعناية، ثم أعد كائن JSON فقط، بدون أي نص قبله أو بعده، بهذه الحقول:',
+    '{"docType": "نوع المستند الفعلي بالعربية", "isExpectedType": true/false, "entityName": "اسم المنشأة كما في المستند", "nameMatches": true/false/null, "number": "رقم السجل أو الرقم الضريبي أو رقم الترخيص أو الآيبان حسب المستند", "issueDate": "YYYY-MM-DD أو null", "expiryDate": "YYYY-MM-DD أو null", "problems": ["ملاحظات مختصرة بالعربية إن وجدت"]}',
+    'قواعد: حوّل التواريخ الهجرية إلى الميلادي. nameMatches تكون true إذا كان الاسم هو نفس المنشأة ولو اختلفت الصياغة قليلًا. أضف إلى problems: المستند غير المقروء، أو المنتهي، أو غير المطابق للنوع المتوقع، أو الاسم المختلف. لا تخترع أي معلومة غير موجودة في المستند.'
+  ].join('\n');
+
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: CFG.model, max_tokens: 1200, messages: [{ role: 'user', content: [block, { type: 'text', text: prompt }] }] })
+  });
+  const out = JSON.parse(res.getContentText());
+  if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
+  const text = (out.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+  const m = text.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('تعذّر قراءة نتيجة المراجعة');
+  const r = JSON.parse(m[0]);
+  const okDate = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) ? d : '';
+  return { docType: r.docType || '', isExpectedType: r.isExpectedType !== false, entityName: r.entityName || '', nameMatches: r.nameMatches === true ? true : r.nameMatches === false ? false : null,
+    number: r.number || '', issueDate: okDate(r.issueDate), expiryDate: okDate(r.expiryDate), problems: Array.isArray(r.problems) ? r.problems.slice(0, 6).map(String) : [], reviewedBy: user.email || '' };
+}
+
+// ================= (2) التقرير الأسبوعي =================
+function fsValue_(v) {
+  if (!v) return null;
+  if ('stringValue' in v) return v.stringValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return v.timestampValue;
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fsValue_);
+  if ('mapValue' in v) { const o = {}; const f = v.mapValue.fields || {}; for (const k in f) o[k] = fsValue_(f[k]); return o; }
+  return null;
+}
+function loadFolders_() {
+  const base = `https://firestore.googleapis.com/v1/projects/${CFG.projectId}/databases/(default)/documents/artifacts/${CFG.appId}/public/data/clientFolders`;
+  const headers = { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': CFG.projectId };
+  let out = [], token = '';
+  do {
+    const r = UrlFetchApp.fetch(base + '?pageSize=300' + (token ? '&pageToken=' + encodeURIComponent(token) : ''), { headers, muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) throw new Error('Firestore: ' + r.getContentText().slice(0, 300));
+    const j = JSON.parse(r.getContentText());
+    (j.documents || []).forEach(d => { const o = {}; const f = d.fields || {}; for (const k in f) o[k] = fsValue_(f[k]); if (!o.deletedAt) out.push(o); });
+    token = j.nextPageToken || '';
+  } while (token);
+  return out;
+}
+const DOCS = [['cr', 'السجل التجاري'], ['vat', 'الشهادة الضريبية'], ['license', 'الترخيص'], ['address', 'العنوان الوطني'], ['iban', 'الآيبان'], ['logo', 'اللوجو'], ['media', 'صور الباقات والعروض والمنتجات'], ['doctors', 'صور الأطباء']];
+const UP = { done: 'تم الرفع بالكامل', progress: 'جاري الرفع', basic: 'رفع البيانات الأساسية', none: 'لم يتم الرفع' };
+const isYes = v => String(v || '').trim() === 'نعم';
+const needed = f => DOCS.filter(([k]) => String((f.docs || {})[k] || '').trim() !== 'لا يوجد');
+const missing = f => needed(f).filter(([k]) => !isYes((f.docs || {})[k])).map(([, l]) => l);
+const esc_ = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function buildWeeklyReport_() {
+  const all = loadFolders_(), now = Date.now(), weekAgo = now - 7 * 864e5, n = all.length;
+  const pct = (a, b) => b ? Math.round(a * 100 / b) : 0;
+  const inWeek = ms => Number(ms || 0) >= weekAgo;
+  const cDone = all.filter(f => f.contractStatus === 'مكتمل').length, uDone = all.filter(f => f.uploadStatus === 'done').length;
+  const ready = all.filter(f => f.contractStatus === 'مكتمل' && f.uploadStatus === 'done' && !missing(f).length).length;
+  const needT = all.reduce((s, f) => s + needed(f).length, 0), haveT = all.reduce((s, f) => s + needed(f).filter(([k]) => isYes((f.docs || {})[k])).length, 0);
+  const upWeek = all.filter(f => inWeek(f.uploadDoneAt)), cWeek = all.filter(f => inWeek(f.contractDoneAt)), newWeek = all.filter(f => inWeek(f.createdAt) && f.source === 'sales');
+  const acts = [].concat(...all.map(f => (f.log || []).filter(x => inWeek(x.at))));
+  const byWho = {}; acts.forEach(x => { byWho[x.by || '—'] = (byWho[x.by || '—'] || 0) + 1; });
+  const reminders = all.reduce((s, f) => s + (f.reminders || []).filter(r => inWeek(r.at)).length, 0);
+  const waitC = all.filter(f => !isYes(f.signClient)), waitM = all.filter(f => !isYes(f.signMgmt));
+  const notUp = all.filter(f => f.contractStatus === 'مكتمل' && f.uploadStatus !== 'done');
+  const today = Utilities.formatDate(new Date(), 'Asia/Riyadh', 'yyyy-MM-dd');
+  const exp = [].concat(...all.map(f => Object.keys(f.ai || {}).map(k => ({ f, k, d: (f.ai[k] || {}).expiryDate })).filter(x => x.d && x.d <= Utilities.formatDate(new Date(now + 30 * 864e5), 'Asia/Riyadh', 'yyyy-MM-dd'))));
+  const docMiss = DOCS.map(([k, l]) => [l, all.filter(f => needed(f).some(x => x[0] === k) && !isYes((f.docs || {})[k])).length]).sort((a, b) => b[1] - a[1]);
+
+  const th = 'background:#5A3B8B;color:#fff;padding:7px;border:1px solid #5A3B8B;font-size:13px';
+  const td = 'padding:6px;border:1px solid #e2dcec;font-size:13px;text-align:center';
+  const tdl = td + ';text-align:right';
+  const kpi = (l, v, sub) => `<td style="padding:10px;border:1px solid #eee;border-radius:8px;text-align:center;background:#faf8fd"><div style="font-size:12px;color:#666">${l}</div><div style="font-size:22px;font-weight:bold;color:#1f1d2b">${v}</div>${sub ? `<div style="font-size:11px;color:#888">${sub}</div>` : ''}</td>`;
+  const table = (head, rows) => rows.length ? `<table style="width:100%;border-collapse:collapse;margin-top:6px"><tr>${head.map((h, i) => `<th style="${th}${i === 1 ? ';text-align:right' : ''}">${h}</th>`).join('')}</tr>${rows.join('')}</table>` : '<div style="color:#888;padding:8px">لا يوجد</div>';
+  const h3 = t => `<h3 style="color:#5A3B8B;border-right:4px solid #5A3B8B;padding-right:8px;margin:22px 0 6px">${t}</h3>`;
+
+  const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;max-width:820px;margin:auto;color:#1f1d2b;text-align:right">
+  <div style="background:#5A3B8B;color:#fff;padding:16px 20px;border-radius:12px 12px 0 0"><div style="font-size:20px;font-weight:bold">التقرير الأسبوعي لملفات العملاء</div><div style="font-size:13px;opacity:.9">منصة نبضي — الأسبوع المنتهي في ${today}</div></div>
+  <div style="border:1px solid #e7e2f1;border-top:0;padding:16px 20px;border-radius:0 0 12px 12px">
+  ${h3('الوضع الحالي')}
+  <table style="width:100%;border-spacing:6px"><tr>${kpi('إجمالي العملاء', n)}${kpi('عقود مكتملة', cDone, pct(cDone, n) + '%')}${kpi('تم الرفع بالكامل', uDone, pct(uDone, n) + '%')}${kpi('ملفات جاهزة 100%', ready, pct(ready, n) + '%')}</tr>
+  <tr>${kpi('اكتمال المستندات', pct(haveT, needT) + '%')}${kpi('بانتظار توقيع العميل', waitC.length)}${kpi('بانتظار توقيع الإدارة', waitM.length)}${kpi('تعاقدوا ولم يُرفعوا', notUp.length)}</tr></table>
+  ${h3('إنجاز هذا الأسبوع')}
+  <table style="width:100%;border-spacing:6px"><tr>${kpi('عملاء اكتمل رفعهم', upWeek.length)}${kpi('عقود اكتملت', cWeek.length)}${kpi('ملفات جديدة من المبيعات', newWeek.length)}${kpi('تذكيرات أُرسلت للعملاء', reminders)}</tr></table>
+  ${table(['#', 'الموظف', 'عدد التحديثات على الملفات'], Object.keys(byWho).sort((a, b) => byWho[b] - byWho[a]).map((k, i) => `<tr><td style="${td}">${i + 1}</td><td style="${tdl}">${esc_(k)}</td><td style="${td}">${byWho[k]}</td></tr>`))}
+  ${upWeek.length ? `<div style="margin-top:8px;font-size:13px">اكتمل رفعهم هذا الأسبوع: <b>${upWeek.map(f => esc_(f.clientName)).join('، ')}</b></div>` : ''}
+  ${h3('المستندات الناقصة حسب النوع')}
+  ${table(['#', 'المستند', 'عدد العملاء'], docMiss.map(([l, v], i) => `<tr><td style="${td}">${i + 1}</td><td style="${tdl}">${l}</td><td style="${td}">${v}</td></tr>`))}
+  ${exp.length ? h3('مستندات منتهية أو تنتهي خلال 30 يومًا') + table(['#', 'العميل', 'المستند', 'تاريخ الانتهاء'], exp.map((x, i) => `<tr><td style="${td}">${i + 1}</td><td style="${tdl}">${esc_(x.f.clientName)}</td><td style="${td}">${(DOCS.find(d => d[0] === x.k) || [, x.k])[1]}</td><td style="${td}">${x.d}</td></tr>`)) : ''}
+  ${h3(`تعاقدوا ولم يكتمل رفعهم (${notUp.length})`)}
+  ${table(['#', 'العميل', 'الموظف', 'حالة الرفع', 'النواقص'], notUp.map((f, i) => `<tr><td style="${td}">${i + 1}</td><td style="${tdl}">${esc_(f.clientName)}</td><td style="${td}">${esc_(f.agent || '—')}</td><td style="${td}">${UP[f.uploadStatus] || UP.none}</td><td style="${tdl}">${esc_(missing(f).join('، '))}</td></tr>`))}
+  ${h3(`بانتظار توقيع العميل (${waitC.length})`)}
+  ${table(['#', 'العميل', 'الموظف'], waitC.map((f, i) => `<tr><td style="${td}">${i + 1}</td><td style="${tdl}">${esc_(f.clientName)}</td><td style="${td}">${esc_(f.agent || '—')}</td></tr>`))}
+  ${waitM.length ? h3(`بانتظار توقيع الإدارة (${waitM.length})`) + table(['#', 'العميل', 'الموظف'], waitM.map((f, i) => `<tr><td style="${td}">${i + 1}</td><td style="${tdl}">${esc_(f.clientName)}</td><td style="${td}">${esc_(f.agent || '—')}</td></tr>`)) : ''}
+  <p style="margin-top:24px;font-size:12px;color:#888">التفاصيل الكاملة وملفات العملاء متاحة في نظام نبضي CRM: <a href="${CFG.crmUrl}">${CFG.crmUrl}</a></p>
+  </div></div>`;
+  return { html, subject: `التقرير الأسبوعي لملفات العملاء — منصة نبضي (${today})` };
+}
+
+/** يُرسل تلقائيًا كل خميس */
+function sendWeeklyReport() {
+  const to = prop('REPORT_TO');
+  if (!to) throw new Error('يرجى إضافة REPORT_TO في إعدادات البرنامج');
+  const r = buildWeeklyReport_();
+  MailApp.sendEmail({ to, subject: r.subject, htmlBody: r.html, name: 'منصة نبضي' });
+}
+/** تجربة: يرسل التقرير لصاحب الحساب فقط */
+function testReportToMe() {
+  const r = buildWeeklyReport_();
+  MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: '[تجربة] ' + r.subject, htmlBody: r.html, name: 'منصة نبضي' });
+}
+/** تشغيل مرة واحدة: جدولة الإرسال كل خميس الساعة 9 صباحًا بتوقيت الرياض */
+function setupWeeklySchedule() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendWeeklyReport').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('sendWeeklyReport').timeBased().onWeekDay(ScriptApp.WeekDay.THURSDAY).atHour(9).create();
+}

@@ -291,3 +291,7 @@ h3 i{color:var(--p2)}
 .fdup{margin:0;align-self:flex-start;cursor:pointer}.fdup input{display:none}
 .fdlogs{max-height:180px;overflow:auto;display:flex;flex-direction:column;gap:6px;margin-top:6px}
 .fdlog{font-size:12px;border-inline-start:3px solid var(--p3);padding-inline-start:8px}
+.fcard.late{border-color:#fecdd3;box-shadow:0 0 0 2px #fecdd3}
+.btn.wa{color:#16a34a;border-color:#bbf7d0}
+.fdbox{border:1px solid var(--b);border-radius:12px;padding:10px 12px;background:#fcfbff;margin:10px 0;display:flex;flex-direction:column;gap:4px}
+.fdai{margin-top:6px;font-size:12px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
