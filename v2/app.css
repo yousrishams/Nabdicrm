@@ -254,3 +254,34 @@ h3 i{color:var(--p2)}
   .frow select,.frow input{border:0;padding:0;min-width:0;appearance:none;font-weight:700}
 }
 .seg.dim{opacity:.45;pointer-events:none}
+
+/* ملفات العملاء (الدعم الفني) */
+.supview{margin-bottom:12px}
+.fdash{display:grid;grid-template-columns:3fr 2fr;gap:12px;margin-bottom:12px}
+.fdash .card{margin:0}
+.fstats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.fstat{display:flex;justify-content:space-between;align-items:center;gap:6px;border:1px solid var(--b);border-radius:10px;padding:7px 10px;font-size:12.5px;font-weight:700;cursor:pointer;background:#fff;transition:.12s;border-inline-start:4px solid var(--c,var(--p2))}
+.fstat:hover{background:var(--p3)}
+.fstat.on{background:var(--p3);border-color:var(--p2)}
+.fstat b{font-size:16px;color:var(--t)}
+.fstats.spec .fstat{border-inline-start-color:#94a3b8}
+.fstat.tot{background:var(--p);color:#fff;border-color:var(--p)}.fstat.tot b{color:#fff}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.fcard{background:#fff;border-radius:16px;box-shadow:var(--sh);border:1px solid #f0ecf7;padding:14px;cursor:pointer;transition:.15s;display:flex;flex-direction:column;gap:6px}
+.fcard:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(90,59,139,.16);border-color:#cbbdf0}
+.fcard .fh{display:flex;gap:10px;align-items:flex-start}
+.fcard .fic{font-size:30px;line-height:1;color:var(--fc,#f59e0b)}
+.fcard h4{margin:0;font-size:14.5px;line-height:1.5}
+.fcard .sub{font-size:12px;color:var(--m)}
+.fcard .tags{display:flex;flex-wrap:wrap;gap:4px}
+.fcard .miss{display:flex;flex-wrap:wrap;gap:4px}
+.fcard .miss span{background:#fff1f2;color:#be123c;border-radius:8px;padding:1px 7px;font-size:11px;font-weight:700}
+.fcard .prog{width:100%;margin-top:2px}
+.hs.no{background:#f1f5f9;color:#475569}
+.fddocs{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin-top:6px}
+.fddoc{border:1px solid var(--b);border-radius:12px;padding:8px 10px;background:#fcfbff}
+.fddoc b{display:block;font-size:12.5px;margin-bottom:6px}
+.fddoc .seg{width:100%}.fddoc .seg button{flex:1;padding:5px 6px;font-size:12px}
+.fddoc .seg button.on.y{color:var(--grn)}.fddoc .seg button.on.n{color:var(--red)}.fddoc .seg button.on.na{color:var(--m)}
+.fdtools{gap:8px}
+@media (max-width:900px){.fdash{grid-template-columns:1fr}}

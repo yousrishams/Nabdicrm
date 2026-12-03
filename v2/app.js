@@ -741,7 +741,7 @@ function renderSupport() {
   if (q) list = list.filter(p => plain(p.clientName).includes(q) || (qd.length >= 3 && digits(p.phone).includes(qd)) || liveSTasks(p).some(t => plain(t.title).includes(q)));
   const order = { 'تم إرسال رابط البيانات': 0, 'تم الاستلام': 1, 'بانتظار رابط البيانات': 2, 'مرتجع لخدمات العملاء': 3, 'تم الرفع بنجاح': 4 };
   list.sort((x, y) => (order[x.handoffStatus] ?? 5) - (order[y.handoffStatus] ?? 5) || String(y.sentAt || '').localeCompare(String(x.sentAt || '')));
-  $('supAddTask').classList.toggle('hidden', !canManageSupport());
+  $('supAddTask').classList.toggle('hidden', !canManageSupport() || FD.view !== 'work');
   $('supList').innerHTML = list.length ? list.slice(0, 150).map(projHtml).join('') : '<div class="card empty">لا توجد ملفات</div>';
   // لوحة الإنجاز
   const board = new Map();
@@ -877,6 +877,221 @@ async function saveHandoff() {
     $('handoffModal').classList.add('hidden'); toast('✓ تمت إحالة الملف إلى فريق الدعم الفني', 'ok');
   } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
 }
+
+// ---------------- ملفات العملاء (الدعم الفني) — بنفس شكل شيت متابعة العملاء ----------------
+const FD_DOCS = [['cr', 'السجل التجاري'], ['vat', 'الشهادة الضريبية'], ['license', 'الترخيص'], ['address', 'العنوان الوطني'], ['iban', 'الآيبان'], ['logo', 'اللوجو'], ['media', 'صور الباقات والعروض والمنتجات'], ['doctors', 'صور الأطباء']];
+const FD_UP = [['done', 'تم الرفع بالكامل', '#16a34a'], ['progress', 'جاري الرفع', '#7c3aed'], ['basic', 'رفع البيانات الأساسية', '#2563eb'], ['none', 'لم يتم الرفع', '#dc2626']];
+const fdUpLabel = k => (FD_UP.find(x => x[0] === k) || FD_UP[3])[1];
+const FD = { map: new Map(), unsub: null, view: 'work', f: { q: '', spec: '', miss: '', up: '', stat: '' }, cur: null, docs: {} };
+const yes = v => String(v || '').trim() === 'نعم';
+const fdMissing = (f, k) => { const v = String(f.docs?.[k] || '').trim(); return v !== 'نعم' && v !== 'لا يوجد'; };
+const fdNeeded = f => FD_DOCS.filter(([k]) => String(f.docs?.[k] || '').trim() !== 'لا يوجد');
+const fdDoneDocs = f => FD_DOCS.filter(([k]) => yes(f.docs?.[k])).length;
+const fdComplete = f => f.contractStatus === 'مكتمل';
+const fdLive = () => [...FD.map.values()].filter(f => !f.deletedAt);
+const canEditFolders = () => isMgr() || isSupport(state.me) || canManageSupport();
+function startFolders() {
+  if (FD.unsub) return;
+  FD.unsub = onSnapshot(col('clientFolders'), snap => {
+    snap.docChanges().forEach(ch => { if (ch.type === 'removed') FD.map.delete(ch.doc.id); else FD.map.set(ch.doc.id, { ...ch.doc.data(), _docId: ch.doc.id }); });
+    if (state.tab === 'support' && FD.view === 'folders') renderFolders();
+  }, e => { $('fdGrid').innerHTML = `<div class="card empty">تعذّر تحميل ملفات العملاء: ${esc(e.message)}</div>`; });
+}
+function setSupView(v) {
+  FD.view = v;
+  $('supView').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  $('supWork').classList.toggle('hidden', v !== 'work'); $('supFolders').classList.toggle('hidden', v !== 'folders');
+  $('supAddTask').classList.toggle('hidden', v !== 'work' || !canManageSupport());
+  if (v === 'folders') { startFolders(); renderFolders(); }
+}
+// الفلاتر السريعة من لوحة المتابعة (نفس بنود لوحة التحكم في الشيت)
+const FD_STATS = [
+  ['all', 'إجمالي العملاء', () => true, '#5A3B8B'],
+  ['c_done', 'حالة العقد (مكتمل)', f => fdComplete(f), '#16a34a'],
+  ['c_wait_client', 'بانتظار توقيع العميل', f => !yes(f.signClient), '#f59e0b'],
+  ['c_wait_mgmt', 'بانتظار توقيع الإدارة', f => !yes(f.signMgmt), '#f59e0b'],
+  ['u_done', 'تم الرفع بالكامل', f => f.uploadStatus === 'done', '#16a34a'],
+  ...FD_DOCS.map(([k, l]) => ['m_' + k, l + ' الناقص', f => fdMissing(f, k), '#dc2626']),
+  ['dash', 'تسليم الداش بورد', f => f.dashboard === 'تم', '#0891b2'],
+  ['u_none', 'لم يتم رفعه', f => f.uploadStatus === 'none', '#dc2626'],
+  ['u_basic', 'رفع البيانات الأساسية', f => f.uploadStatus === 'basic', '#2563eb'],
+  ['u_progress', 'جاري الرفع', f => f.uploadStatus === 'progress', '#7c3aed']
+];
+const specKey = v => normName(v).replace(/\s+/g, ' ');
+function fdFiltered(all) {
+  const F = FD.f, q = plain(F.q), qd = digits(F.q), st = FD_STATS.find(x => x[0] === F.stat);
+  return all.filter(f => {
+    if (st && !st[2](f)) return false;
+    if (F.spec && specKey(f.specialty) !== F.spec) return false;
+    if (F.miss && !fdMissing(f, F.miss)) return false;
+    if (F.up && f.uploadStatus !== F.up) return false;
+    if (q && ![f.clientName, f.centerName, f.ownerName, f.agent, f.specialty].some(v => plain(v).includes(q)) && !(qd.length >= 3 && digits(f.ownerPhone).includes(qd))) return false;
+    return true;
+  });
+}
+function renderFolders() {
+  const all = fdLive();
+  $('fdImport').classList.toggle('hidden', !canManageSupport());
+  $('fdAdd').classList.toggle('hidden', !canEditFolders());
+  $('fdStats').innerHTML = FD_STATS.map(([k, l, fn, c]) => `<div class="fstat ${k === 'all' ? 'tot' : ''} ${FD.f.stat === k && k !== 'all' ? 'on' : ''}" style="--c:${c}" data-fdstat="${k}"><span>${esc(l)}</span><b>${all.filter(fn).length}</b></div>`).join('');
+  const specs = new Map();
+  for (const f of all) { const k = specKey(f.specialty); if (!k) continue; const r = specs.get(k) || { l: String(f.specialty).trim(), n: 0 }; r.n++; specs.set(k, r); }
+  const sl = [...specs.entries()].sort((a, b) => b[1].n - a[1].n);
+  $('fdSpec').innerHTML = sl.length ? sl.map(([k, r]) => `<div class="fstat ${FD.f.spec === k ? 'on' : ''}" data-fdspec="${esc(k)}"><span>${esc(r.l)}</span><b>${r.n}</b></div>`).join('') + `<div class="fstat tot"><span>الإجمالي</span><b>${all.length}</b></div>` : '<div class="empty">لا توجد بيانات</div>';
+  // قوائم الفلاتر
+  const keep = (id, html) => { const v = $(id).value; $(id).innerHTML = html; $(id).value = v; };
+  keep('fdSpecF', '<option value="">كل التخصصات</option>' + sl.map(([k, r]) => `<option value="${esc(k)}">${esc(r.l)}</option>`).join(''));
+  $('fdSpecF').value = FD.f.spec;
+  keep('fdMissF', '<option value="">كل المستندات</option>' + FD_DOCS.map(([k, l]) => `<option value="${k}">ناقص: ${esc(l)}</option>`).join(''));
+  $('fdMissF').value = FD.f.miss;
+  keep('fdUpF', '<option value="">كل حالات الرفع</option>' + FD_UP.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join(''));
+  $('fdUpF').value = FD.f.up;
+  const list = fdFiltered(all).sort((a, b) => (+a.no || 1e9) - (+b.no || 1e9) || String(a.clientName).localeCompare(String(b.clientName), 'ar'));
+  $('fdCount').textContent = `المعروض: ${list.length} من ${all.length}`;
+  $('fdGrid').innerHTML = list.length ? list.map(fdCard).join('') : `<div class="card empty" style="grid-column:1/-1">${all.length ? 'لا توجد ملفات مطابقة للبحث' : 'لا توجد ملفات بعد. ابدأ بإضافة ملف عميل أو استيراد بيانات الشيت.'}</div>`;
+}
+function fdCard(f) {
+  const need = fdNeeded(f), done = fdDoneDocs(f), p = pct(done, need.length);
+  const miss = need.filter(([k]) => fdMissing(f, k)).map(([, l]) => l);
+  const up = FD_UP.find(x => x[0] === f.uploadStatus) || FD_UP[3];
+  const color = f.uploadStatus === 'done' && !miss.length ? '#16a34a' : (fdComplete(f) ? '#f59e0b' : '#94a3b8');
+  return `<div class="fcard" data-fdopen="${esc(f._docId)}">
+    <div class="fh"><i class="fa-solid fa-folder${f.uploadStatus === 'done' ? '-closed' : '-open'} fic" style="--fc:${color}"></i>
+      <div style="flex:1;min-width:0"><h4>${f.no ? `<span class="muted">${esc(f.no)}.</span> ` : ''}${esc(f.clientName || 'عميل')}</h4>
+      <div class="sub">${esc(f.specialty || 'بدون تخصص')}${f.agent ? ` · الموظف: <b>${esc(f.agent)}</b>` : ''}</div></div></div>
+    <div class="tags"><span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || 'غير مكتمل')}</span><span class="hs" style="background:${up[2]}1a;color:${up[2]}">${esc(up[1])}</span>${f.dashboard === 'تم' ? '<span class="hs sent">تم تسليم الداش بورد</span>' : ''}</div>
+    <div class="prog"><i style="width:${p}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}</div>
+    ${miss.length ? `<div class="miss">${miss.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--grn);font-weight:700"><i class="fa-solid fa-circle-check"></i> جميع المستندات مكتملة</div>'}
+    ${f.lastUpdate ? `<div class="small muted">آخر تحديث: ${esc(f.lastUpdate)}</div>` : ''}
+  </div>`;
+}
+function renderFdDocs() {
+  $('fdDocs').innerHTML = FD_DOCS.map(([k, l]) => { const v = FD.docs[k] || ''; return `<div class="fddoc"><b>${esc(l)}</b><div class="seg">${[['نعم', 'y', 'متوفر'], ['لا', 'n', 'ناقص'], ['لا يوجد', 'na', 'غير مطلوب']].map(([val, c, t]) => `<button type="button" class="${c} ${v === val ? 'on' : ''}" data-fddoc="${k}|${val}">${t}</button>`).join('')}</div></div>`; }).join('');
+}
+function openFolder(id) {
+  const f = id ? FD.map.get(id) : null; FD.cur = f ? f._docId : null; FD.docs = { ...(f?.docs || {}) };
+  const ro = !canEditFolders();
+  $('fdTitle').innerHTML = `<i class="fa-solid fa-folder-open"></i> ${f ? esc(f.clientName) : 'ملف عميل جديد'}`;
+  const set = (i, v) => { $(i).value = v || ''; };
+  set('fdName', f?.clientName); set('fdCenter', f?.centerName); set('fdSpec1', f?.specialty); set('fdOwner', f?.ownerName); set('fdPhone', f?.ownerPhone); set('fdAgent', f?.agent);
+  $('fdContract').value = f?.contractStatus === 'مكتمل' ? 'مكتمل' : 'غير مكتمل'; set('fdSentAt', f?.contractSentAt); set('fdSignC', f?.signClient); set('fdSignM', f?.signMgmt);
+  $('fdUpload').innerHTML = FD_UP.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join(''); $('fdUpload').value = f?.uploadStatus || 'none';
+  $('fdDash').value = f?.dashboard === 'تم' ? 'تم' : ''; set('fdStatus', f?.clientStatus); set('fdLast', f?.lastUpdate); set('fdFile', f?.file); set('fdNotes', f?.notes);
+  $('fdSpecList').innerHTML = [...new Set(fdLive().map(x => String(x.specialty || '').trim()).filter(Boolean))].map(v => `<option value="${esc(v)}">`).join('');
+  $('fdAgentList').innerHTML = state.employees.map(e => `<option value="${esc(e.name)}">`).join('');
+  const link = /^https?:\/\//i.test(f?.file || '') ? ` · <a href="${esc(f.file)}" target="_blank" rel="noopener"><i class="fa-brands fa-google-drive"></i> فتح الملف</a>` : '';
+  $('fdMeta').innerHTML = f ? `${f.updatedBy ? `آخر تعديل بواسطة ${esc(f.updatedBy)}` : ''}${f.updatedAt ? ` في ${esc(new Date(f.updatedAt).toLocaleString('ar-EG'))}` : ''}${link}` : '';
+  $('fdDel').classList.toggle('hidden', !f || !isMgr());
+  $('fdSave').classList.toggle('hidden', ro);
+  $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
+  $('fdMsg').textContent = ''; renderFdDocs();
+  $('fdModal').classList.remove('hidden');
+}
+async function saveFolder() {
+  const msg = $('fdMsg'); msg.className = 'msg err';
+  const name = $('fdName').value.trim(); if (!name) { msg.textContent = 'يرجى كتابة اسم العميل'; return; }
+  const dup = fdLive().find(x => x._docId !== FD.cur && normName(x.clientName) === normName(name) && normName(x.centerName) === normName($('fdCenter').value));
+  if (dup && !confirm('يوجد ملف آخر بنفس اسم العميل. هل تريد الحفظ على أي حال؟')) return;
+  const old = FD.cur ? FD.map.get(FD.cur) : null, id = FD.cur || ('fd_' + Date.now());
+  const rec = { ...(old ? (({ _docId, _syncAt, ...r }) => r)(old) : { id, no: String(Math.max(0, ...fdLive().map(x => +x.no || 0)) + 1), createdAt: Date.now(), createdBy: actor() }),
+    clientName: name, centerName: $('fdCenter').value.trim(), specialty: $('fdSpec1').value.trim(), ownerName: $('fdOwner').value.trim(), ownerPhone: $('fdPhone').value.trim(), agent: $('fdAgent').value.trim(),
+    contractStatus: $('fdContract').value, contractSentAt: $('fdSentAt').value.trim(), signClient: $('fdSignC').value, signMgmt: $('fdSignM').value,
+    docs: { ...FD.docs }, uploadStatus: $('fdUpload').value, dashboard: $('fdDash').value, clientStatus: $('fdStatus').value.trim(), lastUpdate: $('fdLast').value.trim(), file: $('fdFile').value.trim(), notes: $('fdNotes').value.trim(),
+    updatedAt: Date.now(), updatedBy: actor() };
+  $('fdSave').disabled = true;
+  try {
+    await withTimeout(setDoc(doc(col('clientFolders'), id), rec), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
+    FD.map.set(id, { ...rec, _docId: id }); $('fdModal').classList.add('hidden'); toast('✓ تم حفظ ملف العميل', 'ok'); renderFolders();
+  } catch (e) { msg.textContent = /permission/i.test(e.message) ? 'لا توجد صلاحية للحفظ، يرجى التواصل مع المدير' : e.message; } finally { $('fdSave').disabled = false; }
+}
+async function deleteFolder() {
+  const f = FD.cur && FD.map.get(FD.cur); if (!f || !isMgr()) return;
+  if (!confirm(`هل تريد حذف ملف «${f.clientName}»؟`)) return;
+  try { await withTimeout(setDoc(doc(col('clientFolders'), f._docId), { deletedAt: Date.now(), deletedBy: actor() }, { merge: true }), 12000, 'تأخر الحذف'); f.deletedAt = Date.now(); $('fdModal').classList.add('hidden'); toast('✓ تم حذف الملف', 'ok'); renderFolders(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+// قراءة البيانات المنسوخة من Google Sheets (مفصولة بـ Tab، والخلايا متعددة الأسطر بين علامات تنصيص)
+function parseTsv(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+    else if (ch === '"' && cell === '') q = true;
+    else if (ch === '\t') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c).trim()));
+}
+const FD_COLS = { no: ['رقم'], clientName: ['اسم العميل'], centerName: ['اسم المركز'], specialty: ['التخصص'], ownerName: ['المسؤول', 'المسئول'], agent: ['الموظف المسئول', 'الموظف المسؤول'], ownerPhone: ['رقم المسئول', 'رقم المسؤول'], clientStatus: ['حالة العميل'], contractStatus: ['حالة العقد'], contractSentAt: ['تاريخ إرسال العقد'], signClient: ['توقيع العميل'], signMgmt: ['توقيع الإدارة'], d_cr: ['السجل التجاري'], d_vat: ['الشهادة الضريبية'], d_license: ['الترخيص'], d_address: ['العنوان الوطني'], d_iban: ['الآيبان', 'الايبان'], d_logo: ['اللوجو'], d_media: ['صور الباقات والعروض والمنتجات'], d_doctors: ['صور الأطباء', 'صور الاطباء'], uploadStatus: ['رفع على النظام بالكامل'], lastUpdate: ['آخر تحديث', 'اخر تحديث'], dashboard: ['تسليم الداش بورد'], file: ['الملف'], notes: ['ملاحظات'] };
+const upKey = v => { const s = normName(v); if (!s || s.includes('لم')) return 'none'; if (s.includes('جاري')) return 'progress'; if (s.includes('اساسي')) return 'basic'; if (s === 'تم' || s.includes('تم')) return 'done'; return 'none'; };
+const ynv = v => { const s = normName(v); if (!s) return ''; if (s.startsWith('نعم')) return 'نعم'; if (s.includes('لا يوجد')) return 'لا يوجد'; if (s.startsWith('لا')) return 'لا'; return ''; };
+function fdParseImport(text) {
+  const rows = parseTsv(text); const hi = rows.findIndex(r => r.some(c => normName(c) === normName('اسم العميل')));
+  if (hi < 0) throw new Error('لم يتم العثور على صف العناوين (اسم العميل). يرجى نسخ الورقة كاملة مع العناوين');
+  const head = rows[hi].map(c => normName(c)), idx = {};
+  for (const [k, names] of Object.entries(FD_COLS)) { const i = head.findIndex(h => names.some(n => h === normName(n))); if (i >= 0) idx[k] = i; }
+  // «المسؤول» ممكن يطابق «الموظف المسئول» بالغلط — نتأكد إنه عمود مختلف
+  if (idx.ownerName === idx.agent) delete idx.ownerName;
+  const get = (r, k) => idx[k] == null ? '' : String(r[idx[k]] || '').trim();
+  return rows.slice(hi + 1).filter(r => get(r, 'clientName')).map(r => ({
+    no: get(r, 'no'), clientName: get(r, 'clientName'), centerName: get(r, 'centerName'), specialty: get(r, 'specialty'), ownerName: get(r, 'ownerName'), agent: get(r, 'agent'), ownerPhone: get(r, 'ownerPhone'),
+    clientStatus: get(r, 'clientStatus'), contractStatus: normName(get(r, 'contractStatus')) === normName('مكتمل') ? 'مكتمل' : 'غير مكتمل', contractSentAt: get(r, 'contractSentAt'), signClient: ynv(get(r, 'signClient')), signMgmt: ynv(get(r, 'signMgmt')),
+    docs: Object.fromEntries(FD_DOCS.map(([k]) => [k, ynv(get(r, 'd_' + k))])), uploadStatus: upKey(get(r, 'uploadStatus')), lastUpdate: get(r, 'lastUpdate'), dashboard: normName(get(r, 'dashboard')).startsWith('تم') ? 'تم' : '', file: get(r, 'file'), notes: get(r, 'notes')
+  }));
+}
+function fdImpPreview() {
+  const t = $('fdImpText').value; if (!t.trim()) { $('fdImpPrev').textContent = ''; return; }
+  try { const l = fdParseImport(t); const ex = l.filter(r => fdLive().some(x => normName(x.clientName) === normName(r.clientName) && normName(x.centerName) === normName(r.centerName))).length; $('fdImpPrev').textContent = `تمت قراءة ${l.length} عميل — منهم ${ex} موجودون مسبقًا.`; }
+  catch (e) { $('fdImpPrev').textContent = e.message; }
+}
+async function fdDoImport() {
+  const msg = $('fdImpMsg'); msg.className = 'msg err';
+  let list; try { list = fdParseImport($('fdImpText').value); } catch (e) { msg.textContent = e.message; return; }
+  if (!list.length) { msg.textContent = 'لا توجد بيانات للاستيراد'; return; }
+  const upd = $('fdImpUpd').checked, me = actor(); let added = 0, updated = 0, skipped = 0, failed = 0;
+  $('fdImpGo').disabled = true;
+  for (const r of list) {
+    const ex = fdLive().find(x => normName(x.clientName) === normName(r.clientName) && normName(x.centerName) === normName(r.centerName));
+    if (ex && !upd) { skipped++; continue; }
+    const id = ex?._docId || ('fd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+    const rec = ex ? { ...(({ _docId, _syncAt, ...x }) => x)(ex), ...r, updatedAt: Date.now(), updatedBy: me } : { id, ...r, createdAt: Date.now(), createdBy: me, source: 'sheet', updatedAt: Date.now(), updatedBy: me };
+    try { await withTimeout(setDoc(doc(col('clientFolders'), id), rec), 12000, 'تأخر الحفظ'); FD.map.set(id, { ...rec, _docId: id }); ex ? updated++ : added++; msg.className = 'msg'; msg.textContent = `جاري الاستيراد… ${added + updated} من ${list.length}`; }
+    catch (e) { failed++; if (failed === 1 && /permission/i.test(e.message)) { msg.className = 'msg err'; msg.textContent = 'لا توجد صلاحية للحفظ في قاعدة البيانات'; break; } }
+  }
+  $('fdImpGo').disabled = false;
+  msg.className = failed ? 'msg err' : 'msg ok';
+  msg.textContent = `✓ تمت إضافة ${added} وتحديث ${updated} وتخطي ${skipped}${failed ? ` وتعذّر حفظ ${failed}` : ''}`;
+  renderFolders();
+}
+function fdExcel() {
+  const list = fdFiltered(fdLive()).sort((a, b) => (+a.no || 1e9) - (+b.no || 1e9));
+  const cols = ['رقم', 'اسم العميل', 'اسم المركز', 'التخصص', 'المسؤول', 'الموظف المسؤول', 'رقم المسؤول', 'حالة العميل', 'حالة العقد', 'تاريخ إرسال العقد', 'توقيع العميل', 'توقيع الإدارة', ...FD_DOCS.map(x => x[1]), 'رفع على النظام', 'آخر تحديث', 'تسليم الداش بورد', 'الملف', 'ملاحظات'];
+  const rows = list.map(f => [f.no, f.clientName, f.centerName, f.specialty, f.ownerName, f.agent, f.ownerPhone, f.clientStatus, f.contractStatus, f.contractSentAt, f.signClient, f.signMgmt, ...FD_DOCS.map(([k]) => f.docs?.[k] || ''), fdUpLabel(f.uploadStatus), f.lastUpdate, f.dashboard, f.file, f.notes]);
+  const t = `<table border="1"><tr>${cols.map(c => `<th style="background:#5A3B8B;color:#fff">${esc(c)}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(v => `<td style="mso-number-format:'\\@'">${esc(v || '')}</td>`).join('')}</tr>`).join('')}</table>`;
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>ملفات العملاء</x:Name><x:WorksheetOptions><x:DisplayRightToLeft/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head><body dir="rtl" style="font-family:Arial">${t}</body></html>`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + html], { type: 'application/vnd.ms-excel' })); a.download = `ملفات-العملاء-${cairoDate()}.xls`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+$('supView').onclick = e => { const b = e.target.closest('button[data-v]'); if (b) setSupView(b.dataset.v); };
+$('fdSearch').addEventListener('input', e => { FD.f.q = e.target.value; renderFolders(); });
+$('fdSpecF').onchange = e => { FD.f.spec = e.target.value; renderFolders(); };
+$('fdMissF').onchange = e => { FD.f.miss = e.target.value; renderFolders(); };
+$('fdUpF').onchange = e => { FD.f.up = e.target.value; renderFolders(); };
+$('fdClear').onclick = () => { FD.f = { q: '', spec: '', miss: '', up: '', stat: '' }; $('fdSearch').value = ''; renderFolders(); };
+$('fdAdd').onclick = () => openFolder(null);
+$('fdSave').onclick = saveFolder;
+$('fdDel').onclick = deleteFolder;
+$('fdXls').onclick = fdExcel;
+$('fdImport').onclick = () => { $('fdImpText').value = ''; $('fdImpPrev').textContent = ''; $('fdImpMsg').textContent = ''; $('fdImpModal').classList.remove('hidden'); };
+$('fdImpText').addEventListener('input', fdImpPreview);
+$('fdImpGo').onclick = fdDoImport;
+$('supFolders').addEventListener('click', e => {
+  const st = e.target.closest('[data-fdstat]'); if (st) { const k = st.dataset.fdstat; FD.f.stat = (k === 'all' || FD.f.stat === k) ? '' : k; renderFolders(); return; }
+  const sp = e.target.closest('[data-fdspec]'); if (sp) { const k = sp.dataset.fdspec; FD.f.spec = FD.f.spec === k ? '' : k; renderFolders(); return; }
+  const op = e.target.closest('[data-fdopen]'); if (op) openFolder(op.dataset.fdopen);
+});
+$('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !canEditFolders()) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
 
 // ---------------- حسابات الموظفين (للمدير) ----------------
@@ -2073,7 +2288,7 @@ function setTab(tab) {
   if (tab === 'accounts') loadAccounts();
   if (tab === 'itasks') { startItasks(); renderItasks(); }
   if (tab === 'support') { startBulletins(); renderBulletins(); }
-  if (tab === 'support') { startSupport(); renderSupport(); }
+  if (tab === 'support') { startSupport(); renderSupport(); if (FD.view === 'folders') { startFolders(); renderFolders(); } }
   if (tab === 'alllog') startAllLog(); else if (all.dayUnsub) { all.dayUnsub(); all.dayUnsub = null; }
   render();
 }

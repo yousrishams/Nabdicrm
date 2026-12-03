@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=222">
+<link rel="stylesheet" href="./app.css?v=223">
 </head>
 <body>
 
@@ -136,6 +136,8 @@
     <section id="tab-support" class="hidden">
       <div class="pagehead"><h1>الدعم الفني وتنفيذ العملاء</h1>
         <div class="tools"><button class="btn primary sm hidden" id="supAddTask"><i class="fa-solid fa-plus"></i> مهمة جديدة</button></div></div>
+      <div class="seg supview" id="supView"><button data-v="work" class="on"><i class="fa-solid fa-list-check"></i> متابعة التنفيذ</button><button data-v="folders"><i class="fa-solid fa-folder-open"></i> ملفات العملاء</button></div>
+      <div id="supWork">
       <div class="kpis" id="supKpis"></div>
       <div class="card filters">
         <div class="seg" id="supScope"><button data-s="active" class="on">الملفات النشطة</button><button data-s="waiting">بانتظار الاستلام</button><button data-s="mine">ملفاتي ومهامي</button><button data-s="late">متأخرة</button><button data-s="done">المكتملة</button><button data-s="returned">المُعادة للمبيعات</button></div>
@@ -145,6 +147,30 @@
         <div id="supList" class="suplist"></div>
         <div class="supside"><div class="card"><h3><i class="fa-solid fa-bullhorn"></i> نشرات وتعميمات الدعم</h3><div id="bulForm" class="hidden"><input id="bulTitle" maxlength="120" placeholder="عنوان النشرة"><textarea id="bulMsg" rows="3" maxlength="4000" placeholder="نص التعميم" style="margin-top:6px"></textarea><button class="btn primary sm block" id="bulSave">نشر التعميم</button></div><div id="bulList" class="list" style="margin-top:8px"></div></div>
         <div class="card"><h3><i class="fa-solid fa-ranking-star"></i> إنجاز فريق الدعم</h3><div id="supBoard"></div></div></div>
+      </div>
+      </div>
+      <!-- ملفات العملاء -->
+      <div id="supFolders" class="hidden">
+        <div class="fdash">
+          <div class="card"><h3><i class="fa-solid fa-gauge-high"></i> لوحة متابعة ملفات العملاء</h3><div id="fdStats" class="fstats"></div></div>
+          <div class="card"><h3><i class="fa-solid fa-stethoscope"></i> العملاء حسب التخصص</h3><div id="fdSpec" class="fstats spec"></div></div>
+        </div>
+        <div class="card filters">
+          <div class="frow fdtools">
+            <input id="fdSearch" placeholder="ابحث باسم العميل أو المركز أو المسؤول أو الجوال…" style="flex:2;min-width:200px">
+            <select id="fdSpecF" style="flex:1;min-width:140px"></select>
+            <select id="fdMissF" style="flex:1;min-width:140px"></select>
+            <select id="fdUpF" style="flex:1;min-width:140px"></select>
+          </div>
+          <div class="frow fdtools">
+            <button class="btn primary sm" id="fdAdd"><i class="fa-solid fa-folder-plus"></i> ملف عميل جديد</button>
+            <button class="btn line sm hidden" id="fdImport"><i class="fa-solid fa-file-import"></i> استيراد من الشيت</button>
+            <button class="btn line sm" id="fdXls"><i class="fa-solid fa-file-excel"></i> تصدير Excel</button>
+            <button class="btn line sm" id="fdClear"><i class="fa-solid fa-filter-circle-xmark"></i> مسح الفلاتر</button>
+            <span class="muted small" id="fdCount"></span>
+          </div>
+        </div>
+        <div id="fdGrid" class="fgrid"></div>
       </div>
     </section>
     <!-- حسابات الموظفين -->
@@ -334,6 +360,65 @@
   </div>
 </div>
 
+<!-- ملف عميل (الدعم الفني) -->
+<div id="fdModal" class="modal hidden">
+  <div class="sheet wide">
+    <button class="x" data-close="fdModal">×</button>
+    <h2 id="fdTitle"><i class="fa-solid fa-folder-open"></i> ملف العميل</h2>
+    <div class="fsec">بيانات العميل</div>
+    <div class="grid2">
+      <div><label>اسم العميل *</label><input id="fdName"></div>
+      <div><label>اسم المركز</label><input id="fdCenter"></div>
+      <div><label>التخصص</label><input id="fdSpec1" list="fdSpecList"><datalist id="fdSpecList"></datalist></div>
+      <div><label>المسؤول لدى العميل</label><input id="fdOwner"></div>
+      <div><label>رقم المسؤول</label><input id="fdPhone" dir="ltr" inputmode="tel"></div>
+      <div><label>الموظف المسؤول</label><input id="fdAgent" list="fdAgentList"><datalist id="fdAgentList"></datalist></div>
+    </div>
+    <div class="fsec">العقد</div>
+    <div class="grid2">
+      <div><label>حالة العقد</label><select id="fdContract"><option>غير مكتمل</option><option>مكتمل</option></select></div>
+      <div><label>تاريخ إرسال العقد</label><input id="fdSentAt" placeholder="مثال: 16 يونيو"></div>
+      <div><label>توقيع العميل</label><select id="fdSignC"><option value="">—</option><option>نعم</option><option>لا</option></select></div>
+      <div><label>توقيع الإدارة</label><select id="fdSignM"><option value="">—</option><option>نعم</option><option>لا</option></select></div>
+    </div>
+    <div class="fsec">المستندات والبيانات المطلوبة</div>
+    <div id="fdDocs" class="fddocs"></div>
+    <div class="fsec">الرفع على المنصة</div>
+    <div class="grid2">
+      <div><label>حالة الرفع</label><select id="fdUpload"></select></div>
+      <div><label>تسليم لوحة التحكم (الداش بورد)</label><select id="fdDash"><option value="">لم يتم</option><option value="تم">تم</option></select></div>
+    </div>
+    <label>حالة العميل</label><textarea id="fdStatus" rows="2" placeholder="وصف مختصر لموقف العميل الحالي"></textarea>
+    <label>آخر تحديث</label><input id="fdLast" placeholder="آخر ما تم مع العميل">
+    <label>الملف (رابط Google Drive أو اسم المجلد)</label><input id="fdFile" placeholder="https://drive.google.com/…">
+    <label>ملاحظات</label><textarea id="fdNotes" rows="2"></textarea>
+    <div id="fdMeta" class="muted small" style="margin-top:8px"></div>
+    <div class="frow" style="margin-top:14px;gap:8px">
+      <button id="fdSave" class="btn primary" style="flex:1">حفظ الملف</button>
+      <button id="fdDel" class="btn danger hidden">حذف</button>
+    </div>
+    <div id="fdMsg" class="msg"></div>
+  </div>
+</div>
+
+<!-- استيراد ملفات العملاء من الشيت -->
+<div id="fdImpModal" class="modal hidden">
+  <div class="sheet wide">
+    <button class="x" data-close="fdImpModal">×</button>
+    <h2><i class="fa-solid fa-file-import"></i> استيراد ملفات العملاء من Google Sheets</h2>
+    <ol class="small" style="line-height:2;margin:6px 0 10px">
+      <li>افتح الشيت وادخل على ورقة <b>«العملاء»</b>.</li>
+      <li>اضغط على المربع الصغير أعلى يمين الجدول لتحديد الورقة كلها، ثم <b>Ctrl + C</b>.</li>
+      <li>ارجع هنا واضغط داخل المربع بالأسفل، ثم <b>Ctrl + V</b>.</li>
+    </ol>
+    <textarea id="fdImpText" rows="8" dir="rtl" placeholder="الصق بيانات الشيت هنا (مع صف العناوين)"></textarea>
+    <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="fdImpUpd" style="width:auto"> تحديث بيانات العملاء الموجودين مسبقًا بنفس الاسم</label>
+    <div id="fdImpPrev" class="muted small" style="margin-top:8px"></div>
+    <button id="fdImpGo" class="btn primary block">استيراد</button>
+    <div id="fdImpMsg" class="msg"></div>
+  </div>
+</div>
+
 <!-- بيانات العميل الكاملة -->
 <div id="cfModal" class="modal hidden">
   <div class="sheet wide">
@@ -447,6 +532,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=222"></script>
+<script type="module" src="./app.js?v=223"></script>
 </body>
 </html>
