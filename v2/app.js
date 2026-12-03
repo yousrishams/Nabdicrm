@@ -921,6 +921,45 @@ const FD_STATS = [
   ['u_progress', 'جاري الرفع', f => f.uploadStatus === 'progress', '#7c3aed']
 ];
 const specKey = v => normName(v).replace(/\s+/g, ' ');
+const FD_SPECS = ['أسنان', 'جلدية وتجميل', 'طب عام', 'علاج طبيعي', 'علاج طبيعي وتأهيل', 'رعاية صحية وتأهيل', 'رعاية منزلية', 'طب نفسي', 'عيون وبصريات', 'مختبرات', 'أشعة وتشخيص', 'تغذية', 'مجمع متكامل', 'مركز طبي شامل', 'متعدد التخصصات', 'صيدليات', 'أدوية', 'مستلزمات طبية', 'أخرى'];
+function fdCanonSpec(v) {
+  const s = normName(v); if (!s) return '';
+  const has = w => s.includes(normName(w));
+  if (has('مستلزمات')) return 'مستلزمات طبية';
+  if (has('صيدل')) return 'صيدليات';
+  if (has('ادوي') || has('دواء')) return 'أدوية';
+  if (has('متعدد')) return 'متعدد التخصصات';
+  if (has('مجمع متكامل')) return 'مجمع متكامل';
+  if (has('مركز طبي شامل')) return 'مركز طبي شامل';
+  const parts = ['اسنان', 'جلدي', 'طب عام'].filter(has).length;
+  if (parts > 1) return 'متعدد التخصصات';
+  if (has('اسنان')) return 'أسنان';
+  if (has('جلدي') || has('تجميل')) return 'جلدية وتجميل';
+  if (has('طب عام')) return 'طب عام';
+  if (has('علاج طبيعي') && has('تاهيل')) return 'علاج طبيعي وتأهيل';
+  if (has('علاج طبيعي') || has('حجام')) return 'علاج طبيعي';
+  if (has('منزلي')) return 'رعاية منزلية';
+  if (has('رعاي') && has('تاهيل')) return 'رعاية صحية وتأهيل';
+  if (has('نفسي')) return 'طب نفسي';
+  if (has('عيون') || has('بصري')) return 'عيون وبصريات';
+  if (has('مختبر') || has('معمل')) return 'مختبرات';
+  if (has('اشع') || has('تشخيص')) return 'أشعة وتشخيص';
+  if (has('تغذي')) return 'تغذية';
+  const exact = FD_SPECS.find(x => normName(x) === s); return exact || String(v).trim();
+}
+async function fdTidy() {
+  if (!isMgr() && !canManageSupport()) return;
+  const sup = 'اماني', list = fdLive(); let n = 0;
+  for (const f of list) {
+    const spec = fdCanonSpec(f.specialty), agent = String(f.agent || '').trim() || sup;
+    if (spec === f.specialty && agent === f.agent) continue;
+    const ch = []; if (spec !== f.specialty) ch.push(`التخصص: ${spec}`); if (agent !== f.agent) ch.push(`الموظف المسؤول: ${agent}`);
+    const patch = { specialty: spec, agent, log: [...(f.log || []), fdLogEntry('توحيد البيانات — ' + ch.join(' · '))], updatedAt: Date.now(), updatedBy: actor() };
+    await withTimeout(setDoc(doc(col('clientFolders'), f._docId), patch, { merge: true }), 12000, 'تأخر الحفظ');
+    FD.map.set(f._docId, { ...f, ...patch }); n++;
+  }
+  renderFolders(); return n;
+}
 function fdFiltered(all) {
   const F = FD.f, q = plain(F.q), qd = digits(F.q), st = FD_STATS.find(x => x[0] === F.stat);
   return all.filter(f => {
@@ -935,6 +974,7 @@ function fdFiltered(all) {
 function renderFolders() {
   const all = fdLive();
   $('fdImport').classList.toggle('hidden', !canManageSupport());
+  $('fdTidy').classList.toggle('hidden', !isMgr());
   $('fdAdd').classList.toggle('hidden', !canEditFolders());
   $('fdStats').innerHTML = FD_STATS.map(([k, l, fn, c]) => `<div class="fstat ${k === 'all' ? 'tot' : ''} ${FD.f.stat === k && k !== 'all' ? 'on' : ''}" style="--c:${c}" data-fdstat="${k}"><span>${esc(l)}</span><b>${all.filter(fn).length}</b></div>`).join('');
   const specs = new Map();
@@ -1018,11 +1058,11 @@ function openFolder(id) {
   const ro = !canEditFolders();
   $('fdTitle').innerHTML = `<i class="fa-solid fa-folder-open"></i> ${f ? esc(f.clientName) : 'ملف عميل جديد'}`;
   const set = (i, v) => { $(i).value = v || ''; };
-  set('fdName', f?.clientName); set('fdCenter', f?.centerName); set('fdSpec1', f?.specialty); set('fdOwner', f?.ownerName); set('fdPhone', f?.ownerPhone); set('fdAgent', f?.agent);
+  set('fdName', f?.clientName); set('fdCenter', f?.centerName); set('fdOwner', f?.ownerName); set('fdPhone', f?.ownerPhone); set('fdAgent', f?.agent);
   $('fdContract').value = f?.contractStatus === 'مكتمل' ? 'مكتمل' : 'غير مكتمل'; set('fdSentAt', f?.contractSentAt); set('fdSignC', f?.signClient); set('fdSignM', f?.signMgmt);
   $('fdUpload').innerHTML = FD_UP.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join(''); $('fdUpload').value = f?.uploadStatus || 'none';
   $('fdDash').value = f?.dashboard === 'تم' ? 'تم' : ''; set('fdStatus', f?.clientStatus); set('fdLast', f?.lastUpdate); set('fdFile', f?.file); set('fdNotes', f?.notes);
-  $('fdSpecList').innerHTML = [...new Set(fdLive().map(x => String(x.specialty || '').trim()).filter(Boolean))].map(v => `<option value="${esc(v)}">`).join('');
+  { const cur = String(f?.specialty || '').trim(); $('fdSpec1').innerHTML = '<option value="">— اختر التخصص —</option>' + [...new Set([...FD_SPECS, ...(cur ? [cur] : [])])].map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join(''); $('fdSpec1').value = cur; }
   $('fdAgentList').innerHTML = state.employees.map(e => `<option value="${esc(e.name)}">`).join('');
   const link = /^https?:\/\//i.test(f?.file || '') ? ` · <a href="${esc(f.file)}" target="_blank" rel="noopener"><i class="fa-brands fa-google-drive"></i> فتح الملف</a>` : '';
   $('fdMeta').innerHTML = f ? `${f.updatedBy ? `آخر تعديل بواسطة ${esc(f.updatedBy)}` : ''}${f.updatedAt ? ` في ${esc(new Date(f.updatedAt).toLocaleString('ar-EG'))}` : ''}${link}` : '';
@@ -1091,7 +1131,7 @@ function fdParseImport(text) {
   if (idx.ownerName === idx.agent) delete idx.ownerName;
   const get = (r, k) => idx[k] == null ? '' : String(r[idx[k]] || '').trim();
   return rows.slice(hi + 1).filter(r => get(r, 'clientName')).map(r => ({
-    no: get(r, 'no'), clientName: get(r, 'clientName'), centerName: get(r, 'centerName'), specialty: get(r, 'specialty'), ownerName: get(r, 'ownerName'), agent: get(r, 'agent'), ownerPhone: get(r, 'ownerPhone'),
+    no: get(r, 'no'), clientName: get(r, 'clientName'), centerName: get(r, 'centerName'), specialty: fdCanonSpec(get(r, 'specialty')), ownerName: get(r, 'ownerName'), agent: get(r, 'agent'), ownerPhone: get(r, 'ownerPhone'),
     clientStatus: get(r, 'clientStatus'), contractStatus: normName(get(r, 'contractStatus')) === normName('مكتمل') ? 'مكتمل' : 'غير مكتمل', contractSentAt: get(r, 'contractSentAt'), signClient: ynv(get(r, 'signClient')), signMgmt: ynv(get(r, 'signMgmt')),
     docs: Object.fromEntries(FD_DOCS.map(([k]) => [k, ynv(get(r, 'd_' + k))])), uploadStatus: upKey(get(r, 'uploadStatus')), lastUpdate: get(r, 'lastUpdate'), dashboard: normName(get(r, 'dashboard')).startsWith('تم') ? 'تم' : '', file: get(r, 'file'), notes: get(r, 'notes')
   }));
@@ -1135,6 +1175,7 @@ $('fdMissF').onchange = e => { FD.f.miss = e.target.value; renderFolders(); };
 $('fdUpF').onchange = e => { FD.f.up = e.target.value; renderFolders(); };
 $('fdClear').onclick = () => { FD.f = { q: '', spec: '', miss: '', up: '', stat: '' }; $('fdSearch').value = ''; renderFolders(); };
 $('fdAdd').onclick = () => openFolder(null);
+$('fdTidy').onclick = async () => { const b = $('fdTidy'); b.disabled = true; try { const n = await fdTidy(); toast(`✓ تم توحيد بيانات ${n} ملف`, 'ok'); } catch (e) { toast(e.message, 'err'); } finally { b.disabled = false; } };
 $('fdSave').onclick = saveFolder;
 $('fdDel').onclick = deleteFolder;
 $('fdXls').onclick = fdExcel;

@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=224">
+<link rel="stylesheet" href="./app.css?v=225">
 </head>
 <body>
 
@@ -167,6 +167,7 @@
             <button class="btn line sm hidden" id="fdImport"><i class="fa-solid fa-file-import"></i> استيراد من الشيت</button>
             <button class="btn line sm" id="fdRep"><i class="fa-solid fa-file-lines"></i> تقرير ملفات العملاء</button>
             <button class="btn line sm" id="fdXls"><i class="fa-solid fa-file-excel"></i> تصدير Excel</button>
+            <button class="btn line sm hidden" id="fdTidy"><i class="fa-solid fa-wand-magic-sparkles"></i> توحيد البيانات</button>
             <button class="btn line sm" id="fdClear"><i class="fa-solid fa-filter-circle-xmark"></i> مسح الفلاتر</button>
             <span class="muted small" id="fdCount"></span>
           </div>
@@ -370,7 +371,7 @@
     <div class="grid2">
       <div><label>اسم العميل *</label><input id="fdName"></div>
       <div><label>اسم المركز</label><input id="fdCenter"></div>
-      <div><label>التخصص</label><input id="fdSpec1" list="fdSpecList"><datalist id="fdSpecList"></datalist></div>
+      <div><label>التخصص</label><select id="fdSpec1"></select></div>
       <div><label>المسؤول لدى العميل</label><input id="fdOwner"></div>
       <div><label>رقم المسؤول</label><input id="fdPhone" dir="ltr" inputmode="tel"></div>
       <div><label>الموظف المسؤول</label><input id="fdAgent" list="fdAgentList"><datalist id="fdAgentList"></datalist></div>
@@ -535,6 +536,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=224"></script>
+<script type="module" src="./app.js?v=225"></script>
 </body>
 </html>
