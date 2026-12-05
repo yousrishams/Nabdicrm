@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=230">
+<link rel="stylesheet" href="./app.css?v=231">
 </head>
 <body>
 
@@ -60,6 +60,7 @@
   <main>
     <!-- لوحة التحكم -->
     <section id="tab-dash" class="hidden">
+      <div class="card actioncenter" id="mgrActionCenter"></div>
       <div class="pagehead"><h1>لوحة التحكم</h1>
         <div class="tools"><button class="btn line sm" id="dashXls"><i class="fa-solid fa-file-excel"></i> تصدير Excel</button><button class="btn line sm" id="dashPrint"><i class="fa-solid fa-print"></i> طباعة</button></div></div>
       <div class="card filters">
@@ -192,6 +193,7 @@
     </section>
     <!-- شغلي النهارده -->
     <section id="tab-today" class="hidden">
+      <div class="card actioncenter" id="actionCenter"></div>
       <div class="kpis" id="kpis"></div>
       <div class="card chkcard">
         <h3><i class="fa-solid fa-magnifying-glass-check"></i> التحقق من رقم قبل التواصل</h3>
@@ -543,6 +545,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=230"></script>
+<script type="module" src="./app.js?v=231"></script>
 </body>
 </html>

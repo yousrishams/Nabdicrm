@@ -231,8 +231,16 @@ function renderToday() {
   fill('listLate', 'cLate', late, t => `· كان موعدها ${esc(t.nextFollowUpDate)}`);
   fill('listToday', 'cToday', due, t => t.nextFollowUpTime ? `· الساعة ${esc(t.nextFollowUpTime)}` : '');
   fill('listNoAnswer', 'cNoAnswer', noAns, t => `· آخر محاولة ${esc(t.date || '')}`);
-  renderMyItasks(); updateBell();
+  renderMyItasks(); updateBell(); renderActionCenter(); loadFinanceAll();
   fill('listNext', 'cNext', next, t => `· ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}`);
+}
+function clientFlags(c) {
+  const i = SI(c.stage), out = [];
+  if (i >= 0 && i < SI('إرسال العقد') && (i >= SI('الاتفاق على التعاقد') || hasContractData(c))) out.push('<span class="flag f-contract">يحتاج عقد</span>');
+  if (i === SI('إرسال العقد')) out.push('<span class="flag f-sign">بانتظار التوقيع</span>');
+  if (i >= SI('توقيع العقد') && i < SI('إرسال البيانات إلى الدعم الفني') && !c.supportPackage) out.push('<span class="flag f-sup">لم يُحَل للدعم</span>');
+  const f = typeof finOf === 'function' ? finOf(c) : null; if (f) out.push(`<span class="flag f-money">💰 ${f.count} حجز</span>`);
+  return out.join('');
 }
 function lastActionAt(c) { const t = tasksOfClient(c)[0]; return t ? (t.createdAt || 0) : (c.updatedAt || c.createdAt || 0); }
 function renderClients() {
@@ -257,7 +265,7 @@ function renderClients() {
   if (q) list = list.filter(c => plain(c.name).includes(q) || (qd.length >= 3 && digits(c.phone).includes(qd)));
   list.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   $('clientCount').textContent = `${list.length} عميل`;
-  $('clientList').innerHTML = list.length ? list.slice(0, 300).map(c => `<div class="item" data-client="${esc(c._docId)}"><div class="t">${esc(c.name)} <span class="tag">${esc(normStage(c.stage))}</span></div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')} · ${esc(c.entityType || '')}</div>${c.statusNote ? `<div class="s">${esc(c.statusNote)}</div>` : ''}</div>`).join('') : '<div class="empty">لا يوجد عملاء</div>';
+  $('clientList').innerHTML = list.length ? list.slice(0, 300).map(c => `<div class="item" data-client="${esc(c._docId)}"><div class="t">${esc(c.name)} <span class="tag">${esc(normStage(c.stage))}</span>${clientFlags(c)}</div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')} · ${esc(c.entityType || '')}</div>${c.statusNote ? `<div class="s">${esc(c.statusNote)}</div>` : ''}</div>`).join('') : '<div class="empty">لا يوجد عملاء</div>';
 }
 function renderLog() {
   if (!$('logDate').value) $('logDate').value = cairoDate();
@@ -650,6 +658,7 @@ function trendSvg(byDay) {
 const barsHtml = (items, color = 'var(--p2)') => { const max = Math.max(1, ...items.map(x => x.v)); return `<div class="bars">${items.map(x => `<div class="bar"><span class="n" title="${esc(x.l)}">${esc(x.l)}</span><span class="tr"><i style="width:${x.v * 100 / max}%;background:${x.c || color}"></i></span><span class="v">${fmt(x.v)}</span></div>`).join('') || '<div class="empty">لا توجد بيانات</div>'}</div>`; };
 const rateCls = r => r >= 60 ? 'good' : r >= 40 ? 'mid' : 'low';
 function renderDash() {
+  renderMgrActionCenter(); loadFinanceAll();
   if (!D.data) return;
   const r = computeDash(); D.last = r;
   const k = r.k, pk = D.prev ? computeDash(D.prev).k : null;
@@ -1317,7 +1326,7 @@ $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-f
 const sar = n => `${Number(n || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ر.س`;
 async function finClientBox(c) {
   const box = $('clientFinanceBox'); if (!box || !AI_URL) return;
-  if (STAGES.indexOf(normStage(c.stage)) < STAGES.indexOf(FD_FROM_STAGE)) { box.innerHTML = ''; return; }
+  if (STAGES.indexOf(normStage(c.stage)) < STAGES.indexOf(FD_FROM_STAGE) && !finOf(c)) { box.innerHTML = ''; return; }
   box.innerHTML = '<div class="fdbox small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تحميل الحركة المالية…</div>';
   try {
     const idToken = await auth.currentUser.getIdToken();
@@ -1332,6 +1341,89 @@ async function finClientBox(c) {
       ${(f.vouchers || []).length ? `<div class="small">آخر سندات الصرف: ${f.vouchers.map(v => `${esc(v.no)} (${sar(v.net)} — ${esc(v.status)})`).join('، ')}</div>` : ''}</div>`;
   } catch (e) { if ($('clientFinanceBox') === box) box.innerHTML = `<div class="fdbox small muted">تعذّر تحميل الحركة المالية: ${esc(e.message || e)}</div>`; }
 }
+
+
+// ================= مركز «مطلوب الآن» — كل ما يحتاج تصرّفًا ظاهر مباشرة =================
+const SI = s => STAGES.indexOf(normStage(s));
+const daysSince = ms => ms ? Math.floor((Date.now() - ms) / 864e5) : null;
+const stageAge = c => daysSince(c.stageAt || c.stageUpdatedAt || c.updatedAt || c.createdAt);
+const hasContractData = c => !!(String(c.contractCrNumber || '').trim() && String(c.contractVatNumber || '').trim());
+// الحركة المالية لكل العملاء (تُحمّل مرة كل 10 دقائق)
+const FIN = { map: new Map(), byName: new Map(), loaded: false, loading: null, unmatched: [], totals: null };
+function loadFinanceAll(force) {
+  if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous) return Promise.resolve();
+  if (FIN.loading && !force) return FIN.loading;
+  FIN.loading = (async () => {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'financeAll', idToken }) }).then(r => r.json()), 30000, 'timeout');
+      if (!res.ok) throw new Error(res.error);
+      FIN.byName.clear(); (res.result.providers || []).forEach(p => FIN.byName.set(normName(p.prov), p));
+      FIN.totals = res.result.totals; FIN.loaded = true; FIN.at = Date.now();
+      refreshActionCenters();
+    } catch (e) { FIN.err = e.message; }
+    setTimeout(() => { FIN.loading = null; }, 10 * 60 * 1000);
+  })();
+  return FIN.loading;
+}
+function finOf(c) {
+  if (!FIN.loaded) return null;
+  for (const n of [c.contractTradeName, c.name].map(normName).filter(Boolean)) {
+    if (FIN.byName.has(n)) return FIN.byName.get(n);
+    for (const [k, v] of FIN.byName) if (n.length > 5 && (k.includes(n) || n.includes(k))) return v;
+  }
+  return null;
+}
+function actionGroups(clients) {
+  const live = clients.filter(c => !c.deletedAt);
+  const iC = SI('الاتفاق على التعاقد'), iSend = SI('إرسال العقد'), iSign = SI('توقيع العقد'), iSup = SI('إرسال البيانات إلى الدعم الفني');
+  return [
+    { k: 'contract', icon: 'fa-file-signature', c: '#7c3aed', t: 'يحتاج عقد انضمام', d: 'اتُّفق على التعاقد أو اكتملت بيانات العقد، ولم يُرسل العقد بعد',
+      list: live.filter(c => { const i = SI(c.stage); return i >= 0 && i < iSend && (i >= iC || hasContractData(c)); }), btn: 'contract' },
+    { k: 'sign', icon: 'fa-pen-nib', c: '#d97706', t: 'بانتظار توقيع العميل', d: 'أُرسل العقد ولم يُوقّع بعد',
+      list: live.filter(c => SI(c.stage) === iSend) },
+    { k: 'handoff', icon: 'fa-headset', c: '#0891b2', t: 'وقّع ولم يُحَل إلى الدعم الفني', d: 'العقد موقّع، والمطلوب استكمال البيانات وإحالتها للدعم',
+      list: live.filter(c => { const i = SI(c.stage); return i >= iSign && i < iSup && !c.supportPackage; }), btn: 'handoff' },
+    { k: 'money', icon: 'fa-sack-dollar', c: '#16a34a', t: 'عملاء لديهم حركة مالية', d: 'عملاء مسجّل لهم حجوزات على نبضي',
+      list: FIN.loaded ? live.filter(c => finOf(c)) : [], fin: true }
+  ];
+}
+function actionCenterHtml(clients, showOwner) {
+  const groups = actionGroups(clients);
+  const total = groups.slice(0, 3).reduce((s, g) => s + g.list.length, 0);
+  const row = (g, c) => {
+    const f = g.fin ? finOf(c) : null, age = stageAge(c);
+    const extra = f ? `${f.count} حجز · مبيعات ${sar(f.sales)} · عمولة ${sar(f.commission)}${f.unpaid ? ` · <b class="amber">مستحق للمزود ${sar(f.unpaid)}</b>` : ''}` : `${esc(normStage(c.stage))}${age != null ? ` · منذ ${age} يوم` : ''}`;
+    const act = g.btn === 'contract' ? `<button class="btn primary sm" data-acontract="${esc(c._docId)}"><i class="fa-solid fa-file-signature"></i> إنشاء العقد</button>`
+      : g.btn === 'handoff' ? `<button class="btn line sm" data-ahandoff="${esc(c._docId)}"><i class="fa-solid fa-headset"></i> إحالة للدعم</button>` : '';
+    return `<div class="acrow" data-aopen="${esc(c._docId)}"><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
+  };
+  return `<div class="ac-head"><h3><i class="fa-solid fa-bell"></i> مطلوب الآن ${total ? `<span class="pill">${total}</span>` : ''}</h3>${!FIN.loaded && AI_URL ? '<span class="small muted">جارٍ تحميل الحركة المالية…</span>' : ''}</div>
+  <div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
+    <div class="aclist">${g.list.length ? g.list.slice(0, 50).map(c => row(g, c)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
+}
+const AC = { lastClients: null };
+function renderActionCenter() {
+  const el = $('actionCenter'); if (!el) return;
+  el.innerHTML = actionCenterHtml(liveClients(), false);
+}
+function renderMgrActionCenter() {
+  const el = $('mgrActionCenter'); if (!el) return;
+  if (!all.loaded && !all.clients.size) { el.innerHTML = '<div class="small muted">جارٍ تحميل العملاء…</div>'; loadAllClientsQuiet(); return; }
+  el.innerHTML = actionCenterHtml([...all.clients.values()], true);
+}
+async function loadAllClientsQuiet() {
+  if (AC.loadingAll) return; AC.loadingAll = true;
+  try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) {}
+  AC.loadingAll = false; renderMgrActionCenter();
+}
+function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); }
+function findAnyClient(id) { return state.clients.get(id) || all.clients.get(id); }
+document.addEventListener('click', e => {
+  const ct = e.target.closest('[data-acontract]'); if (ct) { e.stopPropagation(); const c = findAnyClient(ct.dataset.acontract); if (c) openContractFor(c); return; }
+  const ho = e.target.closest('[data-ahandoff]'); if (ho) { e.stopPropagation(); const c = findAnyClient(ho.dataset.ahandoff); if (c) openHandoff(c); return; }
+  const op = e.target.closest('[data-aopen]'); if (op) { const c = findAnyClient(op.dataset.aopen); if (c) (state.clients.has(op.dataset.aopen) ? openClient(c) : openAnyClient(c)); }
+}, true);
 
 // ---------- فتح نظام عقود نبضي ببيانات العميل جاهزة ----------
 const CONTRACTS_URL = 'https://script.google.com/macros/s/AKfycbzteBXdCQTm7jGsJO8HwfXt3FDBOWmVmXN0wrNw5rgKl93dOMA3Q4yRgzlCyaQlNkDS/exec';

@@ -297,3 +297,15 @@ h3 i{color:var(--p2)}
 .fdai{margin-top:6px;font-size:12px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
 
 .finrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin:6px 0}.finrow div{background:#fff;border:1px solid var(--b);border-radius:10px;padding:6px 8px}.finrow span{display:block;font-size:11px;color:var(--m)}.finrow b{font-size:14px}
+
+/* مطلوب الآن */
+.actioncenter{border:2px solid #ddd6fe;background:linear-gradient(180deg,#faf5ff,#fff)}
+.ac-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.ac-head h3{margin:0 0 8px}
+.acgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+.acbox{background:#fff;border:1px solid var(--b);border-top:4px solid var(--c);border-radius:12px;padding:10px}
+.acbox-h{font-weight:800;color:var(--c);display:flex;align-items:center;gap:6px}
+.aclist{display:flex;flex-direction:column;gap:6px;margin-top:8px;max-height:260px;overflow:auto}
+.acrow{display:flex;justify-content:space-between;align-items:center;gap:8px;border:1px solid #f0ecf7;border-radius:10px;padding:6px 8px;cursor:pointer}
+.acrow:hover{background:var(--p3)}
+.flag{display:inline-block;font-size:11px;font-weight:700;border-radius:8px;padding:1px 7px;margin-inline-start:4px}
+.f-contract{background:#ede9fe;color:#6d28d9}.f-sign{background:#fef3c7;color:#b45309}.f-sup{background:#cffafe;color:#0e7490}.f-money{background:#dcfce7;color:#15803d}

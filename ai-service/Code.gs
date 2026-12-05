@@ -28,6 +28,7 @@ function doPost(e) {
     if (body.action === 'review') return json({ ok: true, result: reviewDoc_(body, user) });
     if (body.action === 'remind') return json({ ok: true, result: sendReminder_(body) });
     if (body.action === 'finance') return json({ ok: true, result: financeFor_(body) });
+    if (body.action === 'financeAll') return json({ ok: true, result: financeAll_() });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
     return json({ ok: false, error: String(err.message || err) });
@@ -282,3 +283,14 @@ function financeFor_(b) {
 
 /** تشغيل يدوي للتحقق من قراءة الحسابات */
 function checkFinance() { CacheService.getScriptCache().remove('fin_v1'); const d = financeData_(); Logger.log('الحجوزات: ' + d.bookings.length + ' — السندات: ' + d.vouchers.length); }
+
+/** ملخص الحركة المالية لكل المزودين (بدون أي بيانات بنكية) */
+function financeAll_() {
+  const d = financeData_(), m = {};
+  d.bookings.forEach(x => { const k = x.prov; const r = m[k] || (m[k] = { prov: k, count: 0, sales: 0, commission: 0, unpaid: 0, first: '', last: '' });
+    r.count++; r.sales += x.total; r.commission += x.comm; if (!x.paid) r.unpaid += x.due;
+    if (x.date && (!r.first || x.date < r.first)) r.first = x.date; if (x.date && x.date > r.last) r.last = x.date; });
+  const providers = Object.keys(m).map(k => { const r = m[k]; ['sales', 'commission', 'unpaid'].forEach(f => r[f] = Math.round(r[f] * 100) / 100); return r; });
+  const totals = providers.reduce((t, r) => ({ count: t.count + r.count, sales: t.sales + r.sales, commission: t.commission + r.commission, unpaid: t.unpaid + r.unpaid }), { count: 0, sales: 0, commission: 0, unpaid: 0 });
+  return { providers, totals };
+}
