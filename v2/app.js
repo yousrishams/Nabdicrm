@@ -312,7 +312,7 @@ function openClient(c) {
     <div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')}</div>
     <p><span class="tag">${esc(normStage(c.stage))}</span> ${c.statusNote ? esc(c.statusNote) : ''}</p>
     <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm"><i class="fa-solid fa-phone"></i> ${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm"><i class="fa-brands fa-whatsapp"></i> واتساب</a>` : ''}
-    <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm${feat('contract') ? '' : ' hidden'}" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
+    <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm${feat('meetings') ? '' : ' hidden'}" id="clientMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button> <button class="btn line sm${feat('contract') ? '' : ' hidden'}" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientFolderBox"></div>
     <div id="clientCtBox"></div>
@@ -326,6 +326,7 @@ function openClient(c) {
   $('clientHandoff').onclick = () => openHandoff(c);
   $('clientEdit').onclick = () => openClientForm(c);
   $('clientContract').onclick = () => openContractFor(c);
+  $('clientMeeting').onclick = () => openMeetingFor(c);
   $('clientDelete').onclick = () => deleteClient(c);
   fdClientBox(c);
   finClientBox(c);
@@ -547,7 +548,7 @@ async function openAnyClient(c) {
   const ph = digits(c.phone); const wa = ph ? `https://wa.me/${ph.startsWith('0') ? '966' + ph.slice(1) : ph}` : '';
   $('clientBody').innerHTML = `<h2>${esc(c.name)}</h2><div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')} · المسؤول: <b>${esc(c.addedBy || '—')}</b></div>
     <p><span class="tag">${esc(normStage(c.stage))}</span> ${c.statusNote ? esc(c.statusNote) : ''}</p>
-    <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> ${feat('contract') ? '<button class="btn line sm" id="anyContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button>' : ''} <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
+    <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> ${feat('meetings') ? '<button class="btn line sm" id="anyMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button>' : ''} ${feat('contract') ? '<button class="btn line sm" id="anyContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button>' : ''} <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
     ${c.accountNumber || c.iban || c.commission || c.contractCrNumber ? `<div class="pkg">${c.contactPerson ? `<div><b>المسؤول</b>${esc(c.contactPerson)}</div>` : ''}${c.iban ? `<div><b>الآيبان</b>${esc(c.iban)}</div>` : ''}${c.commission ? `<div><b>العمولة</b>${esc(c.commission)}</div>` : ''}${c.contractCrNumber ? `<div><b>السجل التجاري</b>${esc(c.contractCrNumber)}</div>` : ''}${c.contractVatNumber ? `<div><b>الرقم الضريبي</b>${esc(c.contractVatNumber)}</div>` : ''}</div>` : ''}
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div>
@@ -555,6 +556,7 @@ async function openAnyClient(c) {
   $('clientModal').classList.remove('hidden');
   if ($('anyEdit')) { $('anyEdit').onclick = () => openClientForm(c); $('anyDel').onclick = () => deleteClient(c); }
   if ($('anyContract')) $('anyContract').onclick = () => openContractFor(c);
+  if ($('anyMeeting')) $('anyMeeting').onclick = () => openMeetingFor(c);
   ctClientBox(c); meetClientBox(c); finClientBox(c);
 }
 function startAllLog() {
@@ -1592,6 +1594,14 @@ document.addEventListener('click', e => {
 
 // ---------- فتح نظام عقود نبضي ببيانات العميل جاهزة ----------
 const CONTRACTS_URL = 'https://script.google.com/macros/s/AKfycbzteBXdCQTm7jGsJO8HwfXt3FDBOWmVmXN0wrNw5rgKl93dOMA3Q4yRgzlCyaQlNkDS/exec';
+const MEETINGS_URL = 'https://script.google.com/macros/s/AKfycbx7LbdNqiwMZ0PnWL7UxtlIpKqv93um8y-CXWjXjOOLg9gcNFBOADHGJUKDD1fH7BGBWQ/exec';
+function openMeetingFor(c) {
+  const emp = accessOf(state.me) === 'employee' ? state.me.name : (c.addedBy || state.me.name);
+  const P = { org: String(c.name || '').trim(), contact: c.contactPerson || '', city: c.city || '', phone: c.phone || '', employee: emp || '' };
+  const enc = btoa(unescape(encodeURIComponent(JSON.stringify(P))));
+  window.open(`${MEETINGS_URL}#crm=${encodeURIComponent(enc)}`, '_blank', 'noopener');
+  toast('تم فتح برنامج الاجتماعات وبيانات العميل معبّأة — اختر التاريخ والوقت ثم «إنشاء الاجتماع»', 'ok');
+}
 function openContractFor(c) {
   const trade = String(c.contractTradeName || c.name || '').trim();
   const P = { legalName: trade, tradeName: trade, crNo: c.contractCrNumber || '', vatNo: c.contractVatNumber || '', city: c.city || '', repName: c.contractSignerName || c.contactPerson || '', phone: c.phone || '', specialty: c.specialty || '', commission: String(c.commission || '').replace(/[^\d.]/g, '') };
