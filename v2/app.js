@@ -235,7 +235,41 @@ function renderToday() {
   fill('listToday', 'cToday', due, t => t.nextFollowUpTime ? `· الساعة ${esc(t.nextFollowUpTime)}` : '');
   fill('listNoAnswer', 'cNoAnswer', noAns, t => `· آخر محاولة ${esc(t.date || '')}`);
   renderMyItasks(); updateBell(); renderActionCenter(); loadFinanceAll(); loadMeetings(); loadContracts();
+  renderAssistant({ late, due, noAns });
   fill('listNext', 'cNext', next, t => `· ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}`);
+}
+// ===== المساعد اليومي =====
+const DA = { last: null };
+function renderAssistant(d) {
+  const el = $('dailyAssist'); if (!el) return;
+  DA.last = d;
+  if (!feat('assistant')) { el.classList.add('hidden'); return; }
+  const today = cairoDate();
+  let hidden = false; try { hidden = localStorage.getItem('nb_da_hide') === today; } catch (e) {}
+  const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: 'numeric', hour12: false }).format(new Date()));
+  const greet = h < 12 ? 'صباح الخير' : h < 17 ? 'نهارك سعيد' : 'مساء الخير';
+  const name = String(state.me?.name || '').trim().split(' ')[0];
+  const meet = feat('meetings') && MT.loaded ? MT.meetings.filter(m => m.date === today && myMeeting(m) && !/ملغ/.test(m.status || '')).sort((a, b) => String(a.timeEg).localeCompare(String(b.timeEg))) : [];
+  const hot = ['عميل مهتم', 'الاتفاق على الاجتماع', 'ما قبل عقد الاجتماع', 'عقد اجتماع', 'الاتفاق على التعاقد', 'ما قبل كتابة العقد'];
+  const lbc = latestByClient();
+  const stuck = liveClients().filter(c => hot.includes(normStage(c.stage))).filter(c => {
+    const t = lbc.get('id:' + c.id) || lbc.get('n:' + plain(c.name));
+    if (t && t.nextFollowUpDate && t.nextFollowUpDate >= today) return false;
+    const last = t ? (t.date || '') : '';
+    return !last || daysSince(new Date(last + 'T12:00:00+02:00').getTime()) >= 5;
+  }).sort((a, b) => (stageAge(b) || 0) - (stageAge(a) || 0));
+  const names = (arr, f, n = 3) => arr.slice(0, n).map(f).join('، ') + (arr.length > n ? ` و${arr.length - n} غيرهم` : '');
+  const steps = [];
+  if (d.late.length) steps.push({ i: 'fa-triangle-exclamation', c: '#dc2626', t: `ابدأ بالمتابعات المتأخرة (${d.late.length})`, s: names(d.late, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>`) });
+  if (meet.length) steps.push({ i: 'fa-video', c: '#0891b2', t: `اجتماعاتك اليوم (${meet.length})`, s: meet.map(m => `<b>${esc(m.timeEg)}</b> ${esc(m.org)}${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">دخول</a>` : ''}`).join(' · ') });
+  if (d.due.length) steps.push({ i: 'fa-phone', c: '#7c3aed', t: `متابعات اليوم (${d.due.length})`, s: names(d.due, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>${t.nextFollowUpTime ? ' ' + esc(t.nextFollowUpTime) : ''}`, 5) });
+  if (stuck.length) steps.push({ i: 'fa-hourglass-half', c: '#ea580c', t: `عملاء مهتمون بلا تواصل منذ 5 أيام أو أكثر (${stuck.length})`, s: names(stuck, c => `<a data-aopen="${esc(c._docId)}">${esc(c.name)}</a> <span class="muted">(${esc(normStage(c.stage))})</span>`) });
+  if (d.noAns.length) steps.push({ i: 'fa-phone-slash', c: '#64748b', t: `أعد الاتصال بمن لم يرد (${d.noAns.length})`, s: names(d.noAns, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>`) });
+  el.classList.remove('hidden');
+  if (hidden) { el.innerHTML = `<div class="frow" style="justify-content:space-between"><span class="small muted"><i class="fa-solid fa-wand-magic-sparkles"></i> خطة اليوم مخفية</span><button class="btn line sm" id="daShow">إظهار</button></div>`; $('daShow').onclick = () => { try { localStorage.removeItem('nb_da_hide'); } catch (e) {} renderAssistant(d); }; return; }
+  el.innerHTML = `<div class="frow" style="justify-content:space-between;align-items:center"><h3 style="margin:0"><i class="fa-solid fa-wand-magic-sparkles"></i> ${greet} يا ${esc(name)} — خطة يومك</h3><button class="btn line sm" id="daHide">إخفاء اليوم</button></div>
+    ${steps.length ? `<ol class="daplan">${steps.map(x => `<li><div><i class="fa-solid ${x.i}" style="color:${x.c}"></i> <b>${x.t}</b></div><div class="small">${x.s}</div></li>`).join('')}</ol>` : '<div class="empty small">لا توجد مهام عاجلة اليوم — وقت مناسب للتواصل مع عملاء جدد.</div>'}`;
+  $('daHide').onclick = () => { try { localStorage.setItem('nb_da_hide', today); } catch (e) {} renderAssistant(d); };
 }
 const FEAT_LIST = [
   ['actionCenter', 'لوحة «مطلوب الآن» في صفحة اليوم'],
@@ -243,6 +277,7 @@ const FEAT_LIST = [
   ['contract', 'زر «إنشاء عقد الانضمام» في بطاقة العميل'],
   ['autoRead', 'القراءة التلقائية للسجل التجاري والشهادة الضريبية'],
   ['meetings', 'الاجتماعات والبريفات من برنامج الاجتماعات'],
+  ['assistant', 'المساعد اليومي (خطة اليوم لكل موظف)'],
 ];
 const FEAT = {};
 function feat(k) { return !state.me || accessOf(state.me) !== 'employee' || FEAT[k] === true; }
@@ -1133,6 +1168,7 @@ function openFolder(id) {
   const link = /^https?:\/\//i.test(f?.file || '') ? ` · <a href="${esc(f.file)}" target="_blank" rel="noopener"><i class="fa-brands fa-google-drive"></i> فتح الملف</a>` : '';
   $('fdMeta').innerHTML = f ? `${f.updatedBy ? `آخر تعديل بواسطة ${esc(f.updatedBy)}` : ''}${f.updatedAt ? ` في ${esc(new Date(f.updatedAt).toLocaleString('ar-EG'))}` : ''}${link}` : '';
   $('fdDel').classList.toggle('hidden', !f || !isMgr());
+  $('fdLink').classList.toggle('hidden', !f || !canEditFolders());
   $('fdRemind').classList.toggle('hidden', !f || !canEditFolders() || !(fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient)));
   $('fdSave').classList.toggle('hidden', ro);
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
@@ -1356,6 +1392,25 @@ $('fdDocs').addEventListener('change', e => { const inp = e.target.closest('[dat
 $('fdRep').onclick = () => { setTab('reports'); RP.type = 'folders'; const b = document.querySelector('#repTypes [data-rtype="folders"]'); if (b) b.click(); runReport(); };
 $('fdDocs').addEventListener('click', e => { const ai = e.target.closest('[data-fdai]'); if (ai) { const [k, i] = ai.dataset.fdai.split('|'); fdAiReview(k, +i); return; } });
 $('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
+$('fdLink').onclick = () => { if (FD.cur) fdUploadLink(FD.cur); };
+async function fdUploadLink(id) {
+  const f = FD.map.get(id); if (!f) return;
+  let tok = f.uploadToken, exp = Number(f.uploadTokenExp || 0);
+  if (!tok || exp < Date.now() + 3 * 864e5) {
+    const a = new Uint8Array(24); crypto.getRandomValues(a);
+    tok = [...a].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'[b % 56]).join('') + Date.now().toString(36).replace(/[^a-z0-9]/gi, '');
+    exp = Date.now() + 30 * 864e5;
+    const patch = { uploadToken: tok, uploadTokenExp: exp, log: [...(f.log || []), fdLogEntry('إنشاء رابط رفع المستندات للعميل (صالح 30 يومًا)')], updatedAt: Date.now(), updatedBy: actor() };
+    try { await withTimeout(setDoc(doc(col('clientFolders'), id), patch, { merge: true }), 12000, 'تأخر الحفظ'); FD.map.set(id, { ...f, ...patch }); renderFdLog(FD.map.get(id)); }
+    catch (e) { toast('تعذّر إنشاء الرابط: ' + e.message, 'err'); return; }
+  }
+  const link = `${AI_URL}?u=${tok}`, name = String(f.centerName || f.clientName || '').trim();
+  const text = [`السادة/ ${name} المحترمين،`, 'السلام عليكم ورحمة الله وبركاته،', '', 'لاستكمال ملفكم على منصة نبضي، نأمل التكرم برفع المستندات المطلوبة مباشرةً عبر الرابط التالي:', link, '', `الرابط صالح حتى ${fmtDate(new Date(exp).toISOString().slice(0, 10))}، ويمكنكم رفع كل مستند فور توفره.`, '', 'مع خالص التحية،', 'فريق الدعم الفني — منصة نبضي'].join('\n');
+  try { await navigator.clipboard.writeText(link); } catch (e) {}
+  const ph = waPhone(f.ownerPhone);
+  if (ph && ph.length >= 11) { window.open(`https://wa.me/${ph}?text=${encodeURIComponent(text)}`, '_blank', 'noopener'); toast('✓ تم نسخ الرابط وفتح واتساب برسالة جاهزة للعميل', 'ok'); }
+  else toast('✓ تم نسخ رابط الرفع — لا يوجد رقم جوال في الملف، أرسله للعميل يدويًا', 'ok');
+}
 $('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
 $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !canEditFolders()) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
@@ -1465,7 +1520,7 @@ function loadContracts(force) {
       const idToken = await auth.currentUser.getIdToken();
       const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'contractsAll', idToken }) }).then(r => r.json()), 30000, 'تأخر التحميل');
       if (!res.ok) throw new Error(res.error);
-      CT.list = res.result.contracts || []; CT.loaded = true; CT.err = null; refreshActionCenters();
+      CT.list = res.result.contracts || []; CT.loaded = true; CT.err = null; refreshActionCenters(); ctAutoStage();
     } catch (e) { CT.err = e.message; }
     setTimeout(() => { CT.loading = null; }, 2 * 60 * 1000);
   })();
@@ -1480,6 +1535,32 @@ function contractOf(c) {
   return hits.length ? hits[hits.length - 1] : null;
 }
 function ctClientOf(k, clients) { return clients.find(c => (digits(c.contractCrNumber || '').length >= 8 && digits(c.contractCrNumber) === digits(k.crNo)) || nmMatch(c.name, k.name) || nmMatch(c.name, k.trade) || nmMatch(c.contractTradeName, k.name)); }
+// عند اعتماد العقد: تُنقل مرحلة العميل تلقائيًا إلى «إرسال العقد» (مطابقة دقيقة فقط بالسجل التجاري أو الاسم)
+function ctStrictClient(k, pool) {
+  const cr = digits(k.crNo), nm = [k.name, k.trade].map(normName).filter(Boolean);
+  return pool.find(c => (cr.length >= 8 && digits(c.contractCrNumber) === cr)) || pool.find(c => nm.includes(normName(c.name)) || (c.contractTradeName && nm.includes(normName(c.contractTradeName))));
+}
+async function ctAutoStage() {
+  if (!feat('contract')) return;
+  const pool = [...new Map([...(all.clients ? all.clients : new Map()), ...state.clients]).values()].filter(c => !c.deletedAt);
+  const target = SI('إرسال العقد');
+  for (const k of CT.list.filter(ctApproved)) {
+    const c = ctStrictClient(k, pool);
+    if (!c || c.contractNo === k.no || SI(c.stage) >= target) continue;
+    const at = new Date().toISOString(), h = Array.isArray(c.stageHistory) ? c.stageHistory.slice() : [];
+    h.push({ stage: 'إرسال العقد', at, by: 'نظام العقود', contractNo: k.no });
+    const upd = { id: c.id, stage: 'إرسال العقد', stageHistory: h, stageUpdatedAt: at, updatedAt: Date.now(), contractNo: k.no, contractApprovedAt: k.approvedAt || '', contractPdf: k.url || '' };
+    const docId = c._docId || c.id;
+    try {
+      await setDoc(doc(col('clients'), docId), upd, { merge: true });
+      const m = { ...c, ...upd, _docId: docId };
+      if (state.clients.has(docId)) state.clients.set(docId, m);
+      if (all.clients && all.clients.has(docId)) all.clients.set(docId, m);
+      fdEnsureFromClient(m, 'إرسال العقد');
+    } catch (e) {}
+  }
+  refreshActionCenters();
+}
 function contractPanelHtml(clients) {
   if (!feat('contract') || !state.me || accessOf(state.me) === 'employee' || !CT.loaded) return '';
   const pending = CT.list.filter(k => !ctApproved(k) && !ctRejected(k)), since = cairoDate(new Date(Date.now() - 3 * 864e5));
@@ -1492,8 +1573,8 @@ function contractPanelHtml(clients) {
 }
 function contractStatusHtml(c) {
   const k = contractOf(c); if (!k) return '';
-  const ok = ctApproved(k), lag = ok && SI(c.stage) < SI('توقيع العقد');
-  return `${lag ? '<div class="msg err small" style="margin:6px 0">العقد معتمد، لكن مرحلة العميل ما زالت «' + esc(normStage(c.stage)) + '» — يُرجى تحديثها بعد توقيع العميل.</div>' : ''}<div class="fdbox small" style="border-color:${ok ? '#16a34a' : '#7c3aed'}"><b><i class="fa-solid fa-file-signature"></i> عقد الانضمام ${esc(k.no)}:</b> <span class="flag ${ok ? 'f-sup' : 'f-contract'}" style="${ok ? 'background:#dcfce7;color:#166534' : ''}">${esc(k.status)}</span> · ${esc(k.staff)}${ok && k.approvedAt ? ' · اعتُمد ' + esc(k.approvedAt) : ''}${ok && k.url ? ` · <a target="_blank" rel="noopener" href="${esc(k.url)}">فتح العقد المعتمد</a>` : ''}${k.note && !ok ? `<div>ملاحظة المدير: ${esc(k.note)}</div>` : ''}</div>`;
+  const ok = ctApproved(k), wait = ok && SI(c.stage) < SI('توقيع العقد');
+  return `${wait ? '<div class="msg small" style="margin:6px 0;background:#fef3c7;color:#92400e">العقد معتمد ومُرسَل للعميل — بانتظار توقيعه. سجّل إجراء «توقيع العقد» عند التوقيع.</div>' : ''}<div class="fdbox small" style="border-color:${ok ? '#16a34a' : '#7c3aed'}"><b><i class="fa-solid fa-file-signature"></i> عقد الانضمام ${esc(k.no)}:</b> <span class="flag ${ok ? 'f-sup' : 'f-contract'}" style="${ok ? 'background:#dcfce7;color:#166534' : ''}">${esc(k.status)}</span> · ${esc(k.staff)}${ok && k.approvedAt ? ' · اعتُمد ' + esc(k.approvedAt) : ''}${ok && k.url ? ` · <a target="_blank" rel="noopener" href="${esc(k.url)}">فتح العقد المعتمد</a>` : ''}${k.note && !ok ? `<div>ملاحظة المدير: ${esc(k.note)}</div>` : ''}</div>`;
 }
 function openContractDetails(no) {
   const k = CT.list.find(x => x.no === no); if (!k) return;
@@ -1502,7 +1583,7 @@ function openContractDetails(no) {
   $('finTitle').textContent = 'عقد الانضمام ' + k.no;
   $('finBody').innerHTML = `<div class="finrow"><div><span>المنشأة</span><b>${esc(k.trade || k.name)}</b></div><div><span>الحالة</span><b class="${ok ? '' : 'amber'}">${esc(k.status)}</b></div><div><span>نوع العقد</span><b>${esc(k.type)}</b></div><div><span>أنشأه</span><b>${esc(k.staff)}</b></div></div>
     <table class="tbl" style="margin-top:8px"><tr><th>الاسم القانوني</th><td>${esc(k.name)}</td></tr><tr><th>السجل التجاري</th><td>${esc(k.crNo)}</td></tr><tr><th>تاريخ الإنشاء</th><td>${esc(k.created)}</td></tr><tr><th>تاريخ الاعتماد</th><td>${esc(k.approvedAt || '—')}</td></tr><tr><th>ملاحظة الاعتماد</th><td>${esc(k.note || '—')}</td></tr><tr><th>آخر تعديل</th><td>${esc(k.updated || '—')}</td></tr></table>
-    ${c ? `<div class="small" style="margin-top:8px">العميل في الـCRM: <b>${esc(c.name)}</b> — المرحلة الحالية: <span class="tag">${esc(normStage(c.stage))}</span>${c.addedBy ? ' · المسؤول: ' + esc(c.addedBy) : ''}</div>${ok && SI(c.stage) < SI('توقيع العقد') ? '<div class="msg err small" style="margin-top:6px">العقد معتمد، لكن مرحلة العميل لم تُحدَّث بعد.</div>' : ''}` : '<div class="small muted" style="margin-top:8px">لم يُعثر على العميل في الـCRM بنفس الاسم أو رقم السجل.</div>'}
+    ${c ? `<div class="small" style="margin-top:8px">العميل في الـCRM: <b>${esc(c.name)}</b> — المرحلة الحالية: <span class="tag">${esc(normStage(c.stage))}</span>${c.addedBy ? ' · المسؤول: ' + esc(c.addedBy) : ''}</div>${ok && SI(c.stage) < SI('توقيع العقد') ? '<div class="msg small" style="margin-top:6px;background:#fef3c7;color:#92400e">العقد معتمد — بانتظار توقيع العميل.</div>' : ''}` : '<div class="small muted" style="margin-top:8px">لم يُعثر على العميل في الـCRM بنفس الاسم أو رقم السجل.</div>'}
     <p style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${ok && k.url ? `<a class="btn primary sm" target="_blank" rel="noopener" href="${esc(k.url)}"><i class="fa-solid fa-file-pdf"></i> فتح العقد المعتمد</a>` : `<a class="btn primary sm" target="_blank" rel="noopener" href="${esc(CONTRACTS_URL)}"><i class="fa-solid fa-stamp"></i> مراجعة واعتماد في نظام العقود</a>`}${c ? `<button class="btn line sm" data-aopen="${esc(c._docId)}"><i class="fa-solid fa-user"></i> فتح بطاقة العميل</button>` : ''}</p>`;
   $('finModal').classList.remove('hidden');
 }
@@ -1582,7 +1663,7 @@ async function loadAllClientsQuiet() {
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) {}
   AC.loadingAll = false; renderMgrActionCenter();
 }
-function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); }
+function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
 function findAnyClient(id) { return state.clients.get(id) || all.clients.get(id); }
 document.addEventListener('click', e => {
   const ct = e.target.closest('[data-acontract]'); if (ct) { e.stopPropagation(); const c = findAnyClient(ct.dataset.acontract); if (c) openContractFor(c); return; }

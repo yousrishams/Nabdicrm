@@ -309,3 +309,5 @@ h3 i{color:var(--p2)}
 .acrow:hover{background:var(--p3)}
 .flag{display:inline-block;font-size:11px;font-weight:700;border-radius:8px;padding:1px 7px;margin-inline-start:4px}
 .f-contract{background:#ede9fe;color:#6d28d9}.f-sign{background:#fef3c7;color:#b45309}.f-sup{background:#cffafe;color:#0e7490}.f-money{background:#dcfce7;color:#15803d}
+
+.daily{border-right:4px solid #7c3aed}.daplan{margin:10px 0 0;padding-inline-start:22px}.daplan li{margin:8px 0}.daplan a{cursor:pointer;color:#5b2a86;text-decoration:underline}

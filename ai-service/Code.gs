@@ -17,6 +17,8 @@ const CFG = {
   maxFileBytes: 15 * 1024 * 1024,
   crmUrl: 'https://yousrishams.github.io/Nabdicrm/'
 };
+/** حماية دوال الصيانة: لا تعمل إلا لصاحب الحساب (من المحرر أو المشغّلات) */
+function ownerOnly_() { const me = Session.getActiveUser().getEmail(); if (!me || me !== Session.getEffectiveUser().getEmail()) throw new Error('غير مسموح'); }
 const prop = k => PropertiesService.getScriptProperties().getProperty(k) || '';
 const json = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 
@@ -36,7 +38,10 @@ function doPost(e) {
     return json({ ok: false, error: String(err.message || err) });
   }
 }
-function doGet() { return json({ ok: true, service: 'nabdi-ai', model: CFG.model }); }
+function doGet(e) {
+  if (e && e.parameter && e.parameter.u) return uploadPage_(String(e.parameter.u));
+  return json({ ok: true, service: 'nabdi-ai', model: CFG.model });
+}
 
 function verifyUser_(idToken) {
   if (!idToken) throw new Error('يرجى تسجيل الدخول أولًا');
@@ -185,6 +190,9 @@ function reportPdf_(r) {
 }
 /** يُرسل تلقائيًا كل خميس */
 function sendWeeklyReport() {
+  const P = PropertiesService.getScriptProperties(), last = Number(P.getProperty('LAST_WEEKLY') || 0);
+  if (Date.now() - last < 6 * 3600 * 1000) return;
+  P.setProperty('LAST_WEEKLY', String(Date.now()));
   const to = prop('REPORT_TO');
   if (!to) throw new Error('يرجى إضافة REPORT_TO في إعدادات البرنامج');
   const r = buildWeeklyReport_();
@@ -192,11 +200,13 @@ function sendWeeklyReport() {
 }
 /** تجربة: يرسل التقرير لصاحب الحساب فقط */
 function testReportToMe() {
+  ownerOnly_();
   const r = buildWeeklyReport_();
   MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), subject: '[تجربة ' + Utilities.formatDate(new Date(), 'Africa/Cairo', 'HH:mm') + '] ' + r.subject, htmlBody: r.html, name: 'منصة نبضي', attachments: [reportPdf_(r)] });
 }
 /** تشغيل مرة واحدة: جدولة الإرسال كل خميس الساعة 9 مساءً بتوقيت القاهرة */
 function setupWeeklySchedule() {
+  ownerOnly_();
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'sendWeeklyReport').forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('sendWeeklyReport').timeBased().onWeekDay(ScriptApp.WeekDay.THURSDAY).atHour(21).inTimezone('Africa/Cairo').create();
 }
@@ -213,6 +223,7 @@ function bv_(path, method, payload) {
 }
 /** تشغيل يدوي: يعرض القنوات والقوالب المعتمدة في سجل التنفيذ */
 function bevatelSetup() {
+  ownerOnly_();
   const ch = bv_('/conversations/channels?limit=50');
   Logger.log('حالة الاتصال: ' + ch.code + ' — ' + JSON.stringify(ch.body).slice(0, 500));
   Logger.log('القنوات: ' + JSON.stringify((ch.body.data || []).map(c => ({ id: c.id, name: c.name, type: c.channel_type, active: c.is_active }))));
@@ -286,7 +297,7 @@ function financeFor_(b) {
 }
 
 /** تشغيل يدوي للتحقق من قراءة الحسابات */
-function checkFinance() { CacheService.getScriptCache().remove('fin_v2'); const d = financeData_(); Logger.log('الحجوزات: ' + d.bookings.length + ' — السندات: ' + d.vouchers.length); }
+function checkFinance() { ownerOnly_(); CacheService.getScriptCache().remove('fin_v2'); const d = financeData_(); Logger.log('الحجوزات: ' + d.bookings.length + ' — السندات: ' + d.vouchers.length); }
 
 /** ملخص الحركة المالية لكل المزودين (بدون أي بيانات بنكية) */
 function financeAll_() {
@@ -322,7 +333,7 @@ function meetingsData_() {
   return out;
 }
 /** تشغيل يدوي للتحقق من قراءة الاجتماعات */
-function checkMeetings() { CacheService.getScriptCache().remove('meet_v1'); const d = meetingsData_(); Logger.log('الاجتماعات: ' + d.meetings.length + ' — البريفات: ' + d.briefs.length); }
+function checkMeetings() { ownerOnly_(); CacheService.getScriptCache().remove('meet_v1'); const d = meetingsData_(); Logger.log('الاجتماعات: ' + d.meetings.length + ' — البريفات: ' + d.briefs.length); }
 
 
 // ================= (5) نظام عقود نبضي (قراءة فقط — بدون أي بيانات بنكية) =================
@@ -341,4 +352,90 @@ function contractsData_() {
   const out = { contracts, at: Date.now() };
   try { cache.put('ctr_v1', JSON.stringify(out), 120); } catch (e) {}
   return out;
+}
+
+
+// ================= (6) رابط رفع المستندات للعميل =================
+const UPLOAD_KINDS = { cr: 'السجل التجاري', vat: 'الشهادة الضريبية', license: 'الترخيص', address: 'العنوان الوطني', iban: 'شهادة الآيبان', logo: 'الشعار (اللوجو)', media: 'صور الباقات والعروض والمنتجات', doctors: 'صور الأطباء' };
+const UPLOAD_MIME = /^(application\/pdf|image\/(jpeg|png|webp|heic|heif))$/;
+const fsBase_ = () => `https://firestore.googleapis.com/v1/projects/${CFG.projectId}/databases/(default)/documents/artifacts/${CFG.appId}/public/data`;
+const fsHeaders_ = () => ({ Authorization: 'Bearer ' + ScriptApp.getOAuthToken(), 'x-goog-user-project': CFG.projectId });
+function toFs_(v) {
+  if (v === null || v === undefined) return { nullValue: null };
+  if (Array.isArray(v)) return { arrayValue: { values: v.map(toFs_) } };
+  if (typeof v === 'boolean') return { booleanValue: v };
+  if (typeof v === 'number') return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+  if (typeof v === 'object') { const f = {}; Object.keys(v).forEach(k => f[k] = toFs_(v[k])); return { mapValue: { fields: f } }; }
+  return { stringValue: String(v) };
+}
+function folderByToken_(t) {
+  if (!/^[A-Za-z0-9]{24,64}$/.test(t)) throw new Error('الرابط غير صالح');
+  const q = { structuredQuery: { from: [{ collectionId: 'clientFolders' }], where: { fieldFilter: { field: { fieldPath: 'uploadToken' }, op: 'EQUAL', value: { stringValue: t } } }, limit: 1 } };
+  const r = UrlFetchApp.fetch(fsBase_() + ':runQuery', { method: 'post', contentType: 'application/json', payload: JSON.stringify(q), headers: fsHeaders_(), muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) throw new Error('تعذّر الاتصال، يُرجى المحاولة لاحقًا');
+  const hit = (JSON.parse(r.getContentText()) || []).find(x => x.document);
+  if (!hit) throw new Error('الرابط غير صالح أو انتهت صلاحيته');
+  const d = hit.document, o = {}; for (const k in (d.fields || {})) o[k] = fsValue_(d.fields[k]);
+  if (o.deletedAt || !o.uploadTokenExp || Number(o.uploadTokenExp) < Date.now()) throw new Error('انتهت صلاحية الرابط، يُرجى طلب رابط جديد من فريق نبضي');
+  o._name = d.name; o._id = d.name.split('/').pop();
+  return o;
+}
+function uploadInfo(t) {
+  const f = folderByToken_(t), docs = f.docs || {};
+  const kinds = Object.keys(UPLOAD_KINDS).filter(k => String(docs[k] || '').trim() !== 'لا يوجد').map(k => ({ k, label: UPLOAD_KINDS[k], done: String(docs[k] || '').trim() === 'نعم' || ((f.files || {})[k] || []).length > 0 }));
+  return { name: f.centerName || f.clientName || '', kinds };
+}
+function uploadFile(t, k, name, mime, b64) {
+  if (!UPLOAD_KINDS[k]) throw new Error('نوع المستند غير معروف');
+  if (!UPLOAD_MIME.test(String(mime || ''))) throw new Error('يُرجى رفع ملف PDF أو صورة فقط');
+  const cache = CacheService.getScriptCache(), ck = 'up_' + t, n = Number(cache.get(ck) || 0);
+  if (n >= 40) throw new Error('تم تجاوز الحد المسموح من الملفات، يُرجى التواصل مع فريق نبضي');
+  const bytes = Utilities.base64Decode(String(b64 || ''));
+  if (!bytes.length || bytes.length > CFG.maxFileBytes) throw new Error('حجم الملف يجب ألا يتجاوز 15 ميجابايت');
+  const f = folderByToken_(t);
+  const seg = x => String(x || '').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 80);
+  const path = `artifacts/${CFG.appId}/clients/folder_${seg(f._id)}/${k}/${Date.now()}_${Utilities.getUuid().slice(0, 6)}_${seg(name) || 'file'}`;
+  const dlTok = Utilities.getUuid(), bucket = 'nabdi-crm.firebasestorage.app', boundary = 'nb' + Utilities.getUuid().replace(/-/g, '');
+  const meta = JSON.stringify({ name: path, contentType: mime, metadata: { firebaseStorageDownloadTokens: dlTok, uploadedBy: 'client-link', fieldKey: k } });
+  const body = Utilities.newBlob('--' + boundary + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + meta + '\r\n--' + boundary + '\r\nContent-Type: ' + mime + '\r\n\r\n').getBytes()
+    .concat(bytes).concat(Utilities.newBlob('\r\n--' + boundary + '--').getBytes());
+  const up = UrlFetchApp.fetch(`https://storage.googleapis.com/upload/storage/v1/b/${bucket}/o?uploadType=multipart`, { method: 'post', contentType: 'multipart/related; boundary=' + boundary, payload: body, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() }, muteHttpExceptions: true });
+  if (up.getResponseCode() !== 200) throw new Error('تعذّر رفع الملف، يُرجى المحاولة مرة أخرى');
+  const url = `https://firebasestorage.googleapis.com/v0/b/${bucket}/o/${encodeURIComponent(path)}?alt=media&token=${dlTok}`;
+  const kb = bytes.length / 1024, now = Date.now();
+  const item = { name: String(name || 'file').slice(0, 120), size: kb > 1024 ? (kb / 1024).toFixed(1) + ' MB' : Math.round(kb) + ' KB', sizeBytes: bytes.length, type: mime, url, storagePath: path, uploadedAt: now, by: 'العميل (رابط الرفع)' };
+  const files = f.files || {}; files[k] = (files[k] || []).concat([item]);
+  const docs = f.docs || {}; docs[k] = 'نعم';
+  const log = (f.log || []).concat([{ at: now, by: 'العميل', what: `رفع العميل ملفًا في «${UPLOAD_KINDS[k]}» عبر رابط الرفع` }]);
+  const fields = { files: toFs_(files), docs: toFs_(docs), log: toFs_(log), updatedAt: toFs_(now), updatedBy: toFs_('العميل (رابط الرفع)'), clientUploadAt: toFs_(now) };
+  const mask = Object.keys(fields).map(x => 'updateMask.fieldPaths=' + x).join('&');
+  const pr = UrlFetchApp.fetch('https://firestore.googleapis.com/v1/' + f._name + '?' + mask, { method: 'patch', contentType: 'application/json', payload: JSON.stringify({ fields }), headers: fsHeaders_(), muteHttpExceptions: true });
+  if (pr.getResponseCode() !== 200) throw new Error('تم رفع الملف، لكن تعذّر تسجيله، يُرجى إبلاغ فريق نبضي');
+  cache.put(ck, String(n + 1), 21600);
+  return uploadInfo(t);
+}
+function uploadPage_(t) {
+  const h = `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;700;800&display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box}body{margin:0;font-family:Tajawal,Arial,sans-serif;background:#f5f3fa;color:#1f1535}.w{max-width:620px;margin:0 auto;padding:18px}
+.hd{background:linear-gradient(135deg,#5b2a86,#7c3aed);color:#fff;border-radius:16px;padding:20px;text-align:center}.hd h1{margin:0 0 6px;font-size:22px}.hd p{margin:0;opacity:.9}
+.c{background:#fff;border-radius:14px;padding:14px 16px;margin-top:12px;box-shadow:0 2px 8px rgba(60,20,100,.06);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.c b{font-size:16px}.ok{color:#16a34a;font-size:13px}.need{color:#b45309;font-size:13px}label.btn{background:#5b2a86;color:#fff;border-radius:10px;padding:9px 14px;cursor:pointer;white-space:nowrap;font-size:14px}
+label.btn.done{background:#e9e3f5;color:#5b2a86}input[type=file]{display:none}.msg{margin-top:12px;padding:12px;border-radius:10px;display:none}.msg.e{display:block;background:#fee2e2;color:#991b1b}.msg.s{display:block;background:#dcfce7;color:#166534}
+.ft{text-align:center;color:#6b6280;font-size:13px;margin:18px 0}</style></head><body><div class="w">
+<div class="hd"><h1>منصة نبضي</h1><p id="nm">جارٍ التحميل…</p></div><div id="list"></div><div class="msg" id="msg"></div>
+<div class="ft">يُقبل ملف PDF أو صورة، بحد أقصى 15 ميجابايت للملف. بياناتكم محفوظة لدى منصة نبضي ولا تُستخدم إلا لتفعيل حسابكم.</div></div>
+<script>
+var T=${JSON.stringify(t)};
+function m(t,ok){var x=document.getElementById('msg');x.textContent=t;x.className='msg '+(ok?'s':'e');}
+function draw(r){document.getElementById('nm').textContent='رفع مستندات: '+r.name;
+ document.getElementById('list').innerHTML=r.kinds.map(function(x){return '<div class="c"><div><b>'+x.label+'</b><div class="'+(x.done?'ok':'need')+'">'+(x.done?'✓ تم الاستلام':'مطلوب')+'</div></div><label class="btn'+(x.done?' done':'')+'">'+(x.done?'رفع ملف إضافي':'رفع الملف')+'<input type="file" accept="application/pdf,image/*" data-k="'+x.k+'"></label></div>';}).join('');}
+document.addEventListener('change',function(e){var i=e.target;if(!i.dataset||!i.dataset.k||!i.files[0])return;var f=i.files[0];
+ if(f.size>15*1024*1024){m('حجم الملف يجب ألا يتجاوز 15 ميجابايت');return;}m('جارٍ رفع '+f.name+'…',true);
+ var rd=new FileReader();rd.onload=function(){var b64=String(rd.result).split(',')[1];
+  google.script.run.withSuccessHandler(function(r){draw(r);m('✓ تم رفع '+f.name+' بنجاح، شكرًا لكم.',true);}).withFailureHandler(function(x){m((x&&x.message)||'تعذّر الرفع، يُرجى المحاولة مرة أخرى');}).uploadFile(T,i.dataset.k,f.name,f.type||'application/octet-stream',b64);};
+ rd.readAsDataURL(f);});
+google.script.run.withSuccessHandler(draw).withFailureHandler(function(x){document.getElementById('nm').textContent='';m((x&&x.message)||'الرابط غير صالح');}).uploadInfo(T);
+</script></body></html>`;
+  return HtmlService.createHtmlOutput(h).setTitle('رفع المستندات — منصة نبضي').addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
