@@ -1582,8 +1582,8 @@ function pbSignText(f) {
 function pipeBoardHtml() {
   if (!feat('contract') || !state.me) return '';
   if (!FD.map.size) { pbEnsure(); return ''; }
-  const all = accessOf(state.me) === 'manager' || canManageSupport();
-  const list = fdLive().filter(f => all || fdMine(f));
+  const seeAll = accessOf(state.me) !== 'employee';
+  const list = fdLive().filter(f => seeAll || fdMine(f));
   if (!list.length) return '';
   const G = [
     { k: 'sign', t: 'موقّع من نبضي — بانتظار توقيع العميل', c: '#d97706', i: 'fa-signature', d: 'العقد معتمد من جهتنا ولم يوقّعه العميل بعد' },
@@ -1697,6 +1697,10 @@ async function openFinanceDetails(c) {
 function renderActionCenter() {
   const el = $('actionCenter'); if (!el) return;
   if (!feat('actionCenter')) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  if (accessOf(state.me) === 'supervisor') {
+    if (!all.loaded && !all.clients.size) { el.innerHTML = '<div class="small muted">جارٍ تحميل عملاء الفريق…</div>'; loadAllClientsQuiet(); return; }
+    el.innerHTML = actionCenterHtml([...all.clients.values()], true); return;
+  }
   el.innerHTML = actionCenterHtml(liveClients(), false);
 }
 function renderMgrActionCenter() {
@@ -1707,7 +1711,7 @@ function renderMgrActionCenter() {
 async function loadAllClientsQuiet() {
   if (AC.loadingAll) return; AC.loadingAll = true;
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) {}
-  AC.loadingAll = false; renderMgrActionCenter();
+  AC.loadingAll = false; renderMgrActionCenter(); if (accessOf(state.me) === 'supervisor') renderActionCenter();
 }
 function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
 function findAnyClient(id) { return state.clients.get(id) || all.clients.get(id); }
