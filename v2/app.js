@@ -66,14 +66,17 @@ const state = { employees: [], me: null, tasks: new Map(), clients: new Map(), t
 // ---------------- الدخول ----------------
 const STAFF_EMAIL_DOMAIN = 'staff.nabdicrm.app';
 const staffEmailFor = emp => `${String(emp?.id || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '_')}@${STAFF_EMAIL_DOMAIN}`;
+const BAD_CRED = ['auth/user-not-found', 'auth/invalid-credential', 'auth/invalid-login-credentials', 'auth/wrong-password'];
 async function staffSignIn(emp, pin) {
   const email = staffEmailFor(emp), password = `nb-${String(pin).trim()}`;
-  if (auth.currentUser && auth.currentUser.email === email) return;
   let cred;
   try { cred = await signInWithEmailAndPassword(auth, email, password); }
   catch (e) {
-    if (!['auth/user-not-found', 'auth/invalid-credential', 'auth/invalid-login-credentials'].includes(e?.code)) throw e;
-    cred = await createUserWithEmailAndPassword(auth, email, password);
+    if (!BAD_CRED.includes(e?.code)) throw e;
+    // مرحلة انتقالية: إنشاء الحساب لأول مرة فقط إذا طابق الرمز المسجّل القديم
+    if (!String(emp.pin || '').trim() || String(emp.pin).trim() !== String(pin).trim()) { const er = new Error('رمز الدخول غير صحيح'); er.code = 'nb/bad-pin'; throw er; }
+    try { cred = await createUserWithEmailAndPassword(auth, email, password); }
+    catch (e2) { if (e2?.code === 'auth/email-already-in-use') { const er = new Error('حسابك مسجّل برمز مختلف، يرجى التواصل مع الإدارة لإعادة تعيينه'); er.code = 'nb/mismatch'; throw er; } throw e2; }
   }
   try { await setDoc(doc(col('authAccounts'), emp.id), { empId: emp.id, name: emp.name || '', uid: cred.user.uid, email, lastLoginAt: Date.now() }, { merge: true }); } catch (e) {}
 }
@@ -101,11 +104,15 @@ async function login() {
   const pin = $('loginPin').value.trim();
   const msg = $('loginMsg');
   if (!emp) { msg.textContent = 'يرجى اختيار اسمك أولًا'; msg.className = 'msg err'; return; }
-  if (!String(emp.pin || '').trim()) { msg.textContent = 'لا يوجد رمز دخول مسجّل لحسابك، يرجى التواصل مع الإدارة'; msg.className = 'msg err'; return; }
-  if (pin !== String(emp.pin).trim()) { msg.textContent = 'رمز الدخول غير صحيح'; msg.className = 'msg err'; return; }
-  $('loginBtn').disabled = true;
-  try { await staffSignIn(emp, pin); } catch (e) { console.warn('staff auth skipped', e?.code || e); }
-  $('loginBtn').disabled = false;
+  if (!/^\d{4,12}$/.test(pin)) { msg.textContent = 'يرجى إدخال رمز الدخول'; msg.className = 'msg err'; return; }
+  $('loginBtn').disabled = true; msg.className = 'msg'; msg.textContent = 'جارٍ التحقق…';
+  try { await staffSignIn(emp, pin); }
+  catch (e) {
+    $('loginBtn').disabled = false; msg.className = 'msg err';
+    msg.textContent = e?.code === 'auth/too-many-requests' ? 'محاولات كثيرة غير صحيحة، يرجى المحاولة بعد قليل' : (e?.code === 'nb/bad-pin' || e?.code === 'nb/mismatch') ? e.message : 'تعذّر تسجيل الدخول: ' + (e?.code || e?.message || e);
+    return;
+  }
+  $('loginBtn').disabled = false; msg.textContent = '';
   $('loginPin').value = '';
   sessionStorage.setItem('v2_emp', emp.id);
   startApp(emp);
@@ -1325,6 +1332,30 @@ function renderAccounts() {
   }).join('');
 }
 let adminAuth = null;
+// فحص جاهزية قفل الأمان: هل يطابق رمز كل موظف حسابه الآمن؟
+async function checkLockReady() {
+  const out = $('lockOut'), btn = $('lockCheck'); btn.disabled = true;
+  if (!adminAuth) adminAuth = getAuth(initializeApp(firebaseConfig, 'nabdi-admin'));
+  const emps = state.employees.filter(e => !e.deletedAt && e.accessLevel !== 'gm'); const res = [];
+  for (const e of emps) {
+    const a = ACC.map.get(e.id), pin = String(e.pin || '').trim();
+    out.innerHTML = `<div class="muted small">جارٍ فحص ${esc(e.name)}…</div>`;
+    if (!pin) { res.push({ e, ok: !!a, why: a ? 'مُفعّل (لا يوجد رمز محفوظ)' : 'لا يوجد حساب' }); continue; }
+    try { await signInWithEmailAndPassword(adminAuth, staffEmailFor(e), `nb-${pin}`); res.push({ e, ok: true, why: 'الرمز يطابق الحساب' }); try { await signOut(adminAuth); } catch (x) {} }
+    catch (x) { res.push({ e, ok: false, why: x?.code === 'auth/too-many-requests' ? 'محاولات كثيرة — أعد الفحص بعد دقائق' : a ? 'الحساب مسجّل برمز مختلف — يحتاج إعادة تعيين' : 'لم يسجّل الدخول بعد — أنشئ له حسابًا' }); }
+  }
+  const bad = res.filter(r => !r.ok);
+  out.innerHTML = `<div class="${bad.length ? 'msg err' : 'msg ok'}" style="margin:8px 0">${bad.length ? `يوجد ${bad.length} موظف يحتاجون معالجة قبل القفل` : '✓ جميع الموظفين جاهزون لقفل الأمان'}</div>`
+    + `<table class="tbl"><tr><th>الموظف</th><th>النتيجة</th></tr>${res.map(r => `<tr><td>${esc(r.e.name)}</td><td class="${r.ok ? '' : 'red'}">${r.ok ? '✓ ' : '✗ '}${esc(r.why)}</td></tr>`).join('')}</table>`;
+  $('lockWipe').classList.toggle('hidden', !!bad.length || !res.some(r => String(r.e.pin || '').trim()));
+  btn.disabled = false;
+}
+async function wipePins() {
+  if (!confirm('سيتم حذف رموز الدخول من قاعدة البيانات، وسيعتمد الدخول على الحسابات الآمنة فقط. هل تريد المتابعة؟')) return;
+  let n = 0;
+  for (const e of state.employees) { if (!String(e.pin || '').trim()) continue; await setDoc(doc(col('employees'), e._docId || e.id), { pin: '', updatedAt: Date.now() }, { merge: true }); e.pin = ''; n++; }
+  toast(`✓ تم حذف ${n} رمز من قاعدة البيانات`, 'ok'); $('lockWipe').classList.add('hidden');
+}
 async function makeAccount(empId) {
   const emp = state.employees.find(e => e.id === empId); if (!emp) return;
   const pin = (prompt(`أدخل رمز دخول جديدًا للموظف ${emp.name} (من 4 إلى 8 أرقام):`) || '').trim();
@@ -1342,10 +1373,10 @@ async function makeAccount(empId) {
       catch (e2) { throw new Error('لدى هذا الموظف حساب سابق برمز مختلف، يرجى أن يسجّل الدخول برمزه القديم مرة واحدة على النظام الجديد'); }
     }
     try { await signOut(adminAuth); } catch (e) {}
-    await setDoc(doc(col('employees'), emp._docId || emp.id), { pin, updatedAt: Date.now() }, { merge: true });
-    emp.pin = pin;
-    await setDoc(doc(col('authAccounts'), emp.id), { empId: emp.id, name: emp.name || '', uid, email, createdByManagerAt: Date.now() }, { merge: true });
-    ACC.map.set(emp.id, { empId: emp.id, uid, email });
+    await setDoc(doc(col('employees'), emp._docId || emp.id), { pin: '', updatedAt: Date.now() }, { merge: true });
+    emp.pin = '';
+    await setDoc(doc(col('authAccounts'), emp.id), { empId: emp.id, name: emp.name || '', uid, email, createdByManagerAt: Date.now(), verified: true }, { merge: true });
+    ACC.map.set(emp.id, { empId: emp.id, uid, email, verified: true });
     renderAccounts();
     toast(`✓ تم إنشاء حساب ${emp.name} — رمز الدخول الجديد: ${pin}`, 'ok');
   } catch (e) { toast(e.message || 'تعذّر إنشاء الحساب', 'err'); if (btn) { btn.disabled = false; btn.textContent = 'إنشاء حساب'; } }
@@ -1940,6 +1971,14 @@ async function saveEmp() {
   $('emSave').disabled = true;
   try {
     const docId = EM?._docId || data.id;
+    if (!EM) {
+      delete data.pin;
+      if (!adminAuth) adminAuth = getAuth(initializeApp(firebaseConfig, 'nabdi-admin'));
+      const email = staffEmailFor(data), uid = (await createUserWithEmailAndPassword(adminAuth, email, `nb-${pin}`)).user.uid;
+      try { await signOut(adminAuth); } catch (e) {}
+      await setDoc(doc(col('authAccounts'), data.id), { empId: data.id, name, uid, email, createdByManagerAt: Date.now(), verified: true }, { merge: true });
+      ACC.map.set(data.id, { empId: data.id, uid, email, verified: true });
+    }
     await withTimeout(setDoc(doc(col('employees'), docId), data, { merge: true }), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
     const i = state.employees.findIndex(x => x.id === data.id);
     if (i >= 0) state.employees[i] = { ...data, _docId: docId }; else state.employees.push({ ...data, _docId: docId });
@@ -1959,14 +1998,14 @@ async function savePin() {
   const msg = $('pnMsg'); msg.className = 'msg err';
   const me = state.employees.find(e => e.id === state.me.id) || state.me;
   const cur = $('pnCur').value.trim(), nw = $('pnNew').value.trim(), cf = $('pnConf').value.trim();
-  if (cur !== String(me.pin || '').trim()) { msg.textContent = 'الرمز الحالي غير صحيح'; return; }
   if (!/^\d{6,12}$/.test(nw)) { msg.textContent = 'الرمز الجديد يجب أن يتكون من 6 أرقام على الأقل'; return; }
   if (nw !== cf) { msg.textContent = 'تأكيد الرمز غير مطابق'; return; }
   $('pnSave').disabled = true;
   try {
-    if (auth.currentUser && auth.currentUser.email === staffEmailFor(me)) await updatePassword(auth.currentUser, `nb-${nw}`);
-    await setDoc(doc(col('employees'), me._docId || me.id), { pin: nw, updatedAt: Date.now() }, { merge: true });
-    me.pin = nw; state.me.pin = nw;
+    try { await signInWithEmailAndPassword(auth, staffEmailFor(me), `nb-${cur}`); }
+    catch (e) { if (BAD_CRED.includes(e?.code)) { msg.textContent = 'الرمز الحالي غير صحيح'; return; } throw e; }
+    await updatePassword(auth.currentUser, `nb-${nw}`);
+    if (me.pin) { await setDoc(doc(col('employees'), me._docId || me.id), { pin: '', updatedAt: Date.now() }, { merge: true }); me.pin = ''; state.me.pin = ''; }
     $('pinModal').classList.add('hidden'); toast('✓ تم تغيير رمز الدخول', 'ok');
   } catch (e) { msg.textContent = e?.code === 'auth/requires-recent-login' ? 'لأسباب أمنية، يرجى تسجيل الخروج ثم الدخول مرة أخرى قبل تغيير الرمز' : ('تعذّر تغيير الرمز: ' + (e.message || e)); }
   finally { $('pnSave').disabled = false; }
@@ -2554,6 +2593,8 @@ function setTab(tab) {
 
 fillSelect('aCity', CITIES); fillSelect('aEntity', ENTITIES); fillSelect('aCategory', STAGES); fillSelect('aChannel', CHANNELS); fillSelect('aStatus', STATUSES); fillSelect('aPriority', PRIORITIES);
 $('loginBtn').onclick = login;
+$('lockCheck').onclick = checkLockReady;
+$('lockWipe').onclick = wipePins;
 $('googleBtn').onclick = googleLogin;
 $('loginPin').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
 $('logoutBtn').onclick = logout;
@@ -2643,7 +2684,7 @@ document.addEventListener('click', e => {
   const saved = sessionStorage.getItem('v2_emp');
   if (saved === 'manager' && String(auth.currentUser?.email || '').toLowerCase() === MANAGER_EMAIL) { startApp(MANAGER_ME); return; }
   const emp = saved && state.employees.find(e => e.id === saved);
-  if (emp) startApp(emp);
+  if (emp && String(auth.currentUser?.email || '').toLowerCase() === staffEmailFor(emp)) startApp(emp);
 })();
 
 
