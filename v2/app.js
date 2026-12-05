@@ -2042,7 +2042,7 @@ async function repContracts(from, to, dept, empId) {
   for (const f of fdLive()) {
     const nm = String(f.centerName || f.clientName || '').trim(); if (!nm) continue;
     const k = CT.list.find(x => nmMatch(nm, x.name) || nmMatch(nm, x.trade) || nmMatch(f.clientName, x.name) || nmMatch(f.clientName, x.trade)); if (k) usedCt.add(k.no);
-    const c = ownerOf(nm, f.clientName), m = yes(f.signMgmt) || (k && ctApproved(k)), cl = yes(f.signClient) || (c && SI(c.stage) >= iSign) || ['done', 'basic', 'progress'].includes(f.uploadStatus);
+    const c = ownerOf(nm, f.clientName), m = yes(f.signMgmt) || (k && ctApproved(k)) || ['done', 'basic'].includes(f.uploadStatus), cl = yes(f.signClient) || (c && SI(c.stage) >= iSign) || ['done', 'basic', 'progress'].includes(f.uploadStatus);
     items.push({ name: nm, emp: (c && c.addedBy) || f.agent || (k && k.staff) || 'غير محدد', sign: m && cl ? 'both' : m ? 'client' : (k && !ctApproved(k) && !ctRejected(k)) ? 'approval' : 'none', data: FD_UP.some(x => x[0] === f.uploadStatus) ? f.uploadStatus : 'none', no: k ? k.no : '', date: (k && (k.approvedAt || k.created)) || (f.createdAt ? cairoDate(new Date(f.createdAt)) : '') });
   }
   for (const k of CT.list) {
