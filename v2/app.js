@@ -468,20 +468,23 @@ async function loadAttendance() {
   try { const snap = await getDoc(doc(col('attendance'), attId(cairoDate()))); attRecord = snap.exists() ? snap.data() : null; } catch (e) { attRecord = attRecord || null; }
   renderAttendance();
 }
+const ATT_STD = 6 * 3600 * 1000;
 function attMetrics(r, now = Date.now()) {
   if (!r) return { work: 0, brk: 0 };
   let sessions = Array.isArray(r.sessions) ? r.sessions : []; if (!sessions.length && r.checkInAt) sessions = [{ checkInAt: r.checkInAt, checkOutAt: r.checkOutAt || null }];
-  const limit = 6 * 3600 * 1000;
+  // الدوام الرسمي 6 ساعات؛ ما زاد عليه يُحتسب ساعات إضافية. الجلسة المفتوحة (نسيان الانصراف) تُقفل حسابيًا بعد 12 ساعة
+  const limit = 12 * 3600 * 1000;
   const s = sessions.reduce((t, x) => { const st = Number(x?.checkInAt || 0); const le = Number(x?.checkOutAt || (r.status === 'checked_out' ? r.checkOutAt : now)); const en = x?.checkOutAt ? le : Math.min(le, st + limit); return t + (st && en >= st ? en - st : 0); }, 0);
   const b = (r.breaks || []).reduce((t, x) => { const st = Number(x?.startAt || 0); const en = Number(x?.endAt || (r.status === 'break' ? now : st)); return t + (st && en >= st ? en - st : 0); }, 0);
-  return { work: Math.min(limit, Math.max(0, s - b)), brk: Math.min(limit, b) };
+  const work = Math.max(0, s - b);
+  return { work, brk: Math.min(limit, b), extra: Math.max(0, work - ATT_STD) };
 }
 const dur = ms => { const m = Math.floor(ms / 60000), h = Math.floor(m / 60); return h ? `${h} س ${m % 60} د` : `${m % 60} د`; };
 function renderAttendance() {
   const st = attRecord?.status || 'not_started';
   const btn = $('attBtn'); btn.className = 'btn att sm ' + st; btn.textContent = st === 'not_started' ? 'تسجيل الحضور' : ATT_LABEL[st];
   const m = attMetrics(attRecord);
-  $('attInfo').innerHTML = `الحالة: <b>${ATT_LABEL[st]}</b> · ساعات العمل: <b>${dur(m.work)}</b> · الاستراحة: <b>${dur(m.brk)}</b>${attRecord?.checkInAt ? ` · الحضور: ${esc(cairoTime(new Date(attRecord.checkInAt)))}` : ''}`;
+  $('attInfo').innerHTML = `الحالة: <b>${ATT_LABEL[st]}</b> · ساعات العمل: <b>${dur(m.work)}</b>${m.extra ? ` <span class="amber">(إضافي ${dur(m.extra)})</span>` : ''} · الاستراحة: <b>${dur(m.brk)}</b>${attRecord?.checkInAt ? ` · الحضور: ${esc(cairoTime(new Date(attRecord.checkInAt)))}` : ''}`;
   $('attIn').disabled = st === 'working' || st === 'break';
   $('attBreak').disabled = st !== 'working';
   $('attBack').disabled = st !== 'break';
@@ -551,7 +554,7 @@ function renderTeam(data, d) {
   const tot = k => rows.reduce((s, r) => s + (typeof r[k] === 'number' ? r[k] : r[k].length), 0);
   $('teamNote').textContent = `تاريخ ${d} — ${rows.length} موظف — ${tot('ts')} إجراء`;
   $('teamTable').innerHTML = '<tr><th>الموظف</th><th>الحضور</th><th>ساعات العمل</th><th>الإجراءات</th><th>تم الرد</th><th>لم يتم الرد</th><th>واتساب</th><th>مهتمون</th><th>اجتماعات</th><th>عقود</th></tr>' +
-    rows.map(r => `<tr data-emp="${esc(r.e.id)}" style="cursor:pointer"><td><b>${esc(r.e.name)}</b><div class="small muted">${esc(r.e.department || '')} · ${esc(r.e.shift || '')}</div></td><td><span class="st ${r.st}">${ATT_LABEL[r.st]}</span></td><td>${dur(r.m.work)}</td><td><b>${r.ts.length}</b></td><td>${r.calls}</td><td>${r.na}</td><td>${r.wa}</td><td>${r.interested}</td><td>${r.meet}</td><td>${r.contract}</td></tr>`).join('') +
+    rows.map(r => `<tr data-emp="${esc(r.e.id)}" style="cursor:pointer"><td><b>${esc(r.e.name)}</b><div class="small muted">${esc(r.e.department || '')} · ${esc(r.e.shift || '')}</div></td><td><span class="st ${r.st}">${ATT_LABEL[r.st]}</span></td><td>${dur(r.m.work)}${r.m.extra ? ` <span class="amber small">+${dur(r.m.extra)}</span>` : ''}</td><td><b>${r.ts.length}</b></td><td>${r.calls}</td><td>${r.na}</td><td>${r.wa}</td><td>${r.interested}</td><td>${r.meet}</td><td>${r.contract}</td></tr>`).join('') +
     `<tr><th>الإجمالي</th><th></th><th></th><th>${tot('ts')}</th><th>${tot('calls')}</th><th>${tot('na')}</th><th>${tot('wa')}</th><th>${tot('interested')}</th><th>${tot('meet')}</th><th>${tot('contract')}</th></tr>`;
 }
 
@@ -1913,7 +1916,7 @@ function repTeam(r, pr) { RP.rows = null; RP.sheet = r; return summaryNote(r, pr
 function repEmp(r, pr, empId) {
   const x = r.rows[0]; RP.sheet = r;
   const att = r.A.filter(a => r.match(a.employeeId, a.employeeName)?.id === empId).sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  const attHtml = `<div class="rsec"><h3>سجل الحضور</h3>${att.length ? `<table class="rtbl"><thead><tr><th class="l">اليوم</th><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الاستراحة</th><th>ساعات العمل</th></tr></thead><tbody>${att.map(a => { const m = attMetrics(a); return `<tr><td class="l">${dayName(a.date)}</td><td>${fmtDate(a.date)}</td><td>${fmtTime(a.checkInAt)}</td><td>${fmtTime(a.checkOutAt)}</td><td>${hrsTxt(m.brk)}</td><td><b>${hrsTxt(m.work)}</b></td></tr>`; }).join('')}<tr class="tot"><td class="l" colspan="5">الإجمالي (${att.length} يوم)</td><td>${hrsTxt(att.reduce((s, a) => s + attMetrics(a).work, 0))}</td></tr></tbody></table>` : '<div class="rempty">لا توجد سجلات حضور</div>'}</div>`;
+  const attHtml = `<div class="rsec"><h3>سجل الحضور</h3>${att.length ? `<table class="rtbl"><thead><tr><th class="l">اليوم</th><th>التاريخ</th><th>الحضور</th><th>الانصراف</th><th>الاستراحة</th><th>ساعات العمل</th></tr></thead><tbody>${att.map(a => { const m = attMetrics(a); return `<tr><td class="l">${dayName(a.date)}</td><td>${fmtDate(a.date)}</td><td>${fmtTime(a.checkInAt)}</td><td>${fmtTime(a.checkOutAt)}</td><td>${hrsTxt(m.brk)}</td><td><b>${hrsTxt(m.work)}${m.extra ? ` <span class="amber">(+${hrsTxt(m.extra)} إضافي)</span>` : ''}</b></td></tr>`; }).join('')}<tr class="tot"><td class="l" colspan="5">الإجمالي (${att.length} يوم)</td><td>${hrsTxt(att.reduce((s, a) => s + attMetrics(a).work, 0))}</td></tr></tbody></table>` : '<div class="rempty">لا توجد سجلات حضور</div>'}</div>`;
   return summaryNote(r, pr) + kpiBlock(r, pr) + (x ? `<div class="rinfo"><div>القسم: <b>${esc(x.e.department || '—')}</b></div><div>أيام الحضور: <b>${x.daysP}</b></div><div>إجمالي ساعات العمل: <b>${hrsTxt(x.work)}</b></div><div>متوسط الإجراءات يوميًا: <b>${Math.round(x.n / Math.max(1, x.daysP || r.days.length) * 10) / 10}</b></div></div>` : '') + dailyTable(r) + attHtml + funnelTable(r) + actionsTable(r.T);
 }
 function repActions(r) { RP.sheet = null; const cat = $('repCat').value; const T = cat ? r.T.filter(t => (LEGACY[t.category] || t.category) === cat) : r.T; return actionsTable(T, cat ? `إجراءات «${cat}»` : 'تفاصيل الإجراءات'); }
@@ -1923,7 +1926,7 @@ function repAtt(r) {
   const sum = `<div class="rsec"><h3>ملخص الحضور</h3><div class="rnote" style="margin-bottom:8px">أيام العمل المحتسبة خلال الفترة: <b>${wd}</b> يوم (باستثناء أيام الجمعة)</div><table class="rtbl"><thead><tr><th class="l">الموظف</th><th>القسم</th><th>أيام الحضور</th><th>أيام الغياب</th><th>إجمالي ساعات العمل</th><th>متوسط الساعات يوميًا</th></tr></thead><tbody>${r.rows.map(x => `<tr><td class="l"><b>${esc(x.e.name)}</b></td><td>${esc(x.e.department || '')}</td><td>${x.daysP}</td><td><b style="color:${wd - x.daysP > 0 ? '#dc2626' : 'inherit'}">${Math.max(0, wd - x.daysP)}</b></td><td>${hrsTxt(x.work)}</td><td>${x.daysP ? hrsTxt(x.work / x.daysP) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
   const recs = [...r.A].sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.employeeName).localeCompare(String(b.employeeName), 'ar'));
   RP.att = recs;
-  const det = `<div class="rsec"><h3>السجل اليومي</h3>${recs.length ? `<table class="rtbl"><thead><tr><th>التاريخ</th><th class="l">الموظف</th><th>الحضور</th><th>الانصراف</th><th>الاستراحة</th><th>ساعات العمل</th></tr></thead><tbody>${recs.map(a => { const m = attMetrics(a); return `<tr><td>${fmtDate(a.date)}</td><td class="l">${esc(a.employeeName || '')}</td><td>${fmtTime(a.checkInAt)}</td><td>${fmtTime(a.checkOutAt)}</td><td>${hrsTxt(m.brk)}</td><td><b>${hrsTxt(m.work)}</b></td></tr>`; }).join('')}</tbody></table>` : '<div class="rempty">لا توجد سجلات</div>'}</div>`;
+  const det = `<div class="rsec"><h3>السجل اليومي</h3>${recs.length ? `<table class="rtbl"><thead><tr><th>التاريخ</th><th class="l">الموظف</th><th>الحضور</th><th>الانصراف</th><th>الاستراحة</th><th>ساعات العمل</th></tr></thead><tbody>${recs.map(a => { const m = attMetrics(a); return `<tr><td>${fmtDate(a.date)}</td><td class="l">${esc(a.employeeName || '')}</td><td>${fmtTime(a.checkInAt)}</td><td>${fmtTime(a.checkOutAt)}</td><td>${hrsTxt(m.brk)}</td><td><b>${hrsTxt(m.work)}${m.extra ? ` <span class="amber">(+${hrsTxt(m.extra)} إضافي)</span>` : ''}</b></td></tr>`; }).join('')}</tbody></table>` : '<div class="rempty">لا توجد سجلات</div>'}</div>`;
   return sum + det;
 }
 function repClients(r) {
