@@ -3215,3 +3215,23 @@ document.addEventListener('click', e => {
 })();
 
 
+
+// ===== تنبيه بوجود تحديث جديد (يعمل على الكمبيوتر والموبايل) =====
+(function watchUpdates() {
+  const cur = (new URL(import.meta.url)).searchParams.get('v') || '';
+  const check = async () => {
+    try {
+      const h = await fetch('./?u=' + Date.now(), { cache: 'no-store' }).then(r => r.text());
+      const v = (h.match(/app\.js\?v=([\w.-]+)/) || [])[1];
+      if (v && cur && v !== cur && !document.getElementById('updBar')) {
+        const b = document.createElement('div'); b.id = 'updBar';
+        b.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9999;background:#5b2a86;color:#fff;padding:12px 18px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-weight:700;display:flex;gap:12px;align-items:center;direction:rtl';
+        b.innerHTML = 'يتوفر تحديث جديد للنظام <button style="background:#fff;color:#5b2a86;border:0;border-radius:8px;padding:6px 14px;font-weight:800;cursor:pointer">تحديث الآن</button>';
+        b.querySelector('button').onclick = () => { location.href = location.pathname + '?v=' + v; };
+        document.body.appendChild(b);
+      }
+    } catch (e) {}
+  };
+  setTimeout(check, 20000); setInterval(check, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+})();
