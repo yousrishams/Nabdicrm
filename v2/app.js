@@ -83,9 +83,12 @@ async function staffSignIn(emp, pin) {
 function authReady() {
   return new Promise(resolve => {
     let done = false;
-    const stop = onAuthStateChanged(auth, user => { if (user && !done) { done = true; stop(); resolve(user); } else if (!user) signInAnonymously(auth).catch(() => {}); });
-    if (auth.currentUser) return;
-    signInAnonymously(auth).catch(err => { $('loginMsg').textContent = 'تعذّر الاتصال: ' + err.message; $('loginMsg').className = 'msg err'; });
+    // ننتظر استرجاع الجلسة المحفوظة أولًا، ولا ندخل دخولًا مؤقتًا إلا إذا لم يوجد أي حساب
+    // (الدخول المؤقت المبكر كان يستبدل حساب الموظف/الإدارة بعد تحديث الصفحة)
+    const stop = onAuthStateChanged(auth, user => {
+      if (user && !done) { done = true; stop(); resolve(user); }
+      else if (!user) signInAnonymously(auth).catch(err => { $('loginMsg').textContent = 'تعذّر الاتصال: ' + err.message; $('loginMsg').className = 'msg err'; });
+    });
   });
 }
 
