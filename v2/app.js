@@ -1437,7 +1437,7 @@ async function finClientBox(c) {
 // ================= مركز «مطلوب الآن» — كل ما يحتاج تصرّفًا ظاهر مباشرة =================
 const SI = s => STAGES.indexOf(normStage(s));
 const daysSince = ms => ms ? Math.floor((Date.now() - ms) / 864e5) : null;
-const stageAge = c => daysSince(c.stageAt || c.stageUpdatedAt || c.updatedAt || c.createdAt);
+const stageAge = c => { const v = c.stageAt || c.stageUpdatedAt || c.updatedAt || c.createdAt; return daysSince(typeof v === 'number' ? v : Date.parse(v || '') || 0); };
 const hasContractData = c => !!(String(c.contractCrNumber || '').trim() && String(c.contractVatNumber || '').trim());
 // الحركة المالية لكل العملاء (تُحمّل مرة كل 10 دقائق)
 const FIN = { map: new Map(), byName: new Map(), loaded: false, loading: null, unmatched: [], totals: null };
@@ -1659,7 +1659,7 @@ function actionGroups(clients) {
       list: live.filter(c => SI(c.stage) === iSend) },
     { k: 'handoff', icon: 'fa-headset', c: '#0891b2', t: 'وقّع ولم يُحَل إلى الدعم الفني', d: 'العقد موقّع، والمطلوب استكمال البيانات وإحالتها للدعم',
       list: live.filter(c => { const i = SI(c.stage); if (!(i >= iSign && i < iSup && !c.supportPackage)) return false;
-        const at = String(c.stageUpdatedAt || c.stageAt || ''); if (!at || at.slice(0, 10) < HANDOFF_SINCE) return false;
+        const v = c.stageAt || c.stageUpdatedAt || c.updatedAt || c.createdAt, ms = typeof v === 'number' ? v : Date.parse(v || ''); if (!ms || ms < Date.parse(HANDOFF_SINCE + 'T00:00:00+02:00')) return false;
         return !fdLive().some(f => f.clientId === c.id || nmMatch(f.clientName, c.name)); }), btn: 'handoff' },
     { k: 'money', icon: 'fa-sack-dollar', c: '#16a34a', t: 'عملاء لديهم حركة مالية', d: 'عملاء مسجّل لهم حجوزات على نبضي',
       list: FIN.loaded ? live.filter(c => finOf(c)) : [], fin: true }
