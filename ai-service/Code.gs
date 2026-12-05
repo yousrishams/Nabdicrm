@@ -29,6 +29,7 @@ function doPost(e) {
     if (body.action === 'remind') return json({ ok: true, result: sendReminder_(body) });
     if (body.action === 'finance') return json({ ok: true, result: financeFor_(body) });
     if (body.action === 'financeAll') return json({ ok: true, result: financeAll_() });
+    if (body.action === 'contractsAll') return json({ ok: true, result: contractsData_() });
     if (body.action === 'meetingsAll') return json({ ok: true, result: meetingsData_() });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
@@ -322,3 +323,22 @@ function meetingsData_() {
 }
 /** تشغيل يدوي للتحقق من قراءة الاجتماعات */
 function checkMeetings() { CacheService.getScriptCache().remove('meet_v1'); const d = meetingsData_(); Logger.log('الاجتماعات: ' + d.meetings.length + ' — البريفات: ' + d.briefs.length); }
+
+
+// ================= (5) نظام عقود نبضي (قراءة فقط — بدون أي بيانات بنكية) =================
+const CONTRACTS_DB = '1JQxKnFWV1d5K-YP22b44VzujS3tpF6nOChtT3XYghmM';
+function contractsData_() {
+  const cache = CacheService.getScriptCache(), hit = cache.get('ctr_v1');
+  if (hit) return JSON.parse(hit);
+  const v = SpreadsheetApp.openById(CONTRACTS_DB).getSheetByName('العقود').getDataRange().getValues(), H = (v[0] || []).map(h => String(h).trim()), c = n => H.indexOf(n);
+  const ts = x => x instanceof Date ? Utilities.formatDate(x, 'Africa/Cairo', 'yyyy-MM-dd HH:mm') : String(x || '').trim();
+  const contracts = v.slice(1).filter(r => String(r[c('رقم العقد')] || '').trim()).map(r => {
+    let trade = ''; try { trade = JSON.parse(r[c('البيانات')] || '{}').tradeName || ''; } catch (e) {}
+    return { no: String(r[c('رقم العقد')]).trim(), created: ts(r[c('تاريخ الإنشاء')]), staff: String(r[c('الموظف')] || '').trim(), status: String(r[c('الحالة')] || '').trim(),
+      type: String(r[c('نوع العقد')] || '').trim(), name: String(r[c('اسم المنشأة')] || '').trim(), trade: String(trade).trim(), crNo: String(r[c('السجل التجاري')] || '').trim(),
+      note: String(r[c('ملاحظة المدير')] || '').trim(), approvedAt: ts(r[c('تاريخ الاعتماد')]), url: String(r[c('رابط العقد المعتمد')] || '').trim(), updated: ts(r[c('آخر تعديل')]) };
+  });
+  const out = { contracts, at: Date.now() };
+  try { cache.put('ctr_v1', JSON.stringify(out), 120); } catch (e) {}
+  return out;
+}

@@ -234,7 +234,7 @@ function renderToday() {
   fill('listLate', 'cLate', late, t => `· كان موعدها ${esc(t.nextFollowUpDate)}`);
   fill('listToday', 'cToday', due, t => t.nextFollowUpTime ? `· الساعة ${esc(t.nextFollowUpTime)}` : '');
   fill('listNoAnswer', 'cNoAnswer', noAns, t => `· آخر محاولة ${esc(t.date || '')}`);
-  renderMyItasks(); updateBell(); renderActionCenter(); loadFinanceAll(); loadMeetings();
+  renderMyItasks(); updateBell(); renderActionCenter(); loadFinanceAll(); loadMeetings(); loadContracts();
   fill('listNext', 'cNext', next, t => `· ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}`);
 }
 const FEAT_LIST = [
@@ -315,6 +315,7 @@ function openClient(c) {
     <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm${feat('contract') ? '' : ' hidden'}" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientFolderBox"></div>
+    <div id="clientCtBox"></div>
     <div id="clientMeetBox"></div>
     <div id="clientFinanceBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3>
@@ -329,6 +330,7 @@ function openClient(c) {
   fdClientBox(c);
   finClientBox(c);
   meetClientBox(c);
+  ctClientBox(c);
 }
 
 // ---------------- تسجيل إجراء ----------------
@@ -689,7 +691,7 @@ function trendSvg(byDay) {
 const barsHtml = (items, color = 'var(--p2)') => { const max = Math.max(1, ...items.map(x => x.v)); return `<div class="bars">${items.map(x => `<div class="bar"><span class="n" title="${esc(x.l)}">${esc(x.l)}</span><span class="tr"><i style="width:${x.v * 100 / max}%;background:${x.c || color}"></i></span><span class="v">${fmt(x.v)}</span></div>`).join('') || '<div class="empty">لا توجد بيانات</div>'}</div>`; };
 const rateCls = r => r >= 60 ? 'good' : r >= 40 ? 'mid' : 'low';
 function renderDash() {
-  renderMgrActionCenter(); loadFinanceAll(); loadMeetings();
+  renderMgrActionCenter(); loadFinanceAll(); loadMeetings(); loadContracts();
   if (!D.data) return;
   const r = computeDash(); D.last = r;
   const k = r.k, pk = D.prev ? computeDash(D.prev).k : null;
@@ -1448,6 +1450,51 @@ function meetPanelHtml(clients, showOwner) {
     <div class="acbox" style="--c:#ea580c"><div class="acbox-h"><i class="fa-solid fa-rotate"></i> اجتماع تم ولم تُحدَّث المرحلة <span class="pill">${staleU.length}</span></div><div class="small muted">آخر 14 يومًا — سجّل إجراء «عقد اجتماع» للعميل</div><div class="aclist">${staleU.length ? staleU.slice(0, 50).map(sRow).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>
   </div>`;
 }
+// ===== حالة العقود من «نظام عقود نبضي» (قراءة فقط) =====
+const CT = { list: [], loaded: false, loading: null };
+function loadContracts(force) {
+  if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous || !feat('contract')) return Promise.resolve();
+  if (CT.loading && !force) return CT.loading;
+  CT.loading = (async () => {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'contractsAll', idToken }) }).then(r => r.json()), 30000, 'تأخر التحميل');
+      if (!res.ok) throw new Error(res.error);
+      CT.list = res.result.contracts || []; CT.loaded = true; CT.err = null; refreshActionCenters();
+    } catch (e) { CT.err = e.message; }
+    setTimeout(() => { CT.loading = null; }, 2 * 60 * 1000);
+  })();
+  return CT.loading;
+}
+const ctApproved = k => /معتمد/.test(k.status) && !/غير/.test(k.status);
+const ctRejected = k => /مرفوض|ملغ/.test(k.status);
+function contractOf(c) {
+  if (!CT.loaded) return null;
+  const cr = digits(c.contractCrNumber || ''), names = [c.name, c.contractTradeName].filter(Boolean);
+  const hits = CT.list.filter(k => (cr.length >= 8 && digits(k.crNo) === cr) || names.some(n => nmMatch(n, k.name) || nmMatch(n, k.trade)));
+  return hits.length ? hits[hits.length - 1] : null;
+}
+function ctClientOf(k, clients) { return clients.find(c => (digits(c.contractCrNumber || '').length >= 8 && digits(c.contractCrNumber) === digits(k.crNo)) || nmMatch(c.name, k.name) || nmMatch(c.name, k.trade) || nmMatch(c.contractTradeName, k.name)); }
+function contractPanelHtml(clients) {
+  if (!feat('contract') || !state.me || accessOf(state.me) === 'employee' || !CT.loaded) return '';
+  const pending = CT.list.filter(k => !ctApproved(k) && !ctRejected(k)), since = cairoDate(new Date(Date.now() - 3 * 864e5));
+  const recent = CT.list.filter(k => ctApproved(k) && (k.updated || k.approvedAt || '').slice(0, 10) >= since).slice(-20).reverse();
+  const row = (k, done) => { const c = ctClientOf(k, clients); return `<div class="acrow" ${c ? `data-aopen="${esc(c._docId)}"` : ''}><div><b>${esc(k.trade || k.name)}</b> <span class="tag">${esc(k.no)}</span><div class="small muted">${esc(k.status)} · ${esc(k.staff)} · ${esc(k.type)} · ${done ? 'اعتُمد ' + esc(k.approvedAt) : 'أُنشئ ' + esc(k.created)}</div></div>${done && k.url ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(k.url)}" onclick="event.stopPropagation()"><i class="fa-solid fa-file-pdf"></i> العقد</a>` : `<a class="btn primary sm" target="_blank" rel="noopener" href="${esc(CONTRACTS_URL)}" onclick="event.stopPropagation()"><i class="fa-solid fa-stamp"></i> مراجعة واعتماد</a>`}</div>`; };
+  return `<div class="acgrid" style="margin-bottom:10px">
+    <div class="acbox" style="--c:#7c3aed"><div class="acbox-h"><i class="fa-solid fa-stamp"></i> عقود بانتظار الاعتماد <span class="pill">${pending.length}</span></div><div class="small muted">من نظام عقود نبضي</div><div class="aclist">${pending.length ? pending.map(k => row(k, false)).join('') : '<div class="empty small">لا توجد عقود معلّقة</div>'}</div></div>
+    <div class="acbox" style="--c:#16a34a"><div class="acbox-h"><i class="fa-solid fa-circle-check"></i> اعتُمدت مؤخرًا <span class="pill">${recent.length}</span></div><div class="small muted">آخر 3 أيام</div><div class="aclist">${recent.length ? recent.map(k => row(k, true)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>
+  </div>`;
+}
+function contractStatusHtml(c) {
+  const k = contractOf(c); if (!k) return '';
+  const ok = ctApproved(k);
+  return `<div class="fdbox small" style="border-color:${ok ? '#16a34a' : '#7c3aed'}"><b><i class="fa-solid fa-file-signature"></i> عقد الانضمام ${esc(k.no)}:</b> <span class="flag ${ok ? 'f-sup' : 'f-contract'}" style="${ok ? 'background:#dcfce7;color:#166534' : ''}">${esc(k.status)}</span> · ${esc(k.staff)}${ok && k.approvedAt ? ' · اعتُمد ' + esc(k.approvedAt) : ''}${ok && k.url ? ` · <a target="_blank" rel="noopener" href="${esc(k.url)}">فتح العقد المعتمد</a>` : ''}${k.note && !ok ? `<div>ملاحظة المدير: ${esc(k.note)}</div>` : ''}</div>`;
+}
+function ctClientBox(c) {
+  const box = $('clientCtBox'); if (!box || !feat('contract')) return;
+  const draw = () => { if ($('clientCtBox') === box) box.innerHTML = contractStatusHtml(c); };
+  draw(); if (!CT.loaded) loadContracts().then(draw);
+}
 function meetClientBox(c) {
   const box = $('clientMeetBox'); if (!box || !feat('meetings')) return;
   const draw = () => {
@@ -1485,7 +1532,7 @@ function actionCenterHtml(clients, showOwner) {
     return `<div class="acrow" ${g.fin ? `data-afin="${esc(c._docId)}"` : `data-aopen="${esc(c._docId)}"`}><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
   };
   return `<div class="ac-head"><h3><i class="fa-solid fa-bell"></i> مطلوب الآن ${total ? `<span class="pill">${total}</span>` : ''}</h3>${!FIN.loaded && AI_URL && feat('finance') ? '<span class="small muted">جارٍ تحميل الحركة المالية…</span>' : ''}</div>
-  ${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
+  ${contractPanelHtml(clients)}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
     <div class="aclist">${g.list.length ? g.list.slice(0, 50).map(c => row(g, c)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
 }
 const AC = { lastClients: null };
