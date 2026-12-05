@@ -1559,6 +1559,49 @@ async function ctAutoStage() {
   }
   refreshActionCenters();
 }
+// ===== لوحة متابعة التعاقدات: من التوقيع حتى الرفع على المنصة =====
+const PB = { loading: false };
+function pbEnsure() {
+  if (FD.map.size || PB.loading || !auth.currentUser || auth.currentUser.isAnonymous) return;
+  PB.loading = true;
+  getDocs(col('clientFolders')).then(sn => { sn.forEach(d => putDoc(FD.map, d)); refreshActionCenters(); }).catch(() => {}).finally(() => { PB.loading = false; });
+}
+function pbStage(f) {
+  if (f.uploadStatus === 'done') return 'done';
+  const m = yes(f.signMgmt), c = yes(f.signClient);
+  if (m && !c) return 'sign';
+  if (!m && !c) return 'none';
+  return fdNeeded(f).some(([k]) => fdMissing(f, k)) ? 'docs' : 'upload';
+}
+const pbAge = f => { const d = arDate(f.contractSentAt) || (f.createdAt ? cairoDate(new Date(f.createdAt)) : ''); return d ? Math.max(0, Math.floor((Date.parse(cairoDate()) - Date.parse(d)) / 864e5)) : null; };
+function pbSignText(f) {
+  const name = String(f.centerName || f.clientName || '').trim();
+  return [`السادة/ ${name} المحترمين،`, 'السلام عليكم ورحمة الله وبركاته،', '', 'نود إفادتكم بأن عقد انضمامكم إلى منصة نبضي قد اعتُمد وخُتم من جهتنا، ونأمل التكرم بتوقيعه وإعادة إرساله، إلى جانب المستندات المطلوبة، لنتمكن من تفعيل حسابكم وعرض خدماتكم على المنصة في أقرب وقت.', '', 'ونحن في خدمتكم لأي استفسار.', '', 'مع خالص التحية،', 'فريق منصة نبضي'].join('\n');
+}
+function pipeBoardHtml() {
+  if (!feat('contract') || !state.me) return '';
+  if (!FD.map.size) { pbEnsure(); return ''; }
+  const all = accessOf(state.me) === 'manager' || canManageSupport();
+  const list = fdLive().filter(f => all || fdMine(f));
+  if (!list.length) return '';
+  const G = [
+    { k: 'sign', t: 'موقّع من نبضي — بانتظار توقيع العميل', c: '#d97706', i: 'fa-signature', d: 'العقد معتمد من جهتنا ولم يوقّعه العميل بعد' },
+    { k: 'docs', t: 'موقّع من الطرفين — البيانات لم تكتمل', c: '#dc2626', i: 'fa-file-circle-exclamation', d: 'وقّع العميل ولم تصل كل مستنداته' },
+    { k: 'upload', t: 'البيانات مكتملة — لم تُرفع على المنصة', c: '#7c3aed', i: 'fa-cloud-arrow-up', d: 'جاهز للرفع لدى الدعم الفني' },
+    { k: 'done', t: 'مرفوع بالكامل على المنصة', c: '#16a34a', i: 'fa-circle-check', d: 'تم التفعيل' }
+  ].map(g => ({ ...g, list: list.filter(f => pbStage(f) === g.k).map(f => ({ f, age: pbAge(f) })).sort((a, b) => (b.age ?? -1) - (a.age ?? -1)) }));
+  const row = (g, x) => { const f = x.f, miss = fdNeeded(f).filter(([k]) => fdMissing(f, k)).map(([, l]) => l), ph = waPhone(f.ownerPhone);
+    const act = g.k === 'sign' && ph && ph.length >= 11 ? `<a class="btn line sm" target="_blank" rel="noopener" href="https://wa.me/${ph}?text=${encodeURIComponent(pbSignText(f))}" onclick="event.stopPropagation()"><i class="fa-brands fa-whatsapp"></i> تذكير بالتوقيع</a>`
+      : g.k === 'docs' ? `<button class="btn line sm" data-fdwa2="${esc(f._docId)}"><i class="fa-brands fa-whatsapp"></i> تذكير بالنواقص</button>` : '';
+    return `<div class="acrow" data-pbopen="${esc(f._docId)}"><div><b>${esc(f.centerName || f.clientName)}</b>${f.agent ? ` <span class="muted small">· ${esc(f.agent)}</span>` : ''}<div class="small muted">${x.age != null ? `<b class="${x.age > 14 ? 'red' : x.age > 7 ? 'amber' : ''}">منذ ${x.age} يوم</b>` : 'بدون تاريخ عقد'}${g.k === 'docs' && miss.length ? ` · ناقص: ${esc(miss.slice(0, 3).join('، '))}${miss.length > 3 ? '…' : ''}` : ''}${g.k === 'upload' ? ` · ${esc(fdUpLabel(f.uploadStatus))}` : ''}</div></div>${act}</div>`; };
+  const open = G.slice(0, 3).reduce((s, g) => s + g.list.length, 0);
+  return `<div class="ac-head" style="margin-top:4px"><h3><i class="fa-solid fa-route"></i> متابعة التعاقدات حتى الرفع على المنصة <span class="pill">${open}</span></h3><span class="small muted">الأقدم أولًا — الأحمر متأخر أكثر من 14 يومًا</span></div>
+  <div class="acgrid" style="margin-bottom:10px">${G.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.i}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div><div class="aclist">${g.k === 'done' ? `<div class="small muted" style="padding:6px">${g.list.length} جهة مفعّلة</div>` : g.list.length ? g.list.slice(0, 60).map(x => row(g, x)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
+}
+document.addEventListener('click', e => {
+  const w = e.target.closest('[data-fdwa2]'); if (w) { e.stopPropagation(); fdRemind(w.dataset.fdwa2); return; }
+  const o = e.target.closest('[data-pbopen]'); if (o && !e.target.closest('a,button')) openFolder(o.dataset.pbopen);
+});
 function contractPanelHtml(clients) {
   if (!feat('contract') || !state.me || accessOf(state.me) === 'employee' || !CT.loaded) return '';
   const pending = CT.list.filter(k => !ctApproved(k) && !ctRejected(k)), since = cairoDate(new Date(Date.now() - 3 * 864e5));
@@ -1628,7 +1671,7 @@ function actionCenterHtml(clients, showOwner) {
     return `<div class="acrow" ${g.fin ? `data-afin="${esc(c._docId)}"` : `data-aopen="${esc(c._docId)}"`}><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
   };
   return `<div class="ac-head"><h3><i class="fa-solid fa-bell"></i> مطلوب الآن ${total ? `<span class="pill">${total}</span>` : ''}</h3>${!FIN.loaded && AI_URL && feat('finance') ? '<span class="small muted">جارٍ تحميل الحركة المالية…</span>' : ''}</div>
-  ${contractPanelHtml(clients)}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
+  ${contractPanelHtml(clients)}${pipeBoardHtml()}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
     <div class="aclist">${g.list.length ? g.list.slice(0, 50).map(c => row(g, c)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
 }
 const AC = { lastClients: null };
