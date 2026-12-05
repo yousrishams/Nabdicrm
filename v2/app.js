@@ -1647,6 +1647,8 @@ function meetClientBox(c) {
   };
   draw(); if (!MT.loaded) loadMeetings().then(draw);
 }
+// العملاء الذين وقّعوا قبل هذا التاريخ سبق التعامل معهم ورفعهم، فلا يظهرون في «وقّع ولم يُحَل»
+const HANDOFF_SINCE = '2026-12-05';
 function actionGroups(clients) {
   const live = clients.filter(c => !c.deletedAt);
   const iC = SI('الاتفاق على التعاقد'), iSend = SI('إرسال العقد'), iSign = SI('توقيع العقد'), iSup = SI('إرسال البيانات إلى الدعم الفني');
@@ -1656,7 +1658,9 @@ function actionGroups(clients) {
     { k: 'sign', icon: 'fa-pen-nib', c: '#d97706', t: 'بانتظار توقيع العميل', d: 'أُرسل العقد ولم يُوقّع بعد',
       list: live.filter(c => SI(c.stage) === iSend) },
     { k: 'handoff', icon: 'fa-headset', c: '#0891b2', t: 'وقّع ولم يُحَل إلى الدعم الفني', d: 'العقد موقّع، والمطلوب استكمال البيانات وإحالتها للدعم',
-      list: live.filter(c => { const i = SI(c.stage); return i >= iSign && i < iSup && !c.supportPackage; }), btn: 'handoff' },
+      list: live.filter(c => { const i = SI(c.stage); if (!(i >= iSign && i < iSup && !c.supportPackage)) return false;
+        const at = String(c.stageUpdatedAt || c.stageAt || ''); if (!at || at.slice(0, 10) < HANDOFF_SINCE) return false;
+        return !fdLive().some(f => f.clientId === c.id || nmMatch(f.clientName, c.name)); }), btn: 'handoff' },
     { k: 'money', icon: 'fa-sack-dollar', c: '#16a34a', t: 'عملاء لديهم حركة مالية', d: 'عملاء مسجّل لهم حجوزات على نبضي',
       list: FIN.loaded ? live.filter(c => finOf(c)) : [], fin: true }
   ];
