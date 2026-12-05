@@ -279,3 +279,6 @@ function financeFor_(b) {
     unpaid: Math.round(bk.filter(x => !x.paid).reduce((s, x) => s + x.due, 0) * 100) / 100,
     vouchers: vs.slice(-5).reverse(), recent: bk.slice(-5).reverse().map(x => ({ no: x.no, date: x.date, total: x.total, stage: x.stage })) };
 }
+
+/** تشغيل يدوي للتحقق من قراءة الحسابات */
+function checkFinance() { CacheService.getScriptCache().remove('fin_v1'); const d = financeData_(); Logger.log('الحجوزات: ' + d.bookings.length + ' — السندات: ' + d.vouchers.length); }
