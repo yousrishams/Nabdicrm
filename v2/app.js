@@ -275,7 +275,7 @@ function openClient(c) {
     <div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')}</div>
     <p><span class="tag">${esc(normStage(c.stage))}</span> ${c.statusNote ? esc(c.statusNote) : ''}</p>
     <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm"><i class="fa-solid fa-phone"></i> ${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm"><i class="fa-brands fa-whatsapp"></i> واتساب</a>` : ''}
-    <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
+    <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientFolderBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3>
@@ -285,6 +285,7 @@ function openClient(c) {
   $('clientAction').onclick = () => { $('clientModal').classList.add('hidden'); openAction(c); };
   $('clientHandoff').onclick = () => openHandoff(c);
   $('clientEdit').onclick = () => openClientForm(c);
+  $('clientContract').onclick = () => openContractFor(c);
   $('clientDelete').onclick = () => deleteClient(c);
   fdClientBox(c);
 }
@@ -1309,6 +1310,16 @@ $('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
 $('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
 $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !canEditFolders()) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
+
+// ---------- فتح نظام عقود نبضي ببيانات العميل جاهزة ----------
+const CONTRACTS_URL = 'https://script.google.com/macros/s/AKfycbzteBXdCQTm7jGsJO8HwfXt3FDBOWmVmXN0wrNw5rgKl93dOMA3Q4yRgzlCyaQlNkDS/exec';
+function openContractFor(c) {
+  const trade = String(c.contractTradeName || c.name || '').trim();
+  const P = { legalName: trade, tradeName: trade, crNo: c.contractCrNumber || '', vatNo: c.contractVatNumber || '', city: c.city || '', repName: c.contractSignerName || c.contactPerson || '', phone: c.phone || '', specialty: c.specialty || '', commission: String(c.commission || '').replace(/[^\d.]/g, '') };
+  const enc = btoa(unescape(encodeURIComponent(JSON.stringify(P))));
+  window.open(`${CONTRACTS_URL}#crm=${encodeURIComponent(enc)}`, '_blank', 'noopener');
+  toast('تم فتح نظام العقود — ادخل برمزك ثم اختر «عقد جديد» وستجد بيانات العميل معبّأة', 'ok');
+}
 
 // ---------------- حسابات الموظفين (للمدير) ----------------
 const ACC = { map: new Map(), loaded: false };
