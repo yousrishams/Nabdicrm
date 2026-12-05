@@ -278,6 +278,7 @@ function openClient(c) {
     <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientFolderBox"></div>
+    <div id="clientFinanceBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3>
     <div class="list timeline">${ts.length ? ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">موعد المتابعة التالية: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div>${t.isClientRegistration ? '' : `<div class="tl-act"><button class="btn line sm" data-tedit="${esc(t._docId || t.id)}"><i class="fa-solid fa-pen"></i> تعديل</button><button class="btn danger sm" data-tdel="${esc(t._docId || t.id)}"><i class="fa-solid fa-trash"></i> حذف</button></div>`}</div>`).join('') : '<div class="empty">لا توجد إجراءات بعد</div>'}</div>
     <p style="margin-top:14px"><button class="btn danger sm" id="clientDelete"><i class="fa-solid fa-trash"></i> حذف العميل</button></p>`;
@@ -288,6 +289,7 @@ function openClient(c) {
   $('clientContract').onclick = () => openContractFor(c);
   $('clientDelete').onclick = () => deleteClient(c);
   fdClientBox(c);
+  finClientBox(c);
 }
 
 // ---------------- تسجيل إجراء ----------------
@@ -1310,6 +1312,26 @@ $('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
 $('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
 $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !canEditFolders()) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
+
+// ---------- الحركة المالية للعميل على نبضي (من «قيود نبضي المتكامل») ----------
+const sar = n => `${Number(n || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ر.س`;
+async function finClientBox(c) {
+  const box = $('clientFinanceBox'); if (!box || !AI_URL) return;
+  if (STAGES.indexOf(normStage(c.stage)) < STAGES.indexOf(FD_FROM_STAGE)) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div class="fdbox small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تحميل الحركة المالية…</div>';
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'finance', idToken, name: c.name, tradeName: c.contractTradeName || '' }) }).then(r => r.json()), 30000, 'تأخر التحميل');
+    if ($('clientFinanceBox') !== box) return;
+    if (!res.ok) throw new Error(res.error);
+    const f = res.result;
+    if (!f.found) { box.innerHTML = '<div class="fdbox small muted"><i class="fa-solid fa-sack-dollar"></i> لا توجد حجوزات مسجلة لهذا العميل على نبضي حتى الآن</div>'; return; }
+    box.innerHTML = `<div class="fdbox"><b><i class="fa-solid fa-sack-dollar"></i> الحركة المالية على نبضي</b>
+      <div class="finrow"><div><span>عدد الحجوزات</span><b>${f.count}</b></div><div><span>إجمالي المبيعات</span><b>${sar(f.sales)}</b></div><div><span>عمولة نبضي</span><b>${sar(f.commission)}</b></div><div><span>مستحق للمزود لم يُسدَّد</span><b class="${f.unpaid ? 'amber' : ''}">${sar(f.unpaid)}</b></div></div>
+      <div class="small muted">أول حجز: ${esc(f.first ? fmtDate(f.first) : '—')} · آخر حجز: ${esc(f.last ? fmtDate(f.last) : '—')}</div>
+      ${(f.vouchers || []).length ? `<div class="small">آخر سندات الصرف: ${f.vouchers.map(v => `${esc(v.no)} (${sar(v.net)} — ${esc(v.status)})`).join('، ')}</div>` : ''}</div>`;
+  } catch (e) { if ($('clientFinanceBox') === box) box.innerHTML = `<div class="fdbox small muted">تعذّر تحميل الحركة المالية: ${esc(e.message || e)}</div>`; }
+}
 
 // ---------- فتح نظام عقود نبضي ببيانات العميل جاهزة ----------
 const CONTRACTS_URL = 'https://script.google.com/macros/s/AKfycbzteBXdCQTm7jGsJO8HwfXt3FDBOWmVmXN0wrNw5rgKl93dOMA3Q4yRgzlCyaQlNkDS/exec';

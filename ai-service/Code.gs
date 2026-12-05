@@ -27,6 +27,7 @@ function doPost(e) {
     const user = verifyUser_(body.idToken);
     if (body.action === 'review') return json({ ok: true, result: reviewDoc_(body, user) });
     if (body.action === 'remind') return json({ ok: true, result: sendReminder_(body) });
+    if (body.action === 'finance') return json({ ok: true, result: financeFor_(body) });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
     return json({ ok: false, error: String(err.message || err) });
@@ -242,4 +243,39 @@ function sendReminder_(b) {
   const r = bv_('/messages/whatsapp/template', 'post', { contactId: bvContactId_(phone, b.name), channelId: ch, whatsappTemplateId: tpl, whatsAppContent: { body_params: params }, virtualId: 'nabdi-' + Date.now() });
   if (r.code >= 300) throw new Error('بيفاتيل: ' + (r.body.message || r.code));
   return { sent: true };
+}
+
+// ================= (4) الحركة المالية للعميل من «قيود نبضي المتكامل» =================
+const QUYOOD_ID = '18vVSscT63hzKSEkQAjrc8Vq7ZN-1XkijRJnDiPjwdRI';
+const normAr_ = s => String(s || '').trim().toLowerCase().replace(/[إأآا]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[ًٌٍَُِّْـ]/g, '').replace(/\s+/g, ' ');
+const num_ = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; };
+const ymd_ = v => v instanceof Date ? Utilities.formatDate(v, 'Asia/Riyadh', 'yyyy-MM-dd') : String(v || '').slice(0, 10);
+function financeData_() {
+  const cache = CacheService.getScriptCache(), hit = cache.get('fin_v1');
+  if (hit) return JSON.parse(hit);
+  const ss = SpreadsheetApp.openById(QUYOOD_ID);
+  const b = ss.getSheetByName('الحجوزات').getDataRange().getValues();
+  const hi = b.findIndex(r => String(r[0]).trim() === 'رقم الحجز');
+  const H = b[hi] || [], col = name => H.findIndex(h => String(h).trim().startsWith(name));
+  const c = { no: col('رقم الحجز'), date: col('تاريخ التحصيل'), prov: col('المزود'), price: col('سعر الخدمة'), total: col('إجمالي المحصّل'), comm: col('العمولة الصافية'), commVat: col('ضريبة العمولة'), due: col('صافي مستحق المزود'), paid: col('تاريخ سداد المزود'), stage: col('المرحلة') };
+  const bookings = b.slice(hi + 1).filter(r => String(r[c.no] || '').trim() && String(r[c.prov] || '').trim()).map(r => ({
+    no: String(r[c.no]).trim(), date: ymd_(r[c.date]), prov: String(r[c.prov]).trim(), total: num_(r[c.total]), price: num_(r[c.price]),
+    comm: num_(r[c.comm]) + num_(r[c.commVat]), due: num_(r[c.due]), paid: !!String(r[c.paid] || '').trim(), stage: String(r[c.stage] || '').trim() }));
+  const v = ss.getSheetByName('سجل السندات').getDataRange().getValues(), VH = v[0] || [], vc = n => VH.findIndex(h => String(h).trim() === n);
+  const vouchers = v.slice(1).filter(r => String(r[vc('رقم السند')] || '').trim()).map(r => ({ no: String(r[vc('رقم السند')]), date: ymd_(r[vc('تاريخ السند')]), prov: String(r[vc('المزود')] || '').trim(), net: num_(r[vc('الصافي')]), status: String(r[vc('الحالة')] || '') }));
+  const out = { bookings, vouchers, at: Date.now() };
+  try { cache.put('fin_v1', JSON.stringify(out), 600); } catch (e) {}
+  return out;
+}
+function financeFor_(b) {
+  const names = [b.name, b.tradeName].map(normAr_).filter(Boolean);
+  if (!names.length) return { found: false };
+  const match = p => { const n = normAr_(p); return names.some(x => x === n || (x.length > 5 && (n.includes(x) || x.includes(n)))); };
+  const d = financeData_(), bk = d.bookings.filter(x => match(x.prov)), vs = d.vouchers.filter(x => match(x.prov));
+  if (!bk.length && !vs.length) return { found: false };
+  const dates = bk.map(x => x.date).filter(Boolean).sort();
+  return { found: true, count: bk.length, first: dates[0] || '', last: dates[dates.length - 1] || '',
+    sales: Math.round(bk.reduce((s, x) => s + x.total, 0) * 100) / 100, commission: Math.round(bk.reduce((s, x) => s + x.comm, 0) * 100) / 100,
+    unpaid: Math.round(bk.filter(x => !x.paid).reduce((s, x) => s + x.due, 0) * 100) / 100,
+    vouchers: vs.slice(-5).reverse(), recent: bk.slice(-5).reverse().map(x => ({ no: x.no, date: x.date, total: x.total, stage: x.stage })) };
 }
