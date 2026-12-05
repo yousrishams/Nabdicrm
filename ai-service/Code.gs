@@ -252,20 +252,20 @@ const normAr_ = s => String(s || '').trim().toLowerCase().replace(/[إأآا]/g,
 const num_ = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; };
 const ymd_ = v => v instanceof Date ? Utilities.formatDate(v, 'Asia/Riyadh', 'yyyy-MM-dd') : String(v || '').slice(0, 10);
 function financeData_() {
-  const cache = CacheService.getScriptCache(), hit = cache.get('fin_v1');
+  const cache = CacheService.getScriptCache(), hit = cache.get('fin_v2');
   if (hit) return JSON.parse(hit);
   const ss = SpreadsheetApp.openById(QUYOOD_ID);
   const b = ss.getSheetByName('الحجوزات').getDataRange().getValues();
   const hi = b.findIndex(r => String(r[0]).trim() === 'رقم الحجز');
   const H = b[hi] || [], col = name => H.findIndex(h => String(h).trim().startsWith(name));
-  const c = { no: col('رقم الحجز'), date: col('تاريخ التحصيل'), prov: col('المزود'), price: col('سعر الخدمة'), total: col('إجمالي المحصّل'), comm: col('العمولة الصافية'), commVat: col('ضريبة العمولة'), due: col('صافي مستحق المزود'), paid: col('تاريخ سداد المزود'), stage: col('المرحلة') };
+  const c = { no: col('رقم الحجز'), date: col('تاريخ التحصيل'), prov: col('المزود'), service: col('الخدمة'), price: col('سعر الخدمة'), total: col('إجمالي المحصّل'), comm: col('العمولة الصافية'), commVat: col('ضريبة العمولة'), due: col('صافي مستحق المزود'), paid: col('تاريخ سداد المزود'), stage: col('المرحلة') };
   const bookings = b.slice(hi + 1).filter(r => String(r[c.no] || '').trim() && String(r[c.prov] || '').trim()).map(r => ({
-    no: String(r[c.no]).trim(), date: ymd_(r[c.date]), prov: String(r[c.prov]).trim(), total: num_(r[c.total]), price: num_(r[c.price]),
+    no: String(r[c.no]).trim(), date: ymd_(r[c.date]), prov: String(r[c.prov]).trim(), service: c.service >= 0 ? String(r[c.service] || '').trim() : '', total: num_(r[c.total]), price: num_(r[c.price]),
     comm: num_(r[c.comm]) + num_(r[c.commVat]), due: num_(r[c.due]), paid: !!String(r[c.paid] || '').trim(), stage: String(r[c.stage] || '').trim() }));
   const v = ss.getSheetByName('سجل السندات').getDataRange().getValues(), VH = v[0] || [], vc = n => VH.findIndex(h => String(h).trim() === n);
   const vouchers = v.slice(1).filter(r => String(r[vc('رقم السند')] || '').trim()).map(r => ({ no: String(r[vc('رقم السند')]), date: ymd_(r[vc('تاريخ السند')]), prov: String(r[vc('المزود')] || '').trim(), net: num_(r[vc('الصافي')]), status: String(r[vc('الحالة')] || '') }));
   const out = { bookings, vouchers, at: Date.now() };
-  try { cache.put('fin_v1', JSON.stringify(out), 600); } catch (e) {}
+  try { cache.put('fin_v2', JSON.stringify(out), 600); } catch (e) {}
   return out;
 }
 function financeFor_(b) {
@@ -278,11 +278,13 @@ function financeFor_(b) {
   return { found: true, count: bk.length, first: dates[0] || '', last: dates[dates.length - 1] || '',
     sales: Math.round(bk.reduce((s, x) => s + x.total, 0) * 100) / 100, commission: Math.round(bk.reduce((s, x) => s + x.comm, 0) * 100) / 100,
     unpaid: Math.round(bk.filter(x => !x.paid).reduce((s, x) => s + x.due, 0) * 100) / 100,
-    vouchers: vs.slice(-5).reverse(), recent: bk.slice(-5).reverse().map(x => ({ no: x.no, date: x.date, total: x.total, stage: x.stage })) };
+    prov: bk.length ? bk[0].prov : (vs[0] || {}).prov, vouchers: b.full ? vs.slice().reverse() : vs.slice(-5).reverse(),
+    recent: bk.slice(-5).reverse().map(x => ({ no: x.no, date: x.date, total: x.total, stage: x.stage })),
+    all: b.full ? bk.slice().reverse().map(x => ({ no: x.no, date: x.date, service: x.service, total: x.total, comm: x.comm, due: x.due, paid: x.paid, stage: x.stage })) : undefined };
 }
 
 /** تشغيل يدوي للتحقق من قراءة الحسابات */
-function checkFinance() { CacheService.getScriptCache().remove('fin_v1'); const d = financeData_(); Logger.log('الحجوزات: ' + d.bookings.length + ' — السندات: ' + d.vouchers.length); }
+function checkFinance() { CacheService.getScriptCache().remove('fin_v2'); const d = financeData_(); Logger.log('الحجوزات: ' + d.bookings.length + ' — السندات: ' + d.vouchers.length); }
 
 /** ملخص الحركة المالية لكل المزودين (بدون أي بيانات بنكية) */
 function financeAll_() {

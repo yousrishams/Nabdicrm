@@ -1338,7 +1338,7 @@ async function finClientBox(c) {
     if (!res.ok) throw new Error(res.error);
     const f = res.result;
     if (!f.found) { box.innerHTML = '<div class="fdbox small muted"><i class="fa-solid fa-sack-dollar"></i> لا توجد حجوزات مسجلة لهذا العميل على نبضي حتى الآن</div>'; return; }
-    box.innerHTML = `<div class="fdbox"><b><i class="fa-solid fa-sack-dollar"></i> الحركة المالية على نبضي</b>
+    box.innerHTML = `<div class="fdbox" style="cursor:pointer" data-afin="${esc(c._docId)}"><b><i class="fa-solid fa-sack-dollar"></i> الحركة المالية على نبضي</b> <span class="small" style="color:var(--p2)">(اضغط لعرض كل الحجوزات)</span>
       <div class="finrow"><div><span>عدد الحجوزات</span><b>${f.count}</b></div><div><span>إجمالي المبيعات</span><b>${sar(f.sales)}</b></div><div><span>عمولة نبضي</span><b>${sar(f.commission)}</b></div><div><span>مستحق للمزود لم يُسدَّد</span><b class="${f.unpaid ? 'amber' : ''}">${sar(f.unpaid)}</b></div></div>
       <div class="small muted">أول حجز: ${esc(f.first ? fmtDate(f.first) : '—')} · آخر حجز: ${esc(f.last ? fmtDate(f.last) : '—')}</div>
       ${(f.vouchers || []).length ? `<div class="small">آخر سندات الصرف: ${f.vouchers.map(v => `${esc(v.no)} (${sar(v.net)} — ${esc(v.status)})`).join('، ')}</div>` : ''}</div>`;
@@ -1399,13 +1399,27 @@ function actionCenterHtml(clients, showOwner) {
     const extra = f ? `${f.count} حجز · مبيعات ${sar(f.sales)} · عمولة ${sar(f.commission)}${f.unpaid ? ` · <b class="amber">مستحق للمزود ${sar(f.unpaid)}</b>` : ''}` : `${esc(normStage(c.stage))}${age != null ? ` · منذ ${age} يوم` : ''}`;
     const act = g.btn === 'contract' ? `<button class="btn primary sm" data-acontract="${esc(c._docId)}"><i class="fa-solid fa-file-signature"></i> إنشاء العقد</button>`
       : g.btn === 'handoff' ? `<button class="btn line sm" data-ahandoff="${esc(c._docId)}"><i class="fa-solid fa-headset"></i> إحالة للدعم</button>` : '';
-    return `<div class="acrow" data-aopen="${esc(c._docId)}"><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
+    return `<div class="acrow" ${g.fin ? `data-afin="${esc(c._docId)}"` : `data-aopen="${esc(c._docId)}"`}><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
   };
   return `<div class="ac-head"><h3><i class="fa-solid fa-bell"></i> مطلوب الآن ${total ? `<span class="pill">${total}</span>` : ''}</h3>${!FIN.loaded && AI_URL ? '<span class="small muted">جارٍ تحميل الحركة المالية…</span>' : ''}</div>
   <div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
     <div class="aclist">${g.list.length ? g.list.slice(0, 50).map(c => row(g, c)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
 }
 const AC = { lastClients: null };
+async function openFinanceDetails(c) {
+  const m = $('finModal'); $('finTitle').textContent = c.name; $('finBody').innerHTML = '<div class="muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ التحميل…</div>'; m.classList.remove('hidden');
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'finance', idToken, name: c.name, tradeName: c.contractTradeName || '', full: true }) }).then(r => r.json()), 30000, 'تأخر التحميل');
+    if (!res.ok) throw new Error(res.error);
+    const f = res.result;
+    if (!f.found) { $('finBody').innerHTML = '<div class="empty">لا توجد حجوزات مسجلة لهذا العميل</div>'; return; }
+    $('finBody').innerHTML = `<div class="finrow"><div><span>عدد الحجوزات</span><b>${f.count}</b></div><div><span>إجمالي المبيعات</span><b>${sar(f.sales)}</b></div><div><span>عمولة نبضي</span><b>${sar(f.commission)}</b></div><div><span>مستحق للمزود لم يُسدَّد</span><b class="${f.unpaid ? 'amber' : ''}">${sar(f.unpaid)}</b></div></div>
+      <div class="small muted" style="margin:6px 0">اسم المزود في سجل الحجوزات: <b>${esc(f.prov || '')}</b> · أول حجز ${esc(f.first ? fmtDate(f.first) : '—')} · آخر حجز ${esc(f.last ? fmtDate(f.last) : '—')}</div>
+      <div class="fsec">الحجوزات</div><div style="overflow:auto"><table class="tbl"><tr><th>رقم الحجز</th><th>التاريخ</th><th>الخدمة</th><th>المبلغ</th><th>عمولة نبضي</th><th>مستحق المزود</th><th>المرحلة</th></tr>${(f.all || f.recent || []).map(b => `<tr><td>${esc(b.no)}</td><td>${esc(b.date ? fmtDate(b.date) : '')}</td><td>${esc(b.service || '')}</td><td>${sar(b.total)}</td><td>${sar(b.comm)}</td><td>${sar(b.due)}${b.paid ? ' ✓' : ''}</td><td class="small">${esc(b.stage || '')}</td></tr>`).join('')}</table></div>
+      ${(f.vouchers || []).length ? `<div class="fsec">سندات الصرف</div><table class="tbl"><tr><th>رقم السند</th><th>التاريخ</th><th>الصافي</th><th>الحالة</th></tr>${f.vouchers.map(v => `<tr><td>${esc(v.no)}</td><td>${esc(v.date ? fmtDate(v.date) : '')}</td><td>${sar(v.net)}</td><td>${esc(v.status)}</td></tr>`).join('')}</table>` : ''}`;
+  } catch (e) { $('finBody').innerHTML = `<div class="msg err">تعذّر التحميل: ${esc(e.message || e)}</div>`; }
+}
 function renderActionCenter() {
   const el = $('actionCenter'); if (!el) return;
   el.innerHTML = actionCenterHtml(liveClients(), false);
@@ -1425,6 +1439,7 @@ function findAnyClient(id) { return state.clients.get(id) || all.clients.get(id)
 document.addEventListener('click', e => {
   const ct = e.target.closest('[data-acontract]'); if (ct) { e.stopPropagation(); const c = findAnyClient(ct.dataset.acontract); if (c) openContractFor(c); return; }
   const ho = e.target.closest('[data-ahandoff]'); if (ho) { e.stopPropagation(); const c = findAnyClient(ho.dataset.ahandoff); if (c) openHandoff(c); return; }
+  const fm = e.target.closest('[data-afin]'); if (fm) { e.stopPropagation(); const c = findAnyClient(fm.dataset.afin); if (c) openFinanceDetails(c); return; }
   const op = e.target.closest('[data-aopen]'); if (op) { const c = findAnyClient(op.dataset.aopen); if (c) (state.clients.has(op.dataset.aopen) ? openClient(c) : openAnyClient(c)); }
 }, true);
 
@@ -1973,6 +1988,27 @@ function renderDocSlots() {
     const st = f ? `<span class="amber">سيُرفع عند الحفظ: ${esc(f.name)}</span>` : d?.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener" class="btn line sm"><i class="fa-solid fa-eye"></i> عرض ${esc(d.name || '')}</a>` : d?.localId ? `<span class="muted">${esc(d.name || 'ملف')} — محفوظ على جهاز آخر ولم يُرفع بعد</span>` : '<span class="muted">لا يوجد ملف</span>';
     return `<div class="docitem"><b>${label}</b><div class="row">${st}</div><div class="row"><label class="btn line sm" style="margin:0"><i class="fa-solid fa-paperclip"></i> ${d || f ? 'استبدال' : 'إرفاق'}<input type="file" data-docf="${k}" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx"></label>${d || f ? `<button class="btn danger sm" data-docdel="${k}">إزالة</button>` : ''}</div></div>`;
   }).join('');
+}
+// ---------- قراءة السجل التجاري والشهادة الضريبية تلقائيًا (Claude) ----------
+const AUTO_READ = { docCr: { key: 'cr', label: 'السجل التجاري', field: 'cfCr' }, docVat: { key: 'vat', label: 'الشهادة الضريبية', field: 'cfVat' } };
+async function autoReadDoc(k) {
+  const cfg = AUTO_READ[k], file = CF.files[k], msg = $('cfMsg'); if (!cfg || !file || !AI_URL) return;
+  if (!/pdf|image\/(png|jpe?g|webp|gif)/i.test(file.type || '')) return;
+  msg.className = 'msg'; msg.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles"></i> جارٍ قراءة ${cfg.label} تلقائيًا…`;
+  try {
+    const cid = CF.client?.id || ('new_' + digits($('cfPhone').value || '') || Date.now());
+    const up = await uploadDoc(file, cid, k); CF.docs[k] = up; delete CF.files[k]; renderDocSlots();
+    const idToken = await auth.currentUser.getIdToken();
+    const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'review', idToken, fileUrl: up.url, mimeType: up.type, docKey: cfg.key, docLabel: cfg.label, clientName: $('cfName').value.trim(), centerName: $('cfTrade').value.trim() }) }).then(r => r.json()), 90000, 'استغرقت القراءة وقتًا أطول من المتوقع');
+    if (!res.ok) throw new Error(res.error);
+    const a = res.result, filled = [];
+    const num = String(a.number || '').replace(/\s+/g, '');
+    if (num && $(cfg.field).value.trim() !== num) { $(cfg.field).value = num; filled.push(`${cfg.label === 'السجل التجاري' ? 'رقم السجل' : 'الرقم الضريبي'}: ${num}`); }
+    if (a.entityName && !$('cfTrade').value.trim()) { $('cfTrade').value = a.entityName; filled.push(`الاسم التجاري: ${a.entityName}`); }
+    const warn = [...(a.problems || []), a.isExpectedType === false ? `المستند المرفوع لا يبدو ${cfg.label}` : ''].filter(Boolean);
+    msg.className = warn.length ? 'msg err' : 'msg ok';
+    msg.innerHTML = (filled.length ? `✓ تمت قراءة ${cfg.label} وتعبئة: ${esc(filled.join(' · '))}` : `تمت قراءة ${cfg.label}`) + (a.expiryDate ? ` · ينتهي في ${esc(fmtDate(a.expiryDate))}` : '') + (warn.length ? `<br>⚠ ${esc(warn.join(' · '))}` : '') + '<br><span class="small">يرجى مراجعة البيانات ثم الضغط على «حفظ بيانات العميل».</span>';
+  } catch (e) { msg.className = 'msg err'; msg.textContent = `تعذّرت القراءة التلقائية: ${e.message || e} — يمكنك كتابة البيانات يدويًا، وسيُرفع الملف عند الحفظ.`; }
 }
 async function uploadDoc(file, clientId, key) {
   const seg = s => String(s || '').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 80);
@@ -2776,7 +2812,7 @@ $('noteInput').addEventListener('keydown', e => { if (e.key === 'Enter') noteAct
 $('bulSave').onclick = publishBulletin;
 $('bellBtn').onclick = e => { e.stopPropagation(); $('bellPanel').classList.toggle('hidden'); updateBell(); };
 $('bellRead').onclick = () => { const s = getRead(); BELL_ITEMS.forEach(i => s.add(i.key)); localStorage.setItem(readKey(), JSON.stringify([...s].slice(-500))); updateBell(); };
-document.addEventListener('change', e => { const f = e.target.closest('[data-docf]'); if (f && f.files[0]) { if (f.files[0].size > 15 * 1024 * 1024) { toast('حجم الملف أكبر من 15 ميجابايت', 'err'); return; } CF.files[f.dataset.docf] = f.files[0]; renderDocSlots(); } });
+document.addEventListener('change', e => { const f = e.target.closest('[data-docf]'); if (f && f.files[0]) { if (f.files[0].size > 15 * 1024 * 1024) { toast('حجم الملف أكبر من 15 ميجابايت', 'err'); return; } CF.files[f.dataset.docf] = f.files[0]; renderDocSlots(); if (AUTO_READ[f.dataset.docf]) autoReadDoc(f.dataset.docf); } });
 document.addEventListener('change', e => { const s = e.target.closest('[data-stst]'); if (s) { const [pid, tid] = s.dataset.stst.split('|'); setSupTaskStatus(pid, tid, s.value); } });
 document.addEventListener('click', e => {
   if (!e.target.closest('#bellPanel') && !e.target.closest('#bellBtn')) $('bellPanel').classList.add('hidden');
