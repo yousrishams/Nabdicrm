@@ -1692,7 +1692,7 @@ function renderAccounts() {
   const rows = [...emps].sort((a, b) => has(a) - has(b) || String(a.name).localeCompare(String(b.name), 'ar'));
   $('accTable').innerHTML = '<tr><th>الموظف</th><th>القسم</th><th>الصلاحية</th><th>الشفت</th><th>حالة الحساب</th><th>آخر دخول</th><th></th></tr>' + rows.map(e => {
     const a = ACC.map.get(e.id);
-    return `<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.department || '')}</td><td>${{ manager: 'مدير متابعة', supervisor: 'مشرف', employee: 'موظف' }[accessOf(e)]}</td><td>${esc(e.shift || '')}</td><td>${a ? '<span class="st working">لديه حساب ✓</span>' : '<span class="st not_started">لم يسجل الدخول بعد</span>'}</td><td>${a?.lastLoginAt ? esc(new Date(a.lastLoginAt).toLocaleString('ar-EG', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' })) : '—'}</td><td style="white-space:nowrap">${a ? '' : `<button class="btn primary sm" data-mkacc="${esc(e.id)}"><i class="fa-solid fa-user-plus"></i> إنشاء حساب</button> `}<button class="iconbtn" data-emedit="${esc(e.id)}" title="تعديل"><i class="fa-solid fa-pen"></i></button><button class="iconbtn" data-emdel="${esc(e.id)}" title="حذف"><i class="fa-solid fa-trash"></i></button></td></tr>`;
+    return `<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.department || '')}</td><td>${{ manager: 'مدير متابعة', supervisor: 'مشرف', employee: 'موظف' }[accessOf(e)]}</td><td>${esc(e.shift || '')}</td><td>${a ? '<span class="st working">لديه حساب ✓</span>' : '<span class="st not_started">لم يسجل الدخول بعد</span>'}</td><td>${a?.lastLoginAt ? esc(new Date(a.lastLoginAt).toLocaleString('ar-EG', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' })) : '—'}</td><td style="white-space:nowrap">${a ? `<button class="btn line sm" data-mkacc="${esc(e.id)}" title="تعيين رمز دخول جديد"><i class="fa-solid fa-key"></i> رمز جديد</button> ` : `<button class="btn primary sm" data-mkacc="${esc(e.id)}"><i class="fa-solid fa-user-plus"></i> إنشاء حساب</button> `}<button class="iconbtn" data-emedit="${esc(e.id)}" title="تعديل"><i class="fa-solid fa-pen"></i></button><button class="iconbtn" data-emdel="${esc(e.id)}" title="حذف"><i class="fa-solid fa-trash"></i></button></td></tr>`;
   }).join('');
 }
 let adminAuth = null;
@@ -1734,7 +1734,7 @@ async function makeAccount(empId) {
     catch (e) {
       if (e?.code !== 'auth/email-already-in-use') throw e;
       try { uid = (await signInWithEmailAndPassword(adminAuth, email, password)).user.uid; }
-      catch (e2) { throw new Error('لدى هذا الموظف حساب سابق برمز مختلف، يرجى أن يسجّل الدخول برمزه القديم مرة واحدة على النظام الجديد'); }
+      catch (e2) { throw new Error('لهذا الموظف حساب دخول قائم برمز مختلف. لتعيين رمز جديد يلزم حذف حساب الدخول القديم أولًا — تواصل مع الدعم التقني'); }
     }
     try { await signOut(adminAuth); } catch (e) {}
     await setDoc(doc(col('employees'), emp._docId || emp.id), { pin: '', updatedAt: Date.now() }, { merge: true });
