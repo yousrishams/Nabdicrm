@@ -29,6 +29,7 @@ function doPost(e) {
     if (body.action === 'remind') return json({ ok: true, result: sendReminder_(body) });
     if (body.action === 'finance') return json({ ok: true, result: financeFor_(body) });
     if (body.action === 'financeAll') return json({ ok: true, result: financeAll_() });
+    if (body.action === 'meetingsAll') return json({ ok: true, result: meetingsData_() });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
     return json({ ok: false, error: String(err.message || err) });
@@ -296,3 +297,28 @@ function financeAll_() {
   const totals = providers.reduce((t, r) => ({ count: t.count + r.count, sales: t.sales + r.sales, commission: t.commission + r.commission, unpaid: t.unpaid + r.unpaid }), { count: 0, sales: 0, commission: 0, unpaid: 0 });
   return { providers, totals };
 }
+
+
+// ================= (4) برنامج اجتماعات نبضي (قراءة فقط) =================
+const MEET_ID = '129DBI2nYlB8T5VfmCBhZ72W5RnrX4leJMFHQnevDcmw';
+const txt_ = v => v instanceof Date ? (v.getFullYear() < 1910 ? Utilities.formatDate(v, 'Africa/Cairo', 'H:mm') : Utilities.formatDate(v, 'Africa/Cairo', 'yyyy-MM-dd')) : String(v == null ? '' : v).trim();
+function meetingsData_() {
+  const cache = CacheService.getScriptCache(), hit = cache.get('meet_v1');
+  if (hit) return JSON.parse(hit);
+  const ss = SpreadsheetApp.openById(MEET_ID), since = Utilities.formatDate(new Date(Date.now() - 60 * 864e5), 'Africa/Cairo', 'yyyy-MM-dd');
+  const read = sh => { const v = sh.getDataRange().getValues(), H = (v[0] || []).map(h => String(h).trim()); return { rows: v.slice(1), c: n => H.indexOf(n), H }; };
+  const t = read(ss.getSheetByName('جدول الاجتماعات')), c = t.c, g = (r, n) => c(n) >= 0 ? txt_(r[c(n)]) : '';
+  const meetings = t.rows.filter(r => g(r, 'الجهة') && ymd_(r[c('التاريخ')]) >= since).map(r => ({
+    type: g(r, 'النوع'), date: ymd_(r[c('التاريخ')]), timeEg: g(r, 'الوقت (مصر)'), timeSa: g(r, 'الوقت (الرياض)'), org: g(r, 'الجهة'), contact: g(r, 'المسؤول'),
+    city: g(r, 'المدينة'), phone: g(r, 'جوال العميل').replace(/\D/g, '').slice(-9), staff: g(r, 'الموظفة'), dur: g(r, 'المدة'), link: g(r, 'رابط الاجتماع'), status: g(r, 'الحالة') }));
+  const bs = ss.getSheets().find(sh => String(sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].join('|')).indexOf('البريف') >= 0);
+  let briefs = [];
+  if (bs) { const b = read(bs), gb = (r, n) => b.c(n) >= 0 ? txt_(r[b.c(n)]) : '';
+    briefs = b.rows.filter(r => gb(r, 'البريف') || gb(r, 'الخطوة الجاية')).map(r => ({ date: ymd_(r[b.c('التاريخ')]), timeEg: gb(r, 'الوقت (مصر)'), title: gb(r, 'الاجتماع'), client: gb(r, 'العميل / الجهة'),
+      staff: gb(r, 'الموظفة'), rec: gb(r, 'حالة التسجيل'), brief: gb(r, 'البريف'), next: gb(r, 'الخطوة الجاية'), ff: gb(r, 'رابط Fireflies') })); }
+  const out = { meetings, briefs, at: Date.now() };
+  try { cache.put('meet_v1', JSON.stringify(out), 300); } catch (e) {}
+  return out;
+}
+/** تشغيل يدوي للتحقق من قراءة الاجتماعات */
+function checkMeetings() { CacheService.getScriptCache().remove('meet_v1'); const d = meetingsData_(); Logger.log('الاجتماعات: ' + d.meetings.length + ' — البريفات: ' + d.briefs.length); }
