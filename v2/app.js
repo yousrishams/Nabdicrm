@@ -547,12 +547,15 @@ async function openAnyClient(c) {
   const ph = digits(c.phone); const wa = ph ? `https://wa.me/${ph.startsWith('0') ? '966' + ph.slice(1) : ph}` : '';
   $('clientBody').innerHTML = `<h2>${esc(c.name)}</h2><div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')} · المسؤول: <b>${esc(c.addedBy || '—')}</b></div>
     <p><span class="tag">${esc(normStage(c.stage))}</span> ${c.statusNote ? esc(c.statusNote) : ''}</p>
-    <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
+    <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> ${feat('contract') ? '<button class="btn line sm" id="anyContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button>' : ''} <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
     ${c.accountNumber || c.iban || c.commission || c.contractCrNumber ? `<div class="pkg">${c.contactPerson ? `<div><b>المسؤول</b>${esc(c.contactPerson)}</div>` : ''}${c.iban ? `<div><b>الآيبان</b>${esc(c.iban)}</div>` : ''}${c.commission ? `<div><b>العمولة</b>${esc(c.commission)}</div>` : ''}${c.contractCrNumber ? `<div><b>السجل التجاري</b>${esc(c.contractCrNumber)}</div>` : ''}${c.contractVatNumber ? `<div><b>الرقم الضريبي</b>${esc(c.contractVatNumber)}</div>` : ''}</div>` : ''}
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
+    <div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3><div class="list timeline">${ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">المتابعة: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div></div>`).join('') || '<div class="empty">لا توجد إجراءات</div>'}</div>`;
   $('clientModal').classList.remove('hidden');
   if ($('anyEdit')) { $('anyEdit').onclick = () => openClientForm(c); $('anyDel').onclick = () => deleteClient(c); }
+  if ($('anyContract')) $('anyContract').onclick = () => openContractFor(c);
+  ctClientBox(c); meetClientBox(c); finClientBox(c);
 }
 function startAllLog() {
   if (all.dayUnsub) all.dayUnsub();
@@ -1479,7 +1482,7 @@ function contractPanelHtml(clients) {
   if (!feat('contract') || !state.me || accessOf(state.me) === 'employee' || !CT.loaded) return '';
   const pending = CT.list.filter(k => !ctApproved(k) && !ctRejected(k)), since = cairoDate(new Date(Date.now() - 3 * 864e5));
   const recent = CT.list.filter(k => ctApproved(k) && (k.updated || k.approvedAt || '').slice(0, 10) >= since).slice(-20).reverse();
-  const row = (k, done) => { const c = ctClientOf(k, clients); return `<div class="acrow" ${c ? `data-aopen="${esc(c._docId)}"` : ''}><div><b>${esc(k.trade || k.name)}</b> <span class="tag">${esc(k.no)}</span><div class="small muted">${esc(k.status)} · ${esc(k.staff)} · ${esc(k.type)} · ${done ? 'اعتُمد ' + esc(k.approvedAt) : 'أُنشئ ' + esc(k.created)}</div></div>${done && k.url ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(k.url)}" onclick="event.stopPropagation()"><i class="fa-solid fa-file-pdf"></i> العقد</a>` : `<a class="btn primary sm" target="_blank" rel="noopener" href="${esc(CONTRACTS_URL)}" onclick="event.stopPropagation()"><i class="fa-solid fa-stamp"></i> مراجعة واعتماد</a>`}</div>`; };
+  const row = (k, done) => { return `<div class="acrow" data-actr="${esc(k.no)}"><div><b>${esc(k.trade || k.name)}</b> <span class="tag">${esc(k.no)}</span><div class="small muted">${esc(k.status)} · ${esc(k.staff)} · ${esc(k.type)} · ${done ? 'اعتُمد ' + esc(k.approvedAt) : 'أُنشئ ' + esc(k.created)}</div></div>${done && k.url ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(k.url)}" onclick="event.stopPropagation()"><i class="fa-solid fa-file-pdf"></i> العقد</a>` : `<a class="btn primary sm" target="_blank" rel="noopener" href="${esc(CONTRACTS_URL)}" onclick="event.stopPropagation()"><i class="fa-solid fa-stamp"></i> مراجعة واعتماد</a>`}</div>`; };
   return `<div class="acgrid" style="margin-bottom:10px">
     <div class="acbox" style="--c:#7c3aed"><div class="acbox-h"><i class="fa-solid fa-stamp"></i> عقود بانتظار الاعتماد <span class="pill">${pending.length}</span></div><div class="small muted">من نظام عقود نبضي</div><div class="aclist">${pending.length ? pending.map(k => row(k, false)).join('') : '<div class="empty small">لا توجد عقود معلّقة</div>'}</div></div>
     <div class="acbox" style="--c:#16a34a"><div class="acbox-h"><i class="fa-solid fa-circle-check"></i> اعتُمدت مؤخرًا <span class="pill">${recent.length}</span></div><div class="small muted">آخر 3 أيام</div><div class="aclist">${recent.length ? recent.map(k => row(k, true)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>
@@ -1487,9 +1490,21 @@ function contractPanelHtml(clients) {
 }
 function contractStatusHtml(c) {
   const k = contractOf(c); if (!k) return '';
-  const ok = ctApproved(k);
-  return `<div class="fdbox small" style="border-color:${ok ? '#16a34a' : '#7c3aed'}"><b><i class="fa-solid fa-file-signature"></i> عقد الانضمام ${esc(k.no)}:</b> <span class="flag ${ok ? 'f-sup' : 'f-contract'}" style="${ok ? 'background:#dcfce7;color:#166534' : ''}">${esc(k.status)}</span> · ${esc(k.staff)}${ok && k.approvedAt ? ' · اعتُمد ' + esc(k.approvedAt) : ''}${ok && k.url ? ` · <a target="_blank" rel="noopener" href="${esc(k.url)}">فتح العقد المعتمد</a>` : ''}${k.note && !ok ? `<div>ملاحظة المدير: ${esc(k.note)}</div>` : ''}</div>`;
+  const ok = ctApproved(k), lag = ok && SI(c.stage) < SI('توقيع العقد');
+  return `${lag ? '<div class="msg err small" style="margin:6px 0">العقد معتمد، لكن مرحلة العميل ما زالت «' + esc(normStage(c.stage)) + '» — يُرجى تحديثها بعد توقيع العميل.</div>' : ''}<div class="fdbox small" style="border-color:${ok ? '#16a34a' : '#7c3aed'}"><b><i class="fa-solid fa-file-signature"></i> عقد الانضمام ${esc(k.no)}:</b> <span class="flag ${ok ? 'f-sup' : 'f-contract'}" style="${ok ? 'background:#dcfce7;color:#166534' : ''}">${esc(k.status)}</span> · ${esc(k.staff)}${ok && k.approvedAt ? ' · اعتُمد ' + esc(k.approvedAt) : ''}${ok && k.url ? ` · <a target="_blank" rel="noopener" href="${esc(k.url)}">فتح العقد المعتمد</a>` : ''}${k.note && !ok ? `<div>ملاحظة المدير: ${esc(k.note)}</div>` : ''}</div>`;
 }
+function openContractDetails(no) {
+  const k = CT.list.find(x => x.no === no); if (!k) return;
+  const pool = [...(all.clients ? all.clients.values() : []), ...state.clients.values()].filter(x => !x.deletedAt);
+  const c = ctClientOf(k, pool), ok = ctApproved(k);
+  $('finTitle').textContent = 'عقد الانضمام ' + k.no;
+  $('finBody').innerHTML = `<div class="finrow"><div><span>المنشأة</span><b>${esc(k.trade || k.name)}</b></div><div><span>الحالة</span><b class="${ok ? '' : 'amber'}">${esc(k.status)}</b></div><div><span>نوع العقد</span><b>${esc(k.type)}</b></div><div><span>أنشأه</span><b>${esc(k.staff)}</b></div></div>
+    <table class="tbl" style="margin-top:8px"><tr><th>الاسم القانوني</th><td>${esc(k.name)}</td></tr><tr><th>السجل التجاري</th><td>${esc(k.crNo)}</td></tr><tr><th>تاريخ الإنشاء</th><td>${esc(k.created)}</td></tr><tr><th>تاريخ الاعتماد</th><td>${esc(k.approvedAt || '—')}</td></tr><tr><th>ملاحظة الاعتماد</th><td>${esc(k.note || '—')}</td></tr><tr><th>آخر تعديل</th><td>${esc(k.updated || '—')}</td></tr></table>
+    ${c ? `<div class="small" style="margin-top:8px">العميل في الـCRM: <b>${esc(c.name)}</b> — المرحلة الحالية: <span class="tag">${esc(normStage(c.stage))}</span>${c.addedBy ? ' · المسؤول: ' + esc(c.addedBy) : ''}</div>${ok && SI(c.stage) < SI('توقيع العقد') ? '<div class="msg err small" style="margin-top:6px">العقد معتمد، لكن مرحلة العميل لم تُحدَّث بعد.</div>' : ''}` : '<div class="small muted" style="margin-top:8px">لم يُعثر على العميل في الـCRM بنفس الاسم أو رقم السجل.</div>'}
+    <p style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${ok && k.url ? `<a class="btn primary sm" target="_blank" rel="noopener" href="${esc(k.url)}"><i class="fa-solid fa-file-pdf"></i> فتح العقد المعتمد</a>` : `<a class="btn primary sm" target="_blank" rel="noopener" href="${esc(CONTRACTS_URL)}"><i class="fa-solid fa-stamp"></i> مراجعة واعتماد في نظام العقود</a>`}${c ? `<button class="btn line sm" data-aopen="${esc(c._docId)}"><i class="fa-solid fa-user"></i> فتح بطاقة العميل</button>` : ''}</p>`;
+  $('finModal').classList.remove('hidden');
+}
+document.addEventListener('click', e => { const r = e.target.closest('[data-actr]'); if (r && !e.target.closest('a')) openContractDetails(r.dataset.actr); });
 function ctClientBox(c) {
   const box = $('clientCtBox'); if (!box || !feat('contract')) return;
   const draw = () => { if ($('clientCtBox') === box) box.innerHTML = contractStatusHtml(c); };
@@ -1571,7 +1586,8 @@ document.addEventListener('click', e => {
   const ct = e.target.closest('[data-acontract]'); if (ct) { e.stopPropagation(); const c = findAnyClient(ct.dataset.acontract); if (c) openContractFor(c); return; }
   const ho = e.target.closest('[data-ahandoff]'); if (ho) { e.stopPropagation(); const c = findAnyClient(ho.dataset.ahandoff); if (c) openHandoff(c); return; }
   const fm = e.target.closest('[data-afin]'); if (fm) { e.stopPropagation(); const c = findAnyClient(fm.dataset.afin); if (c) openFinanceDetails(c); return; }
-  const op = e.target.closest('[data-aopen]'); if (op) { const c = findAnyClient(op.dataset.aopen); if (c) (state.clients.has(op.dataset.aopen) ? openClient(c) : openAnyClient(c)); }
+  const op = e.target.closest('[data-aopen]'); if (op && op.closest('#finModal')) $('finModal').classList.add('hidden');
+  if (op) { const c = findAnyClient(op.dataset.aopen); if (c) (state.clients.has(op.dataset.aopen) ? openClient(c) : openAnyClient(c)); }
 }, true);
 
 // ---------- فتح نظام عقود نبضي ببيانات العميل جاهزة ----------
