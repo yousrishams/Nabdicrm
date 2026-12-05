@@ -272,12 +272,12 @@ function renderAssistant(d) {
   $('daHide').onclick = () => { try { localStorage.setItem('nb_da_hide', today); } catch (e) {} renderAssistant(d); };
 }
 const FEAT_LIST = [
-  ['actionCenter', 'لوحة «مطلوب الآن» في صفحة اليوم'],
-  ['finance', 'الحركة المالية للعميل (الحجوزات والسندات)'],
-  ['contract', 'زر «إنشاء عقد الانضمام» في بطاقة العميل'],
-  ['autoRead', 'القراءة التلقائية للسجل التجاري والشهادة الضريبية'],
-  ['meetings', 'الاجتماعات والبريفات من برنامج الاجتماعات'],
-  ['assistant', 'المساعد اليومي (خطة اليوم لكل موظف)'],
+  ['assistant', 'المساعد اليومي', 'كارت «خطة يومك» أعلى صفحة اليوم: المتابعات المتأخرة، واجتماعات اليوم، والعملاء المهملون'],
+  ['meetings', 'الاجتماعات', 'زر «حجز اجتماع» في بطاقة العميل، وعرض اجتماعات العميل والبريف والخطوة التالية'],
+  ['autoRead', 'القراءة التلقائية للمستندات', 'عند رفع السجل التجاري أو الشهادة الضريبية تُكتب أرقامهما تلقائيًا'],
+  ['actionCenter', 'لوحة «مطلوب الآن»', 'لوحة في صفحة اليوم: عملاء يحتاجون عقدًا، ومتابعة التعاقدات حتى الرفع على المنصة'],
+  ['contract', 'زر إنشاء العقد', 'زر «إنشاء عقد الانضمام» في بطاقة العميل يفتح نظام العقود بالبيانات جاهزة'],
+  ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
 ];
 const FEAT = {};
 function feat(k) { return !state.me || accessOf(state.me) !== 'employee' || FEAT[k] === true; }
@@ -289,7 +289,8 @@ function applyFeatures() {
   const ac = $('actionCenter'); if (ac) ac.classList.toggle('hidden', !feat('actionCenter'));
   if (feat('actionCenter')) renderActionCenter();
   const box = $('featList'); if (!box) return;
-  box.innerHTML = FEAT_LIST.map(([k, t]) => `<label class="frow" style="gap:8px;margin:6px 0;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> <span>${t}</span> <span class="small ${FEAT[k] ? 'ok' : 'muted'}">${FEAT[k] ? 'مفعّلة للموظفين' : 'للإدارة والمشرفين فقط'}</span></label>`).join('');
+  const sw = on => `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${on ? 'background:#dcfce7;color:#166534' : 'background:#f1f5f9;color:#64748b'}">${on ? '✓ ظاهرة للموظفين' : 'مخفية عن الموظفين'}</span>`;
+  box.innerHTML = `<table class="tbl" style="width:100%"><tr><th style="text-align:right">الميزة</th><th style="text-align:right">ماذا تفعل</th><th>الإدارة والمشرفون</th><th>الموظفون</th></tr>${FEAT_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> ${sw(FEAT[k])}</label></td></tr>`).join('')}</table>`;
 }
 document.addEventListener('change', async e => {
   const c = e.target.closest('[data-feat]'); if (!c) return;
