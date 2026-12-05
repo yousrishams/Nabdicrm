@@ -1506,7 +1506,6 @@ function meetPanelHtml(clients, showOwner) {
   const sRow = x => `<div class="acrow" data-aopen="${esc(x.c._docId)}"><div><b>${esc(x.c.name)}</b>${showOwner && x.c.addedBy ? ` <span class="muted small">· ${esc(x.c.addedBy)}</span>` : ''}<div class="small muted">${x.held ? `<b style="color:#16a34a">انعقد</b> بتاريخ ${esc(x.m.date)} (يوجد بريف للاجتماع)` : `كان مجدولًا بتاريخ ${esc(x.m.date)} — <b class="amber">لم يُتأكد من انعقاده</b>`} · المرحلة الآن: ${esc(normStage(x.c.stage))}</div></div></div>`;
   return `<div class="acgrid" style="margin-bottom:10px">
     <div class="acbox" style="--c:#0891b2"><div class="acbox-h"><i class="fa-solid fa-calendar-check"></i> اجتماعات اليوم وغدًا <span class="pill">${upcoming.length}</span></div><div class="small muted">من برنامج اجتماعات نبضي</div><div class="aclist">${upcoming.length ? upcoming.map(mRow).join('') : '<div class="empty small">لا توجد اجتماعات</div>'}</div></div>
-    <div class="acbox" style="--c:#ea580c"><div class="acbox-h"><i class="fa-solid fa-rotate"></i> اجتماعات مرّ موعدها ولم تُحدَّث المرحلة <span class="pill">${staleU.length}</span></div><div class="small muted">آخر 14 يومًا من برنامج الاجتماعات — إن انعقد فسجّل «عقد اجتماع»، وإن لم ينعقد فسجّل السبب أو ألغِه من برنامج الاجتماعات</div><div class="aclist">${staleU.length ? staleU.slice(0, 50).map(sRow).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>
   </div>`;
 }
 // ===== حالة العقود من «نظام عقود نبضي» (قراءة فقط) =====
@@ -1597,7 +1596,7 @@ function pipeBoardHtml() {
       : g.k === 'docs' ? `<button class="btn line sm" data-fdwa2="${esc(f._docId)}"><i class="fa-brands fa-whatsapp"></i> تذكير بالنواقص</button>` : '';
     return `<div class="acrow" data-pbopen="${esc(f._docId)}"><div><b>${esc(f.centerName || f.clientName)}</b>${f.agent ? ` <span class="muted small">· ${esc(f.agent)}</span>` : ''}<div class="small muted">${x.age != null ? `<b class="${x.age > 14 ? 'red' : x.age > 7 ? 'amber' : ''}">منذ ${x.age} يوم</b>` : 'بدون تاريخ عقد'}${g.k === 'docs' && miss.length ? ` · ناقص: ${esc(miss.slice(0, 3).join('، '))}${miss.length > 3 ? '…' : ''}` : ''}${g.k === 'upload' ? ` · ${esc(fdUpLabel(f.uploadStatus))}` : ''}</div></div>${act}</div>`; };
   const open = G.slice(0, 3).reduce((s, g) => s + g.list.length, 0);
-  return `<div class="ac-head" style="margin-top:4px"><h3><i class="fa-solid fa-route"></i> متابعة التعاقدات حتى الرفع على المنصة <span class="pill">${open}</span></h3><span class="small muted">الأقدم أولًا — الأحمر متأخر أكثر من 14 يومًا</span></div>
+  return `<div class="ac-head" style="margin-top:4px"><h3><i class="fa-solid fa-route"></i> متابعة التعاقدات حتى الرفع على المنصة <span class="pill">${open}</span> <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي — قيد المراجعة</span></h3><span class="small muted">الأقدم أولًا — الأحمر متأخر أكثر من 14 يومًا</span></div>
   <div class="acgrid" style="margin-bottom:10px">${G.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.i}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div><div class="aclist">${g.k === 'done' ? `<div class="small muted" style="padding:6px">${g.list.length} جهة مفعّلة</div>` : g.list.length ? g.list.slice(0, 60).map(x => row(g, x)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
 }
 document.addEventListener('click', e => {
@@ -1819,7 +1818,7 @@ const REP_TYPES = [
   { id: 'clients', icon: 'fa-user-plus', t: 'تقرير العملاء الجدد', d: 'العملاء المسجلون خلال الفترة' },
   { id: 'support', icon: 'fa-headset', t: 'تقرير الدعم الفني', d: 'الملفات المستلمة والمنجزة والمتأخرة' },
   { id: 'folders', icon: 'fa-folder-open', t: 'تقرير ملفات العملاء', d: 'العقود والمستندات الناقصة وحالة الرفع لكل عميل، وما تم إنجازه خلال الفترة', sup: true },
-  { id: 'contracts', icon: 'fa-file-signature', t: 'تقرير متابعة التعاقدات', d: 'العقود الموقّعة من الطرفين أو من نبضي فقط، ومرحلة رفع البيانات على المنصة لكل جهة', mgr: true },
+  { id: 'contracts', icon: 'fa-file-signature', t: 'تقرير متابعة التعاقدات (تجريبي)', d: 'العقود الموقّعة من الطرفين أو من نبضي فقط، ومرحلة رفع البيانات على المنصة لكل جهة', mgr: true },
   { id: 'kpi', icon: 'fa-trophy', t: 'تقييم الأداء الشهري', d: 'درجات الموظفين والموظف المثالي (اختر موظفًا أو الكل)' }
 ];
 const RP = { type: 'team', range: 'month', last: null };
