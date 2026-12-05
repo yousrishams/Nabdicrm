@@ -104,10 +104,10 @@ async function loadEmployees() {
 
 async function login() {
   const emp = state.employees.find(e => e.id === $('loginEmp').value);
-  const pin = $('loginPin').value.trim();
+  const pin = $('loginPin').value.trim().replace(/^nb-/i, '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
   const msg = $('loginMsg');
   if (!emp) { msg.textContent = 'يرجى اختيار اسمك أولًا'; msg.className = 'msg err'; return; }
-  if (!/^\d{4,12}$/.test(pin)) { msg.textContent = 'يرجى إدخال رمز الدخول'; msg.className = 'msg err'; return; }
+  if (!/^\d{4,12}$/.test(pin)) { msg.textContent = pin ? 'رمز الدخول أرقام فقط (من 4 إلى 12 رقمًا). يُرجى مسح الخانة وكتابة الرمز يدويًا' : 'يرجى إدخال رمز الدخول'; msg.className = 'msg err'; $('loginPin').value = ''; $('loginPin').focus(); return; }
   $('loginBtn').disabled = true; msg.className = 'msg'; msg.textContent = 'جارٍ التحقق…';
   try { await staffSignIn(emp, pin); }
   catch (e) {

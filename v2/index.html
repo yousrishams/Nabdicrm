@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=243">
+<link rel="stylesheet" href="./app.css?v=244">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
     <label>الموظف</label>
     <select id="loginEmp"><option value="">جاري التحميل…</option></select>
     <label>رمز الدخول</label>
-    <input id="loginPin" type="password" inputmode="numeric" autocomplete="current-password">
+    <input id="loginPin" type="password" inputmode="numeric" autocomplete="one-time-code" maxlength="12">
     <button id="loginBtn" class="btn primary block">دخول</button>
     <button id="googleBtn" class="btn line block"><i class="fa-brands fa-google"></i> دخول الإدارة بحساب Google</button>
     <div id="loginMsg" class="msg"></div>
@@ -560,6 +560,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=243"></script>
+<script type="module" src="./app.js?v=244"></script>
 </body>
 </html>
