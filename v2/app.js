@@ -1168,7 +1168,6 @@ function openFolder(id) {
   const link = /^https?:\/\//i.test(f?.file || '') ? ` · <a href="${esc(f.file)}" target="_blank" rel="noopener"><i class="fa-brands fa-google-drive"></i> فتح الملف</a>` : '';
   $('fdMeta').innerHTML = f ? `${f.updatedBy ? `آخر تعديل بواسطة ${esc(f.updatedBy)}` : ''}${f.updatedAt ? ` في ${esc(new Date(f.updatedAt).toLocaleString('ar-EG'))}` : ''}${link}` : '';
   $('fdDel').classList.toggle('hidden', !f || !isMgr());
-  $('fdLink').classList.toggle('hidden', !f || !canEditFolders());
   $('fdRemind').classList.toggle('hidden', !f || !canEditFolders() || !(fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient)));
   $('fdSave').classList.toggle('hidden', ro);
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
@@ -1392,25 +1391,6 @@ $('fdDocs').addEventListener('change', e => { const inp = e.target.closest('[dat
 $('fdRep').onclick = () => { setTab('reports'); RP.type = 'folders'; const b = document.querySelector('#repTypes [data-rtype="folders"]'); if (b) b.click(); runReport(); };
 $('fdDocs').addEventListener('click', e => { const ai = e.target.closest('[data-fdai]'); if (ai) { const [k, i] = ai.dataset.fdai.split('|'); fdAiReview(k, +i); return; } });
 $('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
-$('fdLink').onclick = () => { if (FD.cur) fdUploadLink(FD.cur); };
-async function fdUploadLink(id) {
-  const f = FD.map.get(id); if (!f) return;
-  let tok = f.uploadToken, exp = Number(f.uploadTokenExp || 0);
-  if (!tok || exp < Date.now() + 3 * 864e5) {
-    const a = new Uint8Array(24); crypto.getRandomValues(a);
-    tok = [...a].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789'[b % 56]).join('') + Date.now().toString(36).replace(/[^a-z0-9]/gi, '');
-    exp = Date.now() + 30 * 864e5;
-    const patch = { uploadToken: tok, uploadTokenExp: exp, log: [...(f.log || []), fdLogEntry('إنشاء رابط رفع المستندات للعميل (صالح 30 يومًا)')], updatedAt: Date.now(), updatedBy: actor() };
-    try { await withTimeout(setDoc(doc(col('clientFolders'), id), patch, { merge: true }), 12000, 'تأخر الحفظ'); FD.map.set(id, { ...f, ...patch }); renderFdLog(FD.map.get(id)); }
-    catch (e) { toast('تعذّر إنشاء الرابط: ' + e.message, 'err'); return; }
-  }
-  const link = `${AI_URL}?u=${tok}`, name = String(f.centerName || f.clientName || '').trim();
-  const text = [`السادة/ ${name} المحترمين،`, 'السلام عليكم ورحمة الله وبركاته،', '', 'لاستكمال ملفكم على منصة نبضي، نأمل التكرم برفع المستندات المطلوبة مباشرةً عبر الرابط التالي:', link, '', `الرابط صالح حتى ${fmtDate(new Date(exp).toISOString().slice(0, 10))}، ويمكنكم رفع كل مستند فور توفره.`, '', 'مع خالص التحية،', 'فريق الدعم الفني — منصة نبضي'].join('\n');
-  try { await navigator.clipboard.writeText(link); } catch (e) {}
-  const ph = waPhone(f.ownerPhone);
-  if (ph && ph.length >= 11) { window.open(`https://wa.me/${ph}?text=${encodeURIComponent(text)}`, '_blank', 'noopener'); toast('✓ تم نسخ الرابط وفتح واتساب برسالة جاهزة للعميل', 'ok'); }
-  else toast('✓ تم نسخ رابط الرفع — لا يوجد رقم جوال في الملف، أرسله للعميل يدويًا', 'ok');
-}
 $('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
 $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !canEditFolders()) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
