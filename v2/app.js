@@ -988,6 +988,8 @@ const fdDoneDocs = f => FD_DOCS.filter(([k]) => yes(f.docs?.[k])).length;
 const fdComplete = f => f.contractStatus === 'مكتمل';
 const fdLive = () => [...FD.map.values()].filter(f => !f.deletedAt);
 const canEditFolders = () => canManageSupport();
+const fdMine = f => !!f && !!state.me && normName(f.agent) === normName(state.me.name);
+const fdCanDocs = f => canEditFolders() || fdMine(f);
 const canSeeFolders = () => canManageSupport();
 function startFolders() {
   if (FD.unsub) return;
@@ -1115,13 +1117,17 @@ function fdCard(f) {
 const fdFilesOf = k => { const f = FD.cur && FD.map.get(FD.cur); return Array.isArray(f?.files?.[k]) ? f.files[k] : []; };
 const fdFileCount = f => Object.values(f?.files || {}).reduce((s, a) => s + (Array.isArray(a) ? a.length : 0), 0);
 function fdFilesHtml(k) {
-  const list = fdFilesOf(k), ed = canEditFolders();
+  const list = fdFilesOf(k), ed = fdCanDocs(FD.cur ? FD.map.get(FD.cur) : null) || (!FD.cur && canEditFolders());
   return `<div class="fdfiles">${list.map((x, i) => `<div class="fdfile"><a href="${esc(x.url)}" target="_blank" rel="noopener" title="${esc(x.name)}"><i class="fa-solid ${/pdf/i.test(x.type || x.name) ? 'fa-file-pdf' : /image/i.test(x.type || '') ? 'fa-file-image' : 'fa-file-lines'}"></i> ${esc(x.name)}</a>${ed ? `<button type="button" class="iconbtn" data-fdfdel="${k}|${i}" title="إزالة"><i class="fa-solid fa-xmark"></i></button>` : ''}</div>`).join('')}
     ${ed && AI_DOCS.includes(k) && list.length ? `<button type="button" class="btn line sm" data-fdai="${k}|${list.length - 1}"><i class="fa-solid fa-wand-magic-sparkles"></i> مراجعة ذكية</button>` : ''}${fdAiHtml(k)}
     ${ed ? `<label class="btn line sm fdup"><i class="fa-solid fa-paperclip"></i> ${FD.cur ? 'إرفاق ملف' : 'احفظ الملف أولًا للإرفاق'}<input type="file" multiple data-fdup="${k}" ${FD.cur ? '' : 'disabled'} accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx"></label>` : ''}</div>`;
 }
+const FD_BASIC = ['cr', 'vat', 'license', 'address', 'iban'];
 function renderFdDocs() {
-  $('fdDocs').innerHTML = FD_DOCS.map(([k, l]) => { const v = FD.docs[k] || ''; return `<div class="fddoc"><b>${esc(l)}</b><div class="seg">${[['نعم', 'y', 'متوفر'], ['لا', 'n', 'ناقص'], ['لا يوجد', 'na', 'غير مطلوب']].map(([val, c, t]) => `<button type="button" class="${c} ${v === val ? 'on' : ''}" data-fddoc="${k}|${val}">${t}</button>`).join('')}</div>${fdFilesHtml(k)}</div>`; }).join('')
+  const slot = ([k, l]) => { const v = FD.docs[k] || ''; return `<div class="fddoc"><b>${esc(l)}</b><div class="seg">${[['نعم', 'y', 'متوفر'], ['لا', 'n', 'ناقص'], ['لا يوجد', 'na', 'غير مطلوب']].map(([val, c, t]) => `<button type="button" class="${c} ${v === val ? 'on' : ''}" data-fddoc="${k}|${val}">${t}</button>`).join('')}</div>${fdFilesHtml(k)}</div>`; };
+  const sec = (t, d, arr) => `<div class="fddoc" style="grid-column:1/-1;background:#f5f3fa;border:none"><b><i class="fa-solid ${t[0]}"></i> ${t[1]}</b><div class="small muted">${d}</div></div>` + arr.map(slot).join('');
+  $('fdDocs').innerHTML = sec(['fa-id-card', 'الملف الأساسي — الأوراق الثبوتية'], 'السجل التجاري، الشهادة الضريبية، الترخيص، العنوان الوطني، الآيبان', FD_DOCS.filter(([k]) => FD_BASIC.includes(k)))
+    + sec(['fa-layer-group', 'ملف البيانات الإضافية — بيانات العرض على المنصة'], 'الشعار، الخدمات والباقات والأسعار، الأطباء، وأي بيانات ستُرفع على المنصة', FD_DOCS.filter(([k]) => !FD_BASIC.includes(k))) + ''
     + `<div class="fddoc" style="grid-column:1/-1"><b>ملفات أخرى (عقد موقّع، قائمة خدمات، أسعار…)</b>${fdFilesHtml('other')}</div>`;
 }
 function renderFdLog(f) {
@@ -1172,7 +1178,7 @@ function openFolder(id) {
   $('fdMeta').innerHTML = f ? `${f.updatedBy ? `آخر تعديل بواسطة ${esc(f.updatedBy)}` : ''}${f.updatedAt ? ` في ${esc(new Date(f.updatedAt).toLocaleString('ar-EG'))}` : ''}${link}` : '';
   $('fdDel').classList.toggle('hidden', !f || !isMgr());
   $('fdRemind').classList.toggle('hidden', !f || !canEditFolders() || !(fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient)));
-  $('fdSave').classList.toggle('hidden', ro);
+  $('fdSave').classList.toggle('hidden', ro && !fdCanDocs(f));
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
   $('fdMsg').textContent = ''; renderFdDocs(); renderFdLog(f);
   $('fdModal').classList.remove('hidden');
@@ -1301,17 +1307,23 @@ async function fdFindForClient(c) {
   if (!out.length && c.name) { try { (await getDocs(query(col('clientFolders'), where('clientName', '==', String(c.name).trim())))).forEach(d => { const x = d.data(); if (!x.deletedAt) out.push({ ...x, _docId: d.id }); }); } catch (e) {} }
   return out[0] || null;
 }
-async function fdEnsureFromClient(c, stage) {
+async function fdEnsureFromClient(c, stage, k) {
   try {
-    if (!c || STAGES.indexOf(normStage(stage)) < STAGES.indexOf(FD_FROM_STAGE)) return;
+    if (!c || (!k && STAGES.indexOf(normStage(stage)) < STAGES.indexOf(FD_FROM_STAGE))) return;
     const ex = await fdFindForClient(c);
-    if (ex) { if (!ex.clientId) await setDoc(doc(col('clientFolders'), ex._docId), { clientId: c.id }, { merge: true }); return; }
+    if (ex) {
+      const up = {}; if (!ex.clientId) up.clientId = c.id;
+      if (k && !yes(ex.signMgmt)) { up.signMgmt = 'نعم'; up.log = [...(ex.log || []), { at: Date.now(), by: 'نظام العقود', what: `اعتماد العقد ${k.no} من نبضي` }]; }
+      if (k && !ex.contractNo) { up.contractNo = k.no; up.contractPdf = k.url || ''; }
+      if (Object.keys(up).length) await setDoc(doc(col('clientFolders'), ex._docId), up, { merge: true });
+      return;
+    }
     const id = 'fd_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), now = Date.now();
     const docs = {}, files = {};
     for (const [ck, fk] of Object.entries(CLIENT_DOC_MAP)) { const d = c.docs?.[ck]; if (d?.url) { docs[fk] = 'نعم'; files[fk] = [{ ...d, by: c.addedBy || '' }]; } }
     const rec = { id, clientId: c.id, no: '', clientName: String(c.name || '').trim(), centerName: String(c.contractTradeName || c.name || '').trim(), specialty: fdCanonSpec(c.specialty), ownerName: c.contactPerson || '', ownerPhone: c.phone || '', agent: c.addedBy || actor(),
-      contractStatus: 'غير مكتمل', contractSentAt: '', signClient: 'نعم', signMgmt: '', docs, files, uploadStatus: 'none', dashboard: '', clientStatus: 'تم توقيع العقد من العميل — بانتظار استكمال المستندات', lastUpdate: '', file: c.supportPackage?.driveLink || '', notes: '',
-      source: 'sales', createdAt: now, createdBy: actor(), updatedAt: now, updatedBy: actor(), log: [{ at: now, by: actor(), what: `إنشاء الملف تلقائيًا من المبيعات بعد «${FD_FROM_STAGE}»` }] };
+      contractStatus: 'غير مكتمل', contractSentAt: k ? String(k.approvedAt || k.created || '').slice(0, 10) : '', signClient: k ? '' : 'نعم', signMgmt: k ? 'نعم' : '', contractNo: k ? k.no : '', contractPdf: k ? (k.url || '') : '', docs, files, uploadStatus: 'none', dashboard: '', clientStatus: k ? 'تم اعتماد العقد من نبضي — بانتظار توقيع العميل واستكمال المستندات' : 'تم توقيع العقد من العميل — بانتظار استكمال المستندات', lastUpdate: '', file: c.supportPackage?.driveLink || '', notes: '',
+      source: 'sales', createdAt: now, createdBy: actor(), updatedAt: now, updatedBy: actor(), log: [{ at: now, by: actor(), what: k ? `إنشاء الملف تلقائيًا بعد اعتماد العقد ${k.no} من نبضي` : `إنشاء الملف تلقائيًا من المبيعات بعد «${FD_FROM_STAGE}»` }] };
     await setDoc(doc(col('clientFolders'), id), rec);
     if (FD.unsub) FD.map.set(id, { ...rec, _docId: id });
     toast('✓ تم إنشاء ملف العميل لدى الدعم الفني تلقائيًا', 'ok');
@@ -1323,7 +1335,8 @@ async function fdClientBox(c) {
   if (!$('clientFolderBox') || $('clientFolderBox') !== box) return;
   if (!f) { box.innerHTML = STAGES.indexOf(normStage(c.stage)) >= STAGES.indexOf(FD_FROM_STAGE) ? '<div class="small muted"><i class="fa-solid fa-folder"></i> لا يوجد ملف لدى الدعم الفني بعد</div>' : ''; return; }
   const need = fdNeeded(f), done = fdDoneDocs(f), miss = need.filter(([k]) => fdMissing(f, k)).map(([, l]) => l);
-  box.innerHTML = `<div class="fdbox"><div><b><i class="fa-solid fa-folder-open"></i> ملف العميل لدى الدعم الفني</b> <span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || '')}</span> <span class="hs sent">${esc(fdUpLabel(f.uploadStatus))}</span></div>
+  FD.map.set(f._docId, { ...(FD.map.get(f._docId) || {}), ...f });
+  box.innerHTML = `<div class="fdbox"><div><b><i class="fa-solid fa-folder-open"></i> ملف العميل</b> <button class="btn primary sm" data-fdopen="${esc(f._docId)}"><i class="fa-solid fa-folder-open"></i> فتح الملف واستكمال البيانات</button> <span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || '')}</span> <span class="hs sent">${esc(fdUpLabel(f.uploadStatus))}</span></div>
     <div class="prog" style="width:100%"><i style="width:${pct(done, need.length)}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}${!yes(f.signClient) ? ' · بانتظار توقيع العميل' : ''}</div>
     ${miss.length ? `<div class="small"><b class="red">المطلوب من العميل:</b> ${esc(miss.join('، '))}</div>` : '<div class="small" style="color:var(--grn);font-weight:700">جميع المستندات مكتملة</div>'}</div>`;
 }
@@ -1384,6 +1397,7 @@ $('fdXls').onclick = fdExcel;
 $('fdImport').onclick = () => { $('fdImpText').value = ''; $('fdImpPrev').textContent = ''; $('fdImpMsg').textContent = ''; $('fdImpModal').classList.remove('hidden'); };
 $('fdImpText').addEventListener('input', fdImpPreview);
 $('fdImpGo').onclick = fdDoImport;
+document.addEventListener('click', e => { const op = e.target.closest('#clientFolderBox [data-fdopen]'); if (op) openFolder(op.dataset.fdopen); });
 $('supFolders').addEventListener('click', e => {
   const st = e.target.closest('[data-fdstat]'); if (st) { const k = st.dataset.fdstat; FD.f.stat = (k === 'all' || FD.f.stat === k) ? '' : k; renderFolders(); return; }
   const sp = e.target.closest('[data-fdspec]'); if (sp) { const k = sp.dataset.fdspec; FD.f.spec = FD.f.spec === k ? '' : k; renderFolders(); return; }
@@ -1395,7 +1409,7 @@ $('fdRep').onclick = () => { setTab('reports'); RP.type = 'folders'; const b = d
 $('fdDocs').addEventListener('click', e => { const ai = e.target.closest('[data-fdai]'); if (ai) { const [k, i] = ai.dataset.fdai.split('|'); fdAiReview(k, +i); return; } });
 $('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
 $('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
-$('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !canEditFolders()) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
+$('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !fdCanDocs(FD.map.get(FD.cur))) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
 
 // ---------- الحركة المالية للعميل على نبضي (من «قيود نبضي المتكامل») ----------
@@ -1523,12 +1537,14 @@ function ctStrictClient(k, pool) {
   const cr = digits(k.crNo), nm = [k.name, k.trade].map(normName).filter(Boolean);
   return pool.find(c => (cr.length >= 8 && digits(c.contractCrNumber) === cr)) || pool.find(c => nm.includes(normName(c.name)) || (c.contractTradeName && nm.includes(normName(c.contractTradeName))));
 }
+const CT_FOLDER_DONE = new Set();
 async function ctAutoStage() {
   if (!feat('contract')) return;
   const pool = [...new Map([...(all.clients ? all.clients : new Map()), ...state.clients]).values()].filter(c => !c.deletedAt);
   const target = SI('إرسال العقد');
   for (const k of CT.list.filter(ctApproved)) {
     const c = ctStrictClient(k, pool);
+    if (c && !CT_FOLDER_DONE.has(k.no)) { CT_FOLDER_DONE.add(k.no); fdEnsureFromClient(c, null, k); }
     if (!c || c.contractNo === k.no || SI(c.stage) >= target) continue;
     const at = new Date().toISOString(), h = Array.isArray(c.stageHistory) ? c.stageHistory.slice() : [];
     h.push({ stage: 'إرسال العقد', at, by: 'نظام العقود', contractNo: k.no });
@@ -1539,7 +1555,6 @@ async function ctAutoStage() {
       const m = { ...c, ...upd, _docId: docId };
       if (state.clients.has(docId)) state.clients.set(docId, m);
       if (all.clients && all.clients.has(docId)) all.clients.set(docId, m);
-      fdEnsureFromClient(m, 'إرسال العقد');
     } catch (e) {}
   }
   refreshActionCenters();
