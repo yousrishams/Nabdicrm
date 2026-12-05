@@ -1759,6 +1759,7 @@ const REP_TYPES = [
   { id: 'clients', icon: 'fa-user-plus', t: 'تقرير العملاء الجدد', d: 'العملاء المسجلون خلال الفترة' },
   { id: 'support', icon: 'fa-headset', t: 'تقرير الدعم الفني', d: 'الملفات المستلمة والمنجزة والمتأخرة' },
   { id: 'folders', icon: 'fa-folder-open', t: 'تقرير ملفات العملاء', d: 'العقود والمستندات الناقصة وحالة الرفع لكل عميل، وما تم إنجازه خلال الفترة', sup: true },
+  { id: 'contracts', icon: 'fa-file-signature', t: 'تقرير متابعة التعاقدات', d: 'العقود الموقّعة من الطرفين أو من نبضي فقط، ومرحلة رفع البيانات على المنصة لكل جهة', mgr: true },
   { id: 'kpi', icon: 'fa-trophy', t: 'تقييم الأداء الشهري', d: 'درجات الموظفين والموظف المثالي (اختر موظفًا أو الكل)' }
 ];
 const RP = { type: 'team', range: 'month', last: null };
@@ -1780,7 +1781,7 @@ function repTypeUi() {
   $('repRange').classList.toggle('dim', RP.type === 'pipe');
 }
 function setupReports() {
-  $('repTypes').innerHTML = REP_TYPES.filter(x => !x.sup || canSeeFolders()).map(x => `<button class="rtype ${x.id === RP.type ? 'on' : ''}" data-rtype="${x.id}"><i class="fa-solid ${x.icon}"></i><b>${x.t}</b><span>${x.d}</span></button>`).join('');
+  $('repTypes').innerHTML = REP_TYPES.filter(x => (!x.sup || canSeeFolders()) && (!x.mgr || accessOf(state.me) !== 'employee')).map(x => `<button class="rtype ${x.id === RP.type ? 'on' : ''}" data-rtype="${x.id}"><i class="fa-solid ${x.icon}"></i><b>${x.t}</b><span>${x.d}</span></button>`).join('');
   const lvl = accessOf(state.me);
   const depts = [...new Set(state.employees.map(e => e.department).filter(Boolean))];
   $('repDept').innerHTML = lvl === 'manager' ? '<option value="">جميع الأقسام</option>' + depts.map(d => `<option>${esc(d)}</option>`).join('') : `<option>${esc(state.me.department || '')}</option>`;
@@ -1811,6 +1812,16 @@ async function runReport() {
       if (!KP.last) throw new Error('تعذّر حساب التقييم');
       if (empId) { if (!KP.last.rows.some(r => r.e.id === empId)) throw new Error('هذا الموظف ليس ضمن فريق خدمة العملاء المشمول بالتقييم'); kpiEmpDetail(empId); } else kpiReport();
       $('repMsg').textContent = ''; return;
+    }
+    if (type.id === 'contracts') {
+      if (accessOf(state.me) === 'employee') throw new Error('هذا التقرير متاح للإدارة والمشرفين');
+      $('repMsg').textContent = 'جارٍ تحميل العقود والملفات…';
+      html = await repContracts(from, to, dept, empId);
+      const emp = state.employees.find(e => e.id === empId);
+      RP.last = { type, from, to, scope: emp ? emp.name : (dept || 'جميع الأقسام') };
+      $('repDoc').innerHTML = repWrap(type.t, from, to, RP.last.scope, html);
+      document.querySelector('.repbuilder').classList.add('hidden'); $('repOut').classList.remove('hidden'); $('repMsg').textContent = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' }); return;
     }
     if (type.id === 'pipe') {
       const today = cairoDate();
@@ -2018,6 +2029,55 @@ function repConv(r, rAll, pr) {
   return sum + kp + convFunnelSec(cv, pcv, 'قمع التحويل') + outSec + empSec + citySec + entSec + listSec;
 }
 // ---------- تقرير خط المبيعات الحالي ----------
+// ===== تقرير متابعة التعاقدات (يجمع نظام العقود + ملفات العملاء + الـCRM) =====
+const CS = { both: ['موقّع من الطرفين', '#16a34a'], client: ['موقّع من نبضي — بانتظار توقيع الجهة', '#d97706'], approval: ['بانتظار اعتماد نبضي', '#7c3aed'], none: ['لم يُوقَّع بعد', '#94a3b8'] };
+const DS = { done: ['تم رفع البيانات بالكامل على المنصة', '#16a34a'], basic: ['تم رفع البيانات الأساسية', '#2563eb'], progress: ['جاري رفع البيانات', '#7c3aed'], none: ['لم تُرفع البيانات بعد', '#dc2626'] };
+async function repContracts(from, to, dept, empId) {
+  if (!FD.map.size) { try { (await getDocs(col('clientFolders'))).forEach(d => putDoc(FD.map, d)); } catch (e) {} }
+  await loadContracts(true).catch(() => {});
+  const clients = (await loadPipeClients()).filter(c => !c.deletedAt);
+  const iSign = SI('توقيع العقد'), inR = d => d && d.slice(0, 10) >= from && d.slice(0, 10) <= to;
+  const ownerOf = (...names) => { for (const n of names.filter(Boolean)) { const c = clients.find(x => nmMatch(x.name, n) || nmMatch(x.contractTradeName, n)); if (c) return c; } return null; };
+  const items = [], usedCt = new Set();
+  for (const f of fdLive()) {
+    const nm = String(f.centerName || f.clientName || '').trim(); if (!nm) continue;
+    const k = CT.list.find(x => nmMatch(nm, x.name) || nmMatch(nm, x.trade) || nmMatch(f.clientName, x.name) || nmMatch(f.clientName, x.trade)); if (k) usedCt.add(k.no);
+    const c = ownerOf(nm, f.clientName), m = yes(f.signMgmt) || (k && ctApproved(k)), cl = yes(f.signClient) || (c && SI(c.stage) >= iSign) || ['done', 'basic', 'progress'].includes(f.uploadStatus);
+    items.push({ name: nm, emp: (c && c.addedBy) || f.agent || (k && k.staff) || 'غير محدد', sign: m && cl ? 'both' : m ? 'client' : (k && !ctApproved(k) && !ctRejected(k)) ? 'approval' : 'none', data: FD_UP.some(x => x[0] === f.uploadStatus) ? f.uploadStatus : 'none', no: k ? k.no : '', date: (k && (k.approvedAt || k.created)) || (f.createdAt ? cairoDate(new Date(f.createdAt)) : '') });
+  }
+  for (const k of CT.list) {
+    if (usedCt.has(k.no) || ctRejected(k)) continue;
+    const c = ownerOf(k.trade, k.name), ok = ctApproved(k), cl = c && SI(c.stage) >= iSign;
+    items.push({ name: k.trade || k.name, emp: (c && c.addedBy) || k.staff || 'غير محدد', sign: ok ? (cl ? 'both' : 'client') : 'approval', data: ok && cl ? 'none' : '', no: k.no, date: k.approvedAt || k.created || '' });
+  }
+  const emp = state.employees.find(e => e.id === empId);
+  const deptNames = dept ? new Set(state.employees.filter(e => e.department === dept).map(e => normName(e.name))) : null;
+  let list = items.filter(x => !emp || nmMatch(x.emp, emp.name)).filter(x => !deptNames || [...deptNames].some(n => nmMatch(n, x.emp)));
+  list.forEach(x => { x.emp = String(x.emp).trim(); const e = state.employees.find(y => nmMatch(y.name, x.emp)); if (e) x.emp = e.name; });
+  const n = list.length, cnt = k => list.filter(x => x.sign === k).length, both = cnt('both'), wait = cnt('client'), appr = cnt('approval');
+  const signedAll = list.filter(x => x.sign === 'both'), dc = k => signedAll.filter(x => x.data === k);
+  const newInR = list.filter(x => inR(x.date)).length;
+  const by = new Map(); list.forEach(x => { const r = by.get(x.emp) || { both: 0, client: 0, approval: 0, none: 0, n: 0 }; r[x.sign]++; r.n++; by.set(x.emp, r); });
+  const emps = [...by.entries()].sort((a, b) => b[1].both - a[1].both || b[1].n - a[1].n);
+  const bar = r => `<div style="display:flex;height:10px;border-radius:5px;overflow:hidden;background:#eee;min-width:120px">${['both', 'client', 'approval', 'none'].map(k => r[k] ? `<span style="width:${r[k] * 100 / r.n}%;background:${CS[k][1]}"></span>` : '').join('')}</div>`;
+  const tag = ([t, c]) => `<span style="display:inline-block;padding:2px 8px;border-radius:10px;font-size:12px;background:${c}1a;color:${c};font-weight:600">${esc(t)}</span>`;
+  const names = arr => arr.length ? `<ul style="margin:6px 0;padding-inline-start:20px;columns:2">${arr.map(x => `<li>${esc(x.name)}</li>`).join('')}</ul>` : '<div class="rempty">لا يوجد</div>';
+  const order = { both: 0, client: 1, approval: 2, none: 3 };
+  let i = 0;
+  const detail = emps.map(([e, r]) => `<tr><td colspan="4" style="background:#f5f3fa;font-weight:700">${esc(e)} — ${r.n} ${r.n === 1 ? 'عقد' : r.n === 2 ? 'عقدان' : 'عقود'}</td></tr>` + list.filter(x => x.emp === e).sort((a, b) => order[a.sign] - order[b.sign]).map(x => `<tr><td>${++i}</td><td class="l"><b>${esc(x.name)}</b>${x.no ? ` <span class="muted small">${esc(x.no)}</span>` : ''}</td><td>${tag(CS[x.sign])}</td><td>${x.data ? tag(DS[x.data]) : '—'}</td></tr>`).join('')).join('');
+  return `<div class="rnote">يعرض التقرير الوضع الحالي لكل العقود من نظام العقود وملفات العملاء لدى الدعم الفني. «موقّع من نبضي» يعني أن العقد معتمد ومختوم من الإدارة، و«من الطرفين» يعني أن الجهة وقّعت أيضًا.</div>
+  <div class="rsec"><h3>نظرة عامة على حالة العقود</h3><div class="rkpis">${rk('إجمالي العقود', n)}${rk('موقّعة من الطرفين', both, `<em>${pct(both, n)}%</em>`)}${rk('بانتظار توقيع الجهة', wait, `<em>${pct(wait, n)}%</em>`)}${rk('بانتظار اعتماد نبضي', appr)}${rk('نسبة إتمام التوقيع', pct(both, n) + '%')}${rk('عقود جديدة خلال الفترة', newInR)}</div></div>
+  <div class="rsec"><h3>مرحلة رفع البيانات للعقود الموقّعة من الطرفين (${both})</h3><div class="rkpis">${rk('رفع البيانات بالكامل', dc('done').length)}${rk('رفع البيانات الأساسية', dc('basic').length)}${rk('جاري الرفع', dc('progress').length)}${rk('لم تُرفع بعد', dc('none').length)}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px"><div><b style="color:${DS.done[1]}">تم رفع البيانات بالكامل (${dc('done').length})</b>${names(dc('done'))}</div><div><b style="color:${DS.basic[1]}">تم رفع البيانات الأساسية فقط (${dc('basic').length})</b>${names(dc('basic'))}</div></div></div>
+  <div class="rsec"><h3>أداء الفريق حسب عدد العقود</h3><table class="rtbl"><thead><tr><th class="l">الموظف</th><th>موقّع من الطرفين</th><th>بانتظار توقيع الجهة</th><th>بانتظار الاعتماد</th><th>الإجمالي</th><th>نسبة التوقيع</th><th>التوزيع</th></tr></thead><tbody>${emps.map(([e, r]) => `<tr><td class="l"><b>${esc(e)}</b></td><td>${r.both}</td><td>${r.client}</td><td>${r.approval}</td><td><b>${r.n}</b></td><td>${pct(r.both, r.n)}%</td><td>${bar(r)}</td></tr>`).join('')}</tbody></table>
+    <div class="rnote" style="margin-top:6px">نسبة التوقيع = العقود الموقّعة من الطرفين ÷ إجمالي عقود الموظف. الألوان: <span style="color:${CS.both[1]}">■</span> من الطرفين <span style="color:${CS.client[1]}">■</span> بانتظار الجهة <span style="color:${CS.approval[1]}">■</span> بانتظار الاعتماد</div></div>
+  <div class="rsec"><h3>الإجراءات المقبلة</h3><table class="rtbl"><thead><tr><th class="l">الإجراء</th><th>العدد</th></tr></thead><tbody>
+    <tr><td class="l">متابعة توقيع الجهات على العقود الموقّعة من نبضي، ثم استلام بياناتها</td><td>${wait}</td></tr>
+    <tr><td class="l">استكمال رفع البيانات الكاملة للجهات التي رُفعت بياناتها الأساسية فقط</td><td>${dc('basic').length}</td></tr>
+    <tr><td class="l">بدء رفع بيانات الجهات الموقّعة التي لم تُرفع بياناتها بعد</td><td>${dc('none').length + dc('progress').length}</td></tr>
+    <tr><td class="l">مراجعة العقود بانتظار اعتماد الإدارة</td><td>${appr}</td></tr></tbody></table></div>
+  <div class="rsec"><h3>تفاصيل العقود حسب الموظف (${n})</h3><table class="rtbl"><thead><tr><th>#</th><th class="l">الجهة</th><th>حالة العقد</th><th>حالة البيانات</th></tr></thead><tbody>${detail}</tbody></table></div>`;
+}
 async function loadPipeClients() {
   if (accessOf(state.me) === 'employee') return liveClients();
   const hit = D.cache.get('allClients');
