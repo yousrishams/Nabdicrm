@@ -1,0 +1,24 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    // موظف بحساب حقيقي (وليس دخولًا مؤقتًا)
+    function staff() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
+
+    // أسماء الموظفين مطلوبة لشاشة الدخول (بدون رموز)
+    match /artifacts/{workspaceId}/public/data/employees/{id} {
+      allow read: if signedIn();
+      allow write: if staff();
+    }
+
+    // باقي بيانات النظام للحسابات الحقيقية فقط
+    match /artifacts/{workspaceId}/public/data/{coll}/{rest=**} {
+      allow read, write: if staff() && coll != 'employees';
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
