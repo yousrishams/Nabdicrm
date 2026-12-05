@@ -237,12 +237,37 @@ function renderToday() {
   renderMyItasks(); updateBell(); renderActionCenter(); loadFinanceAll();
   fill('listNext', 'cNext', next, t => `· ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}`);
 }
+const FEAT_LIST = [
+  ['actionCenter', 'لوحة «مطلوب الآن» في صفحة اليوم'],
+  ['finance', 'الحركة المالية للعميل (الحجوزات والسندات)'],
+  ['contract', 'زر «إنشاء عقد الانضمام» في بطاقة العميل'],
+  ['autoRead', 'القراءة التلقائية للسجل التجاري والشهادة الضريبية'],
+];
+const FEAT = {};
+function feat(k) { return !state.me || accessOf(state.me) !== 'employee' || FEAT[k] === true; }
+async function loadFeatures() {
+  try { const s = await getDoc(doc(col('settings'), 'features')); Object.assign(FEAT, s.exists() ? (s.data().flags || {}) : {}); } catch (e) {}
+  applyFeatures();
+}
+function applyFeatures() {
+  const ac = $('actionCenter'); if (ac) ac.classList.toggle('hidden', !feat('actionCenter'));
+  if (feat('actionCenter')) renderActionCenter();
+  const box = $('featList'); if (!box) return;
+  box.innerHTML = FEAT_LIST.map(([k, t]) => `<label class="frow" style="gap:8px;margin:6px 0;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> <span>${t}</span> <span class="small ${FEAT[k] ? 'ok' : 'muted'}">${FEAT[k] ? 'مفعّلة للموظفين' : 'للإدارة والمشرفين فقط'}</span></label>`).join('');
+}
+document.addEventListener('change', async e => {
+  const c = e.target.closest('[data-feat]'); if (!c) return;
+  if (accessOf(state.me) !== 'manager') { c.checked = !c.checked; toast('هذا الإعداد للمدير فقط', 'err'); return; }
+  const flags = { ...FEAT, [c.dataset.feat]: c.checked };
+  try { await setDoc(doc(col('settings'), 'features'), { id: 'features', flags, updatedAt: Date.now(), updatedBy: actor() }, { merge: true }); Object.assign(FEAT, flags); applyFeatures(); toast(c.checked ? '✓ تم إطلاق الميزة للموظفين' : '✓ تم إخفاء الميزة عن الموظفين', 'ok'); }
+  catch (err) { c.checked = !c.checked; toast('تعذّر الحفظ: ' + err.message, 'err'); }
+});
 function clientFlags(c) {
   const i = SI(c.stage), out = [];
   if (i >= 0 && i < SI('إرسال العقد') && (i >= SI('الاتفاق على التعاقد') || hasContractData(c))) out.push('<span class="flag f-contract">يحتاج عقد</span>');
   if (i === SI('إرسال العقد')) out.push('<span class="flag f-sign">بانتظار التوقيع</span>');
   if (i >= SI('توقيع العقد') && i < SI('إرسال البيانات إلى الدعم الفني') && !c.supportPackage) out.push('<span class="flag f-sup">لم يُحَل للدعم</span>');
-  const f = typeof finOf === 'function' ? finOf(c) : null; if (f) out.push(`<span class="flag f-money">💰 ${f.count} حجز</span>`);
+  const f = feat('finance') && typeof finOf === 'function' ? finOf(c) : null; if (f) out.push(`<span class="flag f-money">💰 ${f.count} حجز</span>`);
   return out.join('');
 }
 function lastActionAt(c) { const t = tasksOfClient(c)[0]; return t ? (t.createdAt || 0) : (c.updatedAt || c.createdAt || 0); }
@@ -286,7 +311,7 @@ function openClient(c) {
     <div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')}</div>
     <p><span class="tag">${esc(normStage(c.stage))}</span> ${c.statusNote ? esc(c.statusNote) : ''}</p>
     <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm"><i class="fa-solid fa-phone"></i> ${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm"><i class="fa-brands fa-whatsapp"></i> واتساب</a>` : ''}
-    <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
+    <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm${feat('contract') ? '' : ' hidden'}" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientFolderBox"></div>
     <div id="clientFinanceBox"></div>
@@ -1328,7 +1353,7 @@ $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-f
 // ---------- الحركة المالية للعميل على نبضي (من «قيود نبضي المتكامل») ----------
 const sar = n => `${Number(n || 0).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} ر.س`;
 async function finClientBox(c) {
-  const box = $('clientFinanceBox'); if (!box || !AI_URL) return;
+  const box = $('clientFinanceBox'); if (!box || !AI_URL || !feat('finance')) return;
   if (STAGES.indexOf(normStage(c.stage)) < STAGES.indexOf(FD_FROM_STAGE) && !finOf(c)) { box.innerHTML = ''; return; }
   box.innerHTML = '<div class="fdbox small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تحميل الحركة المالية…</div>';
   try {
@@ -1354,7 +1379,7 @@ const hasContractData = c => !!(String(c.contractCrNumber || '').trim() && Strin
 // الحركة المالية لكل العملاء (تُحمّل مرة كل 10 دقائق)
 const FIN = { map: new Map(), byName: new Map(), loaded: false, loading: null, unmatched: [], totals: null };
 function loadFinanceAll(force) {
-  if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous) return Promise.resolve();
+  if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous || !feat('finance')) return Promise.resolve();
   if (FIN.loading && !force) return FIN.loading;
   FIN.loading = (async () => {
     try {
@@ -1422,6 +1447,7 @@ async function openFinanceDetails(c) {
 }
 function renderActionCenter() {
   const el = $('actionCenter'); if (!el) return;
+  if (!feat('actionCenter')) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.innerHTML = actionCenterHtml(liveClients(), false);
 }
 function renderMgrActionCenter() {
@@ -2698,6 +2724,7 @@ function kpiReport() {
 // ---------------- التشغيل ----------------
 function startApp(emp) {
   state.me = emp;
+  loadFeatures();
   $('loginView').classList.add('hidden'); $('appView').classList.remove('hidden');
   $('whoName').textContent = emp.name;
   $('whoAvatar').textContent = String(emp.name || '؟').trim().charAt(0);
@@ -2812,7 +2839,7 @@ $('noteInput').addEventListener('keydown', e => { if (e.key === 'Enter') noteAct
 $('bulSave').onclick = publishBulletin;
 $('bellBtn').onclick = e => { e.stopPropagation(); $('bellPanel').classList.toggle('hidden'); updateBell(); };
 $('bellRead').onclick = () => { const s = getRead(); BELL_ITEMS.forEach(i => s.add(i.key)); localStorage.setItem(readKey(), JSON.stringify([...s].slice(-500))); updateBell(); };
-document.addEventListener('change', e => { const f = e.target.closest('[data-docf]'); if (f && f.files[0]) { if (f.files[0].size > 15 * 1024 * 1024) { toast('حجم الملف أكبر من 15 ميجابايت', 'err'); return; } CF.files[f.dataset.docf] = f.files[0]; renderDocSlots(); if (AUTO_READ[f.dataset.docf]) autoReadDoc(f.dataset.docf); } });
+document.addEventListener('change', e => { const f = e.target.closest('[data-docf]'); if (f && f.files[0]) { if (f.files[0].size > 15 * 1024 * 1024) { toast('حجم الملف أكبر من 15 ميجابايت', 'err'); return; } CF.files[f.dataset.docf] = f.files[0]; renderDocSlots(); if (AUTO_READ[f.dataset.docf] && feat('autoRead')) autoReadDoc(f.dataset.docf); } });
 document.addEventListener('change', e => { const s = e.target.closest('[data-stst]'); if (s) { const [pid, tid] = s.dataset.stst.split('|'); setSupTaskStatus(pid, tid, s.value); } });
 document.addEventListener('click', e => {
   if (!e.target.closest('#bellPanel') && !e.target.closest('#bellBtn')) $('bellPanel').classList.add('hidden');

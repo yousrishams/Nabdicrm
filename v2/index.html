@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=233">
+<link rel="stylesheet" href="./app.css?v=234">
 </head>
 <body>
 
@@ -189,6 +189,11 @@
         <p class="muted small" style="margin-top:0">يتحقق هذا الفحص من أن رمز كل موظف يطابق حسابه الآمن، تمهيدًا لحذف الرموز من قاعدة البيانات وقصر الدخول على الحسابات المسجّلة فقط.</p>
         <div class="frow" style="gap:8px"><button class="btn primary sm" id="lockCheck"><i class="fa-solid fa-magnifying-glass"></i> فحص جاهزية الحسابات</button><button class="btn danger sm hidden" id="lockWipe"><i class="fa-solid fa-eraser"></i> حذف الرموز من قاعدة البيانات</button></div>
         <div id="lockOut"></div>
+      </div>
+      <div class="card">
+        <h3><i class="fa-solid fa-toggle-on"></i> إطلاق الميزات الجديدة للموظفين</h3>
+        <p class="muted small" style="margin-top:0">تظهر الميزات الجديدة للإدارة والمشرفين دائمًا، ولا تظهر للموظفين إلا بعد تفعيلها هنا، كلٌّ على حدة، ويمكن إيقافها في أي وقت دون التأثير على البيانات.</p>
+        <div id="featList"></div>
       </div>
     </section>
     <!-- شغلي النهارده -->
@@ -554,6 +559,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=233"></script>
+<script type="module" src="./app.js?v=234"></script>
 </body>
 </html>
