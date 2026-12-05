@@ -1540,6 +1540,7 @@ function ctStrictClient(k, pool) {
 }
 const CT_FOLDER_DONE = new Set();
 async function ctAutoStage() {
+  return; // أُوقف: المطابقة بالاسم ربطت عقودًا بعملاء خطأ — لا تحديث تلقائي للمراحل أو الملفات
   if (!feat('contract')) return;
   const pool = [...new Map([...(all.clients ? all.clients : new Map()), ...state.clients]).values()].filter(c => !c.deletedAt);
   const target = SI('إرسال العقد');
