@@ -276,7 +276,7 @@ async function renderSupDaily(force) {
     const id = me.id + '_' + d;
     const [ex, auto] = await Promise.all([getDoc(doc(col('supReports'), id)).catch(() => null), supDailyAuto(me, d)]);
     const r = ex && ex.exists() ? ex.data() : {};
-    el.innerHTML = `<h3 style="margin:0"><i class="fa-solid fa-clipboard-list"></i> التقرير اليومي — ${d} ${r.submittedAt ? '<span class="tag" style="background:#dcfce7;color:#166534">تم الإرسال، ويمكن تعديله حتى نهاية اليوم</span>' : ''}</h3>
+    el.innerHTML = `<h3 style="margin:0"><i class="fa-solid fa-clipboard-list"></i> التقرير اليومي — ${d} <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي</span> ${r.submittedAt ? '<span class="tag" style="background:#dcfce7;color:#166534">تم الإرسال، ويمكن تعديله حتى نهاية اليوم</span>' : ''}</h3>
       <div class="small muted">الأرقام التالية مُعدّة تلقائيًا من إجراءات فريقك اليوم وحضورهم:</div>${sdAutoHtml(auto)}
       <label class="small"><b>العقود المتوقفة</b> (اسم العميل، وسبب التوقف، والإجراء المتخذ)</label><textarea id="sdStalled" rows="2" style="width:100%">${esc(r.stalled || '')}</textarea>
       <label class="small"><b>المشكلات</b> (ما يحتاج تدخل الإدارة)</label><textarea id="sdProblems" rows="2" style="width:100%">${esc(r.problems || '')}</textarea>
