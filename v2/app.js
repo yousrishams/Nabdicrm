@@ -879,6 +879,8 @@ const ST_PRIORITY = ['عادية', 'عالية', 'عاجلة'];
 const HS = { 'بانتظار رابط البيانات': 'wait', 'بانتظار الاستلام': 'wait', 'تم إرسال رابط البيانات': 'sent', 'تم الاستلام': 'recv', 'تم الرفع بنجاح': 'done', 'مرتجع لخدمات العملاء': 'ret' };
 const isDoneSt = s => ['مكتمل', 'مكتملة', 'مكتمله', 'تم', 'تم الانجاز', 'تم الرفع بنجاح', 'منتهي'].includes(String(s || '').trim());
 const S = { projects: new Map(), unsub: null, scope: 'active', open: new Set() };
+// الحذف للمدير ولمشرفة الدعم الفني أماني
+const canDeleteFiles = () => isMgr() || (accessOf(state.me) === 'supervisor' && normName(state.me?.name).split(' ')[0] === 'اماني');
 const canManageSupport = () => { const lvl = accessOf(state.me); return lvl === 'manager' || (lvl === 'supervisor' && isSupport(state.me)); };
 const actor = () => state.me?.id === 'manager' ? 'المدير العام' : state.me?.name || '';
 function startSupport() {
@@ -956,7 +958,7 @@ function projHtml(p) {
         ${p.handoffStatus === 'تم الاستلام' && mgr ? `<button class="btn line sm" data-pact="addtask|${esc(p._docId)}"><i class="fa-solid fa-plus"></i> مهمة</button>` : ''}
         ${p.handoffStatus === 'تم الاستلام' && (mgr || normName(p.receivedBy) === normName(me)) ? `<button class="btn ok sm" data-pact="complete|${esc(p._docId)}"><i class="fa-solid fa-circle-check"></i> تم التسليم للعميل</button><button class="btn danger sm" data-pact="return|${esc(p._docId)}"><i class="fa-solid fa-rotate-left"></i> إعادة للمبيعات</button>` : ''}
         ${p.handoffStatus === 'تم الرفع بنجاح' && mgr ? `<button class="btn line sm" data-pact="reopen|${esc(p._docId)}"><i class="fa-solid fa-lock-open"></i> إعادة فتح</button>` : ''}
-        ${mgr && isMgr() ? `<button class="btn danger sm" data-pact="delete|${esc(p._docId)}"><i class="fa-solid fa-trash"></i> حذف الملف</button>` : ''}
+        ${mgr && canDeleteFiles() ? `<button class="btn danger sm" data-pact="delete|${esc(p._docId)}"><i class="fa-solid fa-trash"></i> حذف الملف</button>` : ''}
       </div></div>`;
   }
   return `<div class="proj"><div class="ph" data-ptoggle="${esc(p._docId)}"><div><h4>${esc(p.clientName || 'عميل')} <span class="hs ${cls}">${esc(p.handoffStatus || '—')}</span>${late ? ` <span class="hs ret">${late} متأخرة</span>` : ''}</h4>
@@ -1000,7 +1002,7 @@ async function projAction(kind, id) {
     } else if (kind === 'reopen') {
       await mutateProject(id, p => { p.handoffStatus = 'تم الاستلام'; p.completedAt = ''; p.completedBy = ''; });
     } else if (kind === 'delete') {
-      if (!isMgr()) throw new Error('الحذف للمدير فقط');
+      if (!canDeleteFiles()) throw new Error('غير مصرّح بالحذف');
       const pr = S.projects.get(id); if (!confirm(`هل تريد حذف ملف «${pr?.clientName || ''}» من قائمة الدعم الفني؟ يمكن استرجاعه من الإدارة التقنية عند الحاجة.`)) return;
       await mutateProject(id, p => { p.deletedAt = now; p.deletedBy = me; });
       toast('✓ تم حذف الملف', 'ok');
@@ -1270,7 +1272,7 @@ function openFolder(id) {
   $('fdAgentList').innerHTML = state.employees.map(e => `<option value="${esc(e.name)}">`).join('');
   const link = /^https?:\/\//i.test(f?.file || '') ? ` · <a href="${esc(f.file)}" target="_blank" rel="noopener"><i class="fa-brands fa-google-drive"></i> فتح الملف</a>` : '';
   $('fdMeta').innerHTML = f ? `${f.updatedBy ? `آخر تعديل بواسطة ${esc(f.updatedBy)}` : ''}${f.updatedAt ? ` في ${esc(new Date(f.updatedAt).toLocaleString('ar-EG'))}` : ''}${link}` : '';
-  $('fdDel').classList.toggle('hidden', !f || !isMgr());
+  $('fdDel').classList.toggle('hidden', !f || !canDeleteFiles());
   $('fdRemind').classList.toggle('hidden', !f || !canEditFolders() || !(fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient)));
   $('fdSave').classList.toggle('hidden', ro && !fdCanDocs(f));
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
@@ -1305,7 +1307,7 @@ async function saveFolder() {
   } catch (e) { msg.textContent = /permission/i.test(e.message) ? 'لا توجد صلاحية للحفظ، يرجى التواصل مع المدير' : e.message; } finally { $('fdSave').disabled = false; }
 }
 async function deleteFolder() {
-  const f = FD.cur && FD.map.get(FD.cur); if (!f || !isMgr()) return;
+  const f = FD.cur && FD.map.get(FD.cur); if (!f || !canDeleteFiles()) return;
   if (!confirm(`هل تريد حذف ملف «${f.clientName}»؟`)) return;
   try { await withTimeout(setDoc(doc(col('clientFolders'), f._docId), { deletedAt: Date.now(), deletedBy: actor() }, { merge: true }), 12000, 'تأخر الحذف'); f.deletedAt = Date.now(); $('fdModal').classList.add('hidden'); toast('✓ تم حذف الملف', 'ok'); renderFolders(); }
   catch (e) { toast(e.message, 'err'); }
