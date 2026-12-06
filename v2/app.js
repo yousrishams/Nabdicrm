@@ -1498,7 +1498,7 @@ function meetOf(c) {
   if (!MT.loaded) return { meetings: [], briefs: [] };
   const ph = digits(c.phone).slice(-9), names = [c.name, c.contractTradeName].filter(Boolean);
   const meetings = MT.meetings.filter(m => (ph.length === 9 && m.phone === ph) || names.some(n => nmExact(n, m.org)));
-  const briefs = MT.briefs.filter(b => names.some(n => nmExact(n, b.client)));
+  const briefs = MT.briefs.filter(b => names.some(n => nmExact(n, b.client)) || meetings.some(m => briefOfMeeting(b, m)));
   return { meetings, briefs };
 }
 function meetClientOf(m, clients) { const ph = m.phone; return clients.find(c => (ph && ph.length === 9 && digits(c.phone).slice(-9) === ph) || nmExact(c.name, m.org) || nmExact(c.contractTradeName, m.org)); }
@@ -1510,7 +1510,9 @@ function arTimeMin(t) {
   return h * 60 + mi;
 }
 // الاجتماع انتهى: موعده اليوم ومرّ وقت بدايته + مدته (أو ساعة إن لم تُحدد)
+function briefOfMeeting(b, m) { const o = normName(m.org); return b.date === m.date && !!o && (nmExact(b.client, m.org) || (o.length > 4 && normName(b.title).includes(o))); }
 function meetEnded(m) {
+  if (MT.briefs.some(b => briefOfMeeting(b, m))) return true;
   const today = cairoDate(); if (m.date < today) return true; if (m.date > today) return false;
   const st = arTimeMin(m.timeEg); if (st == null) return false;
   const now = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: 'numeric', hour12: false }).format(new Date())) * 60 + new Date().getMinutes();
