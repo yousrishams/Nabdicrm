@@ -241,7 +241,10 @@ function renderToday() {
 }
 // ===== التقرير اليومي للمشرف (تجريبي) =====
 const SD = { busy: false, date: '', auto: null, list: null };
-function supTeamOf(sup) { return state.employees.filter(e => !e.deletedAt && e.id !== sup.id && accessOf(e) === 'employee' && e.department === sup.department); }
+// أقسام المشرف: القسم الأساسي + قسم إضافي اختياري (مشرف على قسمين)
+const supDepts = e => [e?.department, e?.extraDept].filter(Boolean);
+const inMyDepts = (x, me) => supDepts(me).includes(x.department);
+function supTeamOf(sup) { return state.employees.filter(e => !e.deletedAt && e.id !== sup.id && accessOf(e) === 'employee' && inMyDepts(e, sup)); }
 async function supDailyAuto(sup, d) {
   const [ts, at] = await Promise.all([getDocs(query(col('tasks'), where('date', '==', d))), getDocs(query(col('attendance'), where('date', '==', d)))]);
   const team = supTeamOf(sup), ids = new Set(team.map(e => e.id)), names = new Set(team.map(e => normName(e.name)));
@@ -597,7 +600,7 @@ let teamUnsubs = [];
 function teamEmployees() {
   const me = state.me, lvl = accessOf(me);
   const dept = $('teamDept').value;
-  return state.employees.filter(e => accessOf(e) !== 'manager' && (lvl === 'manager' ? (!dept || e.department === dept) : e.department === me.department));
+  return state.employees.filter(e => accessOf(e) !== 'manager' && (lvl === 'manager' ? (!dept || e.department === dept) : inMyDepts(e, me)));
 }
 function startTeam() {
   teamUnsubs.forEach(u => u()); teamUnsubs = [];
@@ -716,7 +719,7 @@ const CAT = { call: 'مكالمة هاتفية', na: 'مكالمة لم يتم �
 function dashEmployees(dept = $('dashDept').value) {
   const lvl = accessOf(state.me);
   if (lvl === 'employee') return [state.me];
-  return state.employees.filter(e => accessOf(e) !== 'manager' && (lvl === 'manager' ? (!dept || e.department === dept) : e.department === state.me.department));
+  return state.employees.filter(e => accessOf(e) !== 'manager' && (lvl === 'manager' ? (!dept || e.department === dept) : inMyDepts(e, state.me)));
 }
 async function loadPack(from, to) {
   const key = from + '_' + to;
@@ -1972,7 +1975,7 @@ async function runReport() {
   try {
     let html = '';
     if (type.id === 'kpi') {
-      if (isSup() && deptKey(state.me) !== 'خدمات العملاء') throw new Error('تقييم الأداء متاح لمشرفي خدمات العملاء والإدارة فقط');
+      if (isSup() && !supIsCS(state.me)) throw new Error('تقييم الأداء متاح لمشرفي خدمات العملاء والإدارة فقط');
       $('kpiMonth').value = from.slice(0, 7); await loadKpi();
       if (!KP.last) throw new Error('تعذّر حساب التقييم');
       if (empId) { if (!KP.last.rows.some(r => r.e.id === empId)) throw new Error('هذا الموظف ليس ضمن فريق خدمة العملاء المشمول بالتقييم'); kpiEmpDetail(empId); } else kpiReport();
@@ -2579,7 +2582,7 @@ function openEmp(e = null) {
   EM = e;
   $('emTitle').textContent = e ? `تعديل: ${e.name}` : 'إضافة موظف';
   $('emName').value = e?.name || ''; $('emDept').value = deptOf(e) === 'الدعم الفني' ? 'الدعم الفني' : (String(e?.department || '').includes('إدارة') ? 'الإدارة' : 'خدمات العملاء');
-  $('emLevel').value = e ? accessOf(e) : 'employee'; $('emShift').value = e?.shift === 'شفت مسائي' ? 'شفت مسائي' : 'شفت صباحي';
+  $('emDept2').value = e?.extraDept || ''; $('emLevel').value = e ? accessOf(e) : 'employee'; $('emShift').value = e?.shift === 'شفت مسائي' ? 'شفت مسائي' : 'شفت صباحي';
   $('emPin').value = ''; $('emPinWrap').classList.toggle('hidden', !!e); $('emMsg').textContent = '';
   $('empModal').classList.remove('hidden');
 }
@@ -2590,7 +2593,7 @@ async function saveEmp() {
   if (!EM && !/^\d{6,12}$/.test(pin)) { msg.textContent = 'رمز الدخول يجب أن يتكون من 6 أرقام على الأقل'; return; }
   if (!EM && state.employees.some(x => normName(x.name) === normName(name))) { msg.textContent = 'يوجد موظف مسجّل بنفس الاسم'; return; }
   const level = $('emLevel').value;
-  const data = EM ? { ...EM, name, shift: $('emShift').value, department: level === 'manager' ? 'الإدارة' : $('emDept').value, accessLevel: level, updatedAt: Date.now() } : { id: 'emp_' + Date.now(), name, shift: $('emShift').value, department: level === 'manager' ? 'الإدارة' : $('emDept').value, accessLevel: level, pin, createdAt: Date.now(), updatedAt: Date.now() };
+  const data = EM ? { ...EM, name, shift: $('emShift').value, department: level === 'manager' ? 'الإدارة' : $('emDept').value, extraDept: (level === 'supervisor' && $('emDept2').value && $('emDept2').value !== $('emDept').value) ? $('emDept2').value : '', accessLevel: level, updatedAt: Date.now() } : { id: 'emp_' + Date.now(), name, shift: $('emShift').value, department: level === 'manager' ? 'الإدارة' : $('emDept').value, accessLevel: level, pin, createdAt: Date.now(), updatedAt: Date.now() };
   delete data._docId; delete data._syncAt;
   $('emSave').disabled = true;
   try {
@@ -2660,6 +2663,7 @@ function itScopeEmployees() {
   return state.employees.filter(e => !e.deletedAt && e.id !== me.id && deptOf(e) === deptOf(me) && accessOf(e) !== 'manager');
 }
 const DEPTS = ['خدمات العملاء', 'الدعم الفني', 'الإدارة'];
+const supIsCS = e => deptKey(e) === 'خدمات العملاء' || deptKey({ department: e?.extraDept }) === 'خدمات العملاء' && !!e?.extraDept;
 const deptKey = e => { const d = deptOf(e) || e.department || ''; return d.includes('الدعم') ? 'الدعم الفني' : (d.includes('إدارة') || accessOf(e) === 'manager') ? 'الإدارة' : 'خدمات العملاء'; };
 function renderPick(sel) {
   const emps = itScopeEmployees(), one = !!IT.editing;
@@ -3100,7 +3104,7 @@ const MEDAL = ['🥇', '🥈', '🥉'];
 const monthName = m => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + '-15T12:00:00Z'));
 function supKpiHtml(L) {
   if (!supFeat('targets') || !KP.ctx) return '';
-  const sups = state.employees.filter(e => !e.deletedAt && deptKey(e) === 'خدمات العملاء' && accessOf(e) === 'supervisor' && (isMgr() || e.id === state.me.id));
+  const sups = state.employees.filter(e => !e.deletedAt && supIsCS(e) && accessOf(e) === 'supervisor' && (isMgr() || e.id === state.me.id));
   if (!sups.length) return '<div class="small muted">لا يوجد مشرفون في قسم خدمات العملاء.</div>';
   const S = computeKpi({ ...KP.ctx, emps: sups }), keys = KPI_DEF.filter(d => d.t);
   const team = L.rows.filter(r => accessOf(r.e) === 'employee'), n = team.length;
@@ -3183,7 +3187,7 @@ function startApp(emp) {
   if (lvl !== 'employee') {
     $('teamTabBtn').classList.remove('hidden');
     document.querySelectorAll('.mgrsup,.mgrsec').forEach(b => b.classList.remove('hidden'));
-    if (lvl === 'supervisor' && deptKey(emp) !== 'خدمات العملاء') document.querySelector('[data-tab="kpi"]').classList.add('hidden');
+    if (lvl === 'supervisor' && !supIsCS(emp)) document.querySelector('[data-tab="kpi"]').classList.add('hidden');
     document.querySelector('.agentrep').classList.add('hidden');
     if (lvl === 'manager' || isSupport(emp)) { document.querySelector('.supnav').classList.remove('hidden'); startSupport(); }
     setupDash();
@@ -3194,7 +3198,7 @@ function startApp(emp) {
     $('teamDept').innerHTML = lvl === 'manager' ? '<option value="">جميع الأقسام</option>' + depts.map(d => `<option>${esc(d)}</option>`).join('') : `<option>${esc(emp.department || '')}</option>`;
     $('teamDate').value = cairoDate();
     $('allLogDate').value = cairoDate();
-    $('allLogEmp').innerHTML = '<option value="">جميع الموظفين</option>' + state.employees.filter(e => lvl === 'manager' || e.department === emp.department).map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
+    $('allLogEmp').innerHTML = '<option value="">جميع الموظفين</option>' + state.employees.filter(e => lvl === 'manager' || inMyDepts(e, emp)).map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
     if (lvl === 'manager') document.querySelectorAll('.tab.mgr').forEach(b => b.classList.remove('hidden'));
   }
   if (emp.id === 'manager') {
@@ -3223,7 +3227,7 @@ function setTab(tab) {
   if (tab === 'allclients') loadAllClients();
   if (tab === 'dash') loadDash();
   if (tab === 'reports' && !window._keepRep) { $('repOut').classList.add('hidden'); document.querySelector('.repbuilder').classList.remove('hidden'); }
-  if (tab === 'kpi' && isSup() && deptKey(state.me) !== 'خدمات العملاء') { setTab('dash'); return; }
+  if (tab === 'kpi' && isSup() && !supIsCS(state.me)) { setTab('dash'); return; }
   if (tab === 'kpi') { if (!$('kpiMonth').value) $('kpiMonth').value = cairoDate().slice(0, 7); loadKpi(); }
   if (tab === 'accounts') loadAccounts();
   if (tab === 'itasks') { startItasks(); renderItasks(); }
