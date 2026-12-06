@@ -236,7 +236,59 @@ function renderToday() {
   fill('listNoAnswer', 'cNoAnswer', noAns, t => `· آخر محاولة ${esc(t.date || '')}`);
   renderMyItasks(); updateBell(); renderActionCenter(); loadFinanceAll(); loadMeetings(); loadContracts();
   renderAssistant({ late, due, noAns });
+  renderSupDaily();
   fill('listNext', 'cNext', next, t => `· ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}`);
+}
+// ===== التقرير اليومي للمشرف (تجريبي) =====
+const SD = { busy: false, date: '', auto: null, list: null };
+function supTeamOf(sup) { return state.employees.filter(e => !e.deletedAt && e.id !== sup.id && accessOf(e) === 'employee' && e.department === sup.department); }
+async function supDailyAuto(sup, d) {
+  const [ts, at] = await Promise.all([getDocs(query(col('tasks'), where('date', '==', d))), getDocs(query(col('attendance'), where('date', '==', d)))]);
+  const team = supTeamOf(sup), ids = new Set(team.map(e => e.id)), names = new Set(team.map(e => normName(e.name)));
+  const tasks = []; ts.forEach(x => { const t = x.data(); if (!t.deletedAt && t.taskType !== 'internal' && (ids.has(t.agentId) || names.has(normName(t.agent)))) tasks.push(t); });
+  const present = new Set(); at.forEach(x => { const r = x.data(); if (r.checkInAt && (ids.has(r.employeeId) || names.has(normName(r.employeeName)))) present.add(r.employeeId || normName(r.employeeName)); });
+  const c = k => tasks.filter(t => normStage(t.category) === k).length;
+  const absent = team.filter(e => !present.has(e.id) && !present.has(normName(e.name))).map(e => e.name);
+  return { team: team.length, present: team.length - absent.length, absent, actions: tasks.length, calls: c('مكالمة هاتفية'), na: c('مكالمة لم يتم الرد عليها'), interested: c('عميل مهتم'), meetings: c('عقد اجتماع'), sent: c('إرسال العقد'), signed: c('توقيع العقد') };
+}
+const sdAutoHtml = a => a ? `<div class="rkpis" style="margin:8px 0">${[['الحضور', `${a.present} من ${a.team}`], ['الإجراءات', a.actions], ['مكالمات تم الرد', a.calls], ['لم يتم الرد', a.na], ['عملاء مهتمون', a.interested], ['اجتماعات منعقدة', a.meetings], ['عقود مرسلة', a.sent], ['عقود موقّعة', a.signed]].map(([l, v]) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`).join('')}</div>${a.absent?.length ? `<div class="small"><b>الغائبون:</b> ${esc(a.absent.join('، '))}</div>` : ''}` : '';
+async function renderSupDaily(force) {
+  const el = $('supDaily'); if (!el) return;
+  if (!supFeat('daily')) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  const me = state.me, d = cairoDate(), mgr = isMgr();
+  // لا يُعاد الرسم مع كل تحديث للبيانات حتى لا يُمسح ما يكتبه المشرف
+  if (!force && SD.date === d + '|' + me.id && el.innerHTML) return;
+  if (SD.busy) return; SD.busy = true; SD.date = d + '|' + me.id;
+  try {
+    if (mgr) {
+      const sups = state.employees.filter(e => !e.deletedAt && accessOf(e) === 'supervisor');
+      const day = $('sdDate')?.value || d;
+      const sn = await getDocs(query(col('supReports'), where('date', '==', day))); const reps = new Map(); sn.forEach(x => reps.set(x.data().supId, x.data()));
+      el.innerHTML = `<div class="frow" style="justify-content:space-between;align-items:center"><h3 style="margin:0"><i class="fa-solid fa-clipboard-list"></i> التقارير اليومية للمشرفين <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي</span></h3><input type="date" id="sdDate" value="${day}"></div>
+        ${sups.map(e => { const r = reps.get(e.id); return `<div class="item" style="margin-top:8px"><div class="t">${esc(e.name)} ${r ? `<span class="tag" style="background:#dcfce7;color:#166534">رُفع ${new Date(r.submittedAt).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' })}</span>` : `<span class="tag" style="background:${day < d ? '#fee2e2;color:#991b1b">لم يُرفع' : '#f1f5f9;color:#64748b">لم يُرفع بعد'}</span>`}</div>${r ? `${sdAutoHtml(r.auto)}${r.stalled ? `<div class="small"><b>العقود المتوقفة:</b> ${esc(r.stalled)}</div>` : ''}${r.problems ? `<div class="small"><b>المشكلات:</b> ${esc(r.problems)}</div>` : ''}${r.plan ? `<div class="small"><b>خطة الغد:</b> ${esc(r.plan)}</div>` : ''}` : ''}</div>`; }).join('') || '<div class="small muted">لا يوجد مشرفون.</div>'}
+        <div class="small muted" style="margin-top:8px">هذه القائمة تظهر لك فقط. التقرير الذي يكتبه المشرف يظهر له في صفحة اليوم بعد تفعيل الأداة له.</div>`;
+      $('sdDate').onchange = () => renderSupDaily(true);
+      return;
+    }
+    const id = me.id + '_' + d;
+    const [ex, auto] = await Promise.all([getDoc(doc(col('supReports'), id)).catch(() => null), supDailyAuto(me, d)]);
+    const r = ex && ex.exists() ? ex.data() : {};
+    el.innerHTML = `<h3 style="margin:0"><i class="fa-solid fa-clipboard-list"></i> التقرير اليومي — ${d} ${r.submittedAt ? '<span class="tag" style="background:#dcfce7;color:#166534">تم الإرسال، ويمكن تعديله حتى نهاية اليوم</span>' : ''}</h3>
+      <div class="small muted">الأرقام التالية مُعدّة تلقائيًا من إجراءات فريقك اليوم وحضورهم:</div>${sdAutoHtml(auto)}
+      <label class="small"><b>العقود المتوقفة</b> (اسم العميل، وسبب التوقف، والإجراء المتخذ)</label><textarea id="sdStalled" rows="2" style="width:100%">${esc(r.stalled || '')}</textarea>
+      <label class="small"><b>المشكلات</b> (ما يحتاج تدخل الإدارة)</label><textarea id="sdProblems" rows="2" style="width:100%">${esc(r.problems || '')}</textarea>
+      <label class="small"><b>خطة الغد</b> (اجتماعات الغد، والعملاء ذوو الأولوية)</label><textarea id="sdPlan" rows="2" style="width:100%">${esc(r.plan || '')}</textarea>
+      <button class="btn primary" id="sdSend" style="margin-top:8px"><i class="fa-solid fa-paper-plane"></i> ${r.submittedAt ? 'تحديث التقرير' : 'إرسال التقرير للإدارة'}</button>`;
+    $('sdSend').onclick = async () => {
+      try {
+        const a2 = await supDailyAuto(me, d);
+        await setDoc(doc(col('supReports'), id), { id, date: d, supId: me.id, supName: me.name, dept: me.department || '', auto: a2, stalled: $('sdStalled').value.trim(), problems: $('sdProblems').value.trim(), plan: $('sdPlan').value.trim(), submittedAt: Date.now() }, { merge: true });
+        toast('✓ تم إرسال التقرير اليومي للإدارة', 'ok'); SD.busy = false; renderSupDaily(true);
+      } catch (e) { toast('تعذّر الإرسال: ' + e.message, 'err'); }
+    };
+  } catch (e) { el.innerHTML = '<div class="small muted">تعذّر تحميل التقرير اليومي: ' + esc(e.message) + '</div>'; }
+  finally { SD.busy = false; }
 }
 // ===== المساعد اليومي =====
 const DA = { last: null };
@@ -280,6 +332,13 @@ const FEAT_LIST = [
   ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
 ];
 const FEAT = {};
+// أدوات المشرفين: تظهر للمدير دائمًا، وللمشرفين فقط بعد تفعيلها
+const SUP_LIST = [
+  ['targets', 'مستهدفات المشرف', 'في صفحة تقييم الأداء: مستهدف المشرف الشخصي (نصف مستهدف الموظف) ومستهدف الفريق كاملًا'],
+  ['live', 'متابعة المكالمات لحظيًا', 'في لوحة الفريق: مكالمات كل موظف اليوم مقابل المطلوب يوميًا، بالألوان'],
+  ['daily', 'التقرير اليومي للمشرف', 'في صفحة اليوم: تقرير يُجهَّز تلقائيًا، يضيف إليه المشرف المشكلات وخطة الغد ويرسله للإدارة'],
+];
+function supFeat(k) { return !!state.me && (accessOf(state.me) === 'manager' || (accessOf(state.me) === 'supervisor' && FEAT['sup_' + k] === true)); }
 function feat(k) { return !state.me || accessOf(state.me) !== 'employee' || FEAT[k] === true; }
 async function loadFeatures() {
   try { const s = await getDoc(doc(col('settings'), 'features')); Object.assign(FEAT, s.exists() ? (s.data().flags || {}) : {}); } catch (e) {}
@@ -290,7 +349,8 @@ function applyFeatures() {
   if (feat('actionCenter')) renderActionCenter();
   const box = $('featList'); if (!box) return;
   const sw = on => `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${on ? 'background:#dcfce7;color:#166534' : 'background:#f1f5f9;color:#64748b'}">${on ? '✓ ظاهرة للموظفين' : 'مخفية عن الموظفين'}</span>`;
-  box.innerHTML = `<table class="tbl" style="width:100%"><tr><th style="text-align:right">الميزة</th><th style="text-align:right">ماذا تفعل</th><th>الإدارة والمشرفون</th><th>الموظفون</th></tr>${FEAT_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> ${sw(FEAT[k])}</label></td></tr>`).join('')}</table>`;
+  const supTbl = `<h4 style="margin:16px 0 6px">أدوات المشرفين <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي</span></h4><div class="small muted" style="margin-bottom:6px">تظهر لك دائمًا للتجربة، ولا تظهر للمشرفين إلا بعد وضع علامة ✓.</div><table class="tbl" style="width:100%"><tr><th style="text-align:right">الأداة</th><th style="text-align:right">ماذا تفعل</th><th>المدير</th><th>المشرفون</th></tr>${SUP_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="sup_${k}" ${FEAT['sup_' + k] ? 'checked' : ''}> <span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${FEAT['sup_' + k] ? 'background:#dcfce7;color:#166534">✓ ظاهرة للمشرفين' : 'background:#f1f5f9;color:#64748b">مخفية عن المشرفين'}</span></label></td></tr>`).join('')}</table>`;
+  box.innerHTML = `<table class="tbl" style="width:100%"><tr><th style="text-align:right">الميزة</th><th style="text-align:right">ماذا تفعل</th><th>الإدارة والمشرفون</th><th>الموظفون</th></tr>${FEAT_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> ${sw(FEAT[k])}</label></td></tr>`).join('')}</table>` + supTbl;
 }
 document.addEventListener('change', async e => {
   const c = e.target.closest('[data-feat]'); if (!c) return;
@@ -545,7 +605,14 @@ function startTeam() {
   teamUnsubs.push(onSnapshot(query(col('tasks'), where('date', '==', d)), snap => { data.tasks.clear(); snap.forEach(x => { const t = x.data(); if (!t.deletedAt) data.tasks.set(x.id, t); }); draw(); }, err => { $('teamNote').textContent = 'تعذّر التحميل: ' + err.message; }));
   teamUnsubs.push(onSnapshot(query(col('attendance'), where('date', '==', d)), snap => { data.att.clear(); snap.forEach(x => data.att.set(x.id, x.data())); draw(); }, () => {}));
 }
+function dailyCallTarget(e) {
+  const m = cairoDate().slice(0, 7), from = m + '-01', last = addDays(addDays(from, 32).slice(0, 8) + '01', -1);
+  const wd = workDays(from, last) || 25;
+  return Math.round((+KP.targets.calls || 600) / wd * (accessOf(e) === 'supervisor' ? 0.5 : 1));
+}
 function renderTeam(data, d) {
+  const live = supFeat('live');
+  if (live && !KP._tLoaded) { KP._tLoaded = true; loadKpiSettings(cairoDate().slice(0, 7)).then(() => renderTeam(data, d)); }
   const emps = teamEmployees();
   const tasks = [...data.tasks.values()].filter(t => t.taskType !== 'internal' && t.category !== 'مهمة داخلية');
   const mine = e => tasks.filter(t => (t.agentId && t.agentId === e.id) || normName(t.agent) === normName(e.name));
@@ -557,9 +624,10 @@ function renderTeam(data, d) {
   }).sort((x, y) => y.ts.length - x.ts.length);
   const tot = k => rows.reduce((s, r) => s + (typeof r[k] === 'number' ? r[k] : r[k].length), 0);
   $('teamNote').textContent = `تاريخ ${d} — ${rows.length} موظف — ${tot('ts')} إجراء`;
-  $('teamTable').innerHTML = '<tr><th>الموظف</th><th>الحضور</th><th>ساعات العمل</th><th>الإجراءات</th><th>تم الرد</th><th>لم يتم الرد</th><th>واتساب</th><th>مهتمون</th><th>اجتماعات</th><th>عقود</th></tr>' +
-    rows.map(r => `<tr data-emp="${esc(r.e.id)}" style="cursor:pointer"><td><b>${esc(r.e.name)}</b><div class="small muted">${esc(r.e.department || '')} · ${esc(r.e.shift || '')}</div></td><td><span class="st ${r.st}">${ATT_LABEL[r.st]}</span></td><td>${dur(r.m.work)}${r.m.extra ? ` <span class="amber small">+${dur(r.m.extra)}</span>` : ''}</td><td><b>${r.ts.length}</b></td><td>${r.calls}</td><td>${r.na}</td><td>${r.wa}</td><td>${r.interested}</td><td>${r.meet}</td><td>${r.contract}</td></tr>`).join('') +
-    `<tr><th>الإجمالي</th><th></th><th></th><th>${tot('ts')}</th><th>${tot('calls')}</th><th>${tot('na')}</th><th>${tot('wa')}</th><th>${tot('interested')}</th><th>${tot('meet')}</th><th>${tot('contract')}</th></tr>`;
+  const liveCell = r => { if (!live || deptKey(r.e) !== 'خدمات العملاء') return '<td>—</td>'; const n = r.calls + (KP.callsBasis === 'answered' ? 0 : r.na), tg = dailyCallTarget(r.e), p = tg ? n / tg : 0, c = p >= 1 ? '#16a34a' : p >= 0.5 ? '#d97706' : '#dc2626'; return `<td><b style="color:${c}">${n} / ${tg}</b><div style="height:5px;background:#eee;border-radius:3px;margin-top:3px"><div style="height:5px;width:${Math.min(100, Math.round(p * 100))}%;background:${c};border-radius:3px"></div></div></td>`; };
+  $('teamTable').innerHTML = `<tr><th>الموظف</th><th>الحضور</th><th>ساعات العمل</th>${live ? '<th>المكالمات / الهدف اليومي</th>' : ''}<th>الإجراءات</th><th>تم الرد</th><th>لم يتم الرد</th><th>واتساب</th><th>مهتمون</th><th>اجتماعات</th><th>عقود</th></tr>` +
+    rows.map(r => `<tr data-emp="${esc(r.e.id)}" style="cursor:pointer"><td><b>${esc(r.e.name)}</b><div class="small muted">${esc(r.e.department || '')} · ${esc(r.e.shift || '')}</div></td><td><span class="st ${r.st}">${ATT_LABEL[r.st]}</span></td><td>${dur(r.m.work)}${r.m.extra ? ` <span class="amber small">+${dur(r.m.extra)}</span>` : ''}</td>${live ? liveCell(r) : ''}<td><b>${r.ts.length}</b></td><td>${r.calls}</td><td>${r.na}</td><td>${r.wa}</td><td>${r.interested}</td><td>${r.meet}</td><td>${r.contract}</td></tr>`).join('') +
+    `<tr><th>الإجمالي</th><th></th><th></th>${live ? '<th></th>' : ''}<th>${tot('ts')}</th><th>${tot('calls')}</th><th>${tot('na')}</th><th>${tot('wa')}</th><th>${tot('interested')}</th><th>${tot('meet')}</th><th>${tot('contract')}</th></tr>`;
 }
 
 
@@ -2978,12 +3046,12 @@ async function loadKpi() {
     startItasks();
     if (run !== KP.busy) return;
     const fus = []; fu?.forEach(d => { const t = d.data(); if (!t.deletedAt && t.taskType !== 'internal') fus.push(t); });
-    KP.last = computeKpi({ m, from, to, last, pack, fus });
+    KP.last = computeKpi({ m, from, to, last, pack, fus }); KP.ctx = { m, from, to, last, pack, fus };
     renderKpi();
   } catch (e) { $('kpiNote').textContent = 'تعذّر حساب التقييم: ' + e.message; }
 }
-function computeKpi({ m, from, to, last, pack, fus }) {
-  const match = empMatcher(), emps = kpiEmps();
+function computeKpi({ m, from, to, last, pack, fus, emps: only }) {
+  const match = empMatcher(), emps = only || kpiEmps();
   const wdAll = workDays(from, last), wdNow = workDays(from, to), factor = wdAll ? wdNow / wdAll : 1;
   const today = cairoDate();
   const uniqDay = (ts, cat) => new Set(ts.filter(t => ccat(t) === cat).map(t => (t.clientId || plain(t.customer)) + '|' + t.date)).size;
@@ -3028,8 +3096,25 @@ function kpiDetailHtml(r, L) {
 }
 const MEDAL = ['🥇', '🥈', '🥉'];
 const monthName = m => new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(m + '-15T12:00:00Z'));
+function supKpiHtml(L) {
+  if (!supFeat('targets') || !KP.ctx) return '';
+  const sups = state.employees.filter(e => !e.deletedAt && deptKey(e) === 'خدمات العملاء' && accessOf(e) === 'supervisor' && (isMgr() || e.id === state.me.id));
+  if (!sups.length) return '<div class="small muted">لا يوجد مشرفون في قسم خدمات العملاء.</div>';
+  const S = computeKpi({ ...KP.ctx, emps: sups }), keys = KPI_DEF.filter(d => d.t);
+  const team = L.rows.filter(r => accessOf(r.e) === 'employee'), n = team.length;
+  const cell = (v, t) => { const p = t ? Math.round(v * 100 / t) : 0, c = p >= 90 ? '#16a34a' : p >= 60 ? '#d97706' : '#dc2626'; return `<td><b>${v}</b> / ${Math.round(t * 10) / 10}<div class="small" style="color:${c};font-weight:700">${p}%</div></td>`; };
+  const tSum = k => team.reduce((a, r) => a + (+r.v[k] || 0), 0), tTgt = k => (+KP.targets[k] || 0) * L.factor * n;
+  return `<table class="tbl" style="width:100%"><tr><th style="text-align:right">المشرف</th>${keys.map(d => `<th>${d.l}<div class="small" style="font-weight:400">شخصي (نصف مستهدف الموظف)</div></th>`).join('')}</tr>${S.rows.map(r => `<tr><td><b>${esc(r.e.name)}</b></td>${keys.map(d => cell(r.v[d.k], (+KP.targets[d.k] || 0) * 0.5 * L.factor)).join('')}</tr>`).join('')}
+  <tr style="background:#f5f3fa"><td><b>الفريق كاملًا</b><div class="small muted">${n} موظف — المستهدف 90% من مجموع مستهدفاتهم</div></td>${keys.map(d => cell(tSum(d.k), tTgt(d.k) * 0.9)).join('')}</tr></table>
+  <div class="small muted" style="margin-top:6px">المحقق محسوب من الإجراءات المسجلة بنفس طريقة تقييم الموظفين، والمستهدف بنسبة أيام العمل المنقضية من الشهر.</div>`;
+}
 function renderKpi() {
   const L = KP.last; if (!L) return;
+  let sc = $('kpiSupCard');
+  if (supFeat('targets')) {
+    if (!sc) { sc = document.createElement('div'); sc.className = 'card'; sc.id = 'kpiSupCard'; $('kpiTable').closest('.card').after(sc); }
+    sc.innerHTML = `<h3><i class="fa-solid fa-user-tie"></i> مستهدفات المشرفين <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي</span></h3><div style="overflow:auto">${supKpiHtml(L)}</div>`;
+  } else if (sc) sc.remove();
   $('kpiNote').textContent = `${monthName(L.m)} — أيام العمل المحتسبة: ${L.wdNow} من ${L.wdAll}${L.factor < 1 ? ' (المستهدف محسوب بنسبة الأيام المنقضية)' : ''}`;
   const top = L.rows.filter(r => r.total > 0).slice(0, 3);
   const pod = i => { const r = top[i]; if (!r) return '<div></div>'; return `<div class="pod p${i + 1}" data-kpiemp="${esc(r.e.id)}"><div class="md">${MEDAL[i]}</div><b>${esc(r.e.name)}</b><div class="sc">${r.total}</div><div class="s">من 100 درجة</div>${i === 0 ? '<span class="crown">الموظف المثالي</span>' : `<div class="s">المركز ${i === 1 ? 'الثاني' : 'الثالث'}</div>`}</div>`; };
