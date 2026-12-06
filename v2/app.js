@@ -291,10 +291,11 @@ async function renderSupDaily(force) {
     const r = ex && ex.exists() ? ex.data() : {};
     el.innerHTML = `<h3 style="margin:0"><i class="fa-solid fa-clipboard-list"></i> التقرير اليومي — ${d} <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي</span> ${r.submittedAt ? '<span class="tag" style="background:#dcfce7;color:#166534">تم الإرسال، ويمكن تعديله حتى نهاية اليوم</span>' : ''}</h3>
       <div class="small muted">الأرقام التالية مُعدّة تلقائيًا من إجراءات فريقك اليوم وحضورهم:</div>${sdAutoHtml(auto)}
-      <label class="small"><b>العقود المتوقفة</b> (اسم العميل، وسبب التوقف، والإجراء المتخذ)</label><textarea id="sdStalled" rows="2" style="width:100%">${esc(r.stalled || '')}</textarea>
-      <label class="small"><b>المشكلات</b> (ما يحتاج تدخل الإدارة)</label><textarea id="sdProblems" rows="2" style="width:100%">${esc(r.problems || '')}</textarea>
-      <label class="small"><b>خطة الغد</b> (اجتماعات الغد، والعملاء ذوو الأولوية)</label><textarea id="sdPlan" rows="2" style="width:100%">${esc(r.plan || '')}</textarea>
+      <label class="small"><b>العقود المتوقفة</b> (اسم العميل، وسبب التوقف، والإجراء المتخذ)</label><textarea id="sdStalled" rows="5" style="width:100%;min-height:120px;resize:vertical;line-height:1.8">${esc(r.stalled || '')}</textarea>
+      <label class="small"><b>المشكلات</b> (ما يحتاج تدخل الإدارة)</label><textarea id="sdProblems" rows="5" style="width:100%;min-height:120px;resize:vertical;line-height:1.8">${esc(r.problems || '')}</textarea>
+      <label class="small"><b>خطة الغد</b> (اجتماعات الغد، والعملاء ذوو الأولوية)</label><textarea id="sdPlan" rows="5" style="width:100%;min-height:120px;resize:vertical;line-height:1.8">${esc(r.plan || '')}</textarea>
       <button class="btn primary" id="sdSend" style="margin-top:8px"><i class="fa-solid fa-paper-plane"></i> ${r.submittedAt ? 'تحديث التقرير' : 'إرسال التقرير للإدارة'}</button>`;
+    ['sdStalled', 'sdProblems', 'sdPlan'].forEach(k => { const t = $(k); const fit = () => { t.style.height = 'auto'; t.style.height = Math.max(120, t.scrollHeight + 4) + 'px'; }; t.addEventListener('input', fit); fit(); });
     $('sdSend').onclick = async () => {
       try {
         const a2 = await supDailyAuto(me, d);
