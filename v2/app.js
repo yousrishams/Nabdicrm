@@ -252,7 +252,7 @@ function renderAssistant(d) {
   const meet = feat('meetings') && MT.loaded ? MT.meetings.filter(m => m.date === today && myMeeting(m) && !/ملغ/.test(m.status || '')).sort((a, b) => String(a.timeEg).localeCompare(String(b.timeEg))) : [];
   const hot = ['عميل مهتم', 'الاتفاق على الاجتماع', 'ما قبل عقد الاجتماع', 'عقد اجتماع', 'الاتفاق على التعاقد', 'ما قبل كتابة العقد'];
   const lbc = latestByClient();
-  const stuck = liveClients().filter(c => hot.includes(normStage(c.stage))).filter(c => {
+  const stuck = liveClients().filter(c => hot.includes(jStage(c))).filter(c => {
     const t = lbc.get('id:' + c.id) || lbc.get('n:' + plain(c.name));
     if (t && t.nextFollowUpDate && t.nextFollowUpDate >= today) return false;
     const last = t ? (t.date || '') : '';
@@ -323,14 +323,17 @@ function renderClients() {
       list = list.filter(c => { const d = last.get(c._docId); return d && d >= from && d <= to; });
     } else list = list.filter(c => { const ts = c.createdAt || c.registeredAt; if (!ts) return false; const d = cairoDate(new Date(ts)); return d >= from && d <= to; });
   }
-  const cnt = new Map(); list.forEach(c => { const s = normStage(c.stage); cnt.set(s, (cnt.get(s) || 0) + 1); });
+  const touched = new Set(); for (const t of liveTasks()) if (t.category !== 'تسجيل جهة جديدة') touched.add(clientKeyOfTask(t));
+  const isNewC = c => !touched.has('id:' + c.id) && !touched.has('id:' + c._docId) && !touched.has('n:' + plain(c.name));
+  const nNew = list.filter(isNewC).length;
+  const cnt = new Map(); list.forEach(c => { const s = jStage(c); cnt.set(s, (cnt.get(s) || 0) + 1); });
   const sel = window._cStage || '';
-  $('clientStageSeg').innerHTML = `<button data-cst="" class="${sel ? '' : 'on'}">الكل (${list.length})</button>` + STAGES.filter(s => cnt.get(s)).map(s => `<button data-cst="${esc(s)}" class="${sel === s ? 'on' : ''}">${esc(s)} (${cnt.get(s)})</button>`).join('');
-  if (sel) list = list.filter(c => normStage(c.stage) === sel);
+  $('clientStageSeg').innerHTML = `<button data-cst="" class="${sel ? '' : 'on'}">الكل (${list.length})</button>` + (nNew ? `<button data-cst="__new" class="${sel === '__new' ? 'on' : ''}" style="border-color:#16a34a;color:#166534">🆕 جهات جديدة لم يُتواصل معها (${nNew})</button>` : '') + STAGES.filter(s => cnt.get(s)).map(s => `<button data-cst="${esc(s)}" class="${sel === s ? 'on' : ''}">${esc(s)} (${cnt.get(s)})</button>`).join('');
+  if (sel === '__new') list = list.filter(isNewC); else if (sel) list = list.filter(c => jStage(c) === sel);
   if (q) list = list.filter(c => plain(c.name).includes(q) || (qd.length >= 3 && digits(c.phone).includes(qd)));
   list.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   $('clientCount').textContent = `${list.length} عميل`;
-  $('clientList').innerHTML = list.length ? list.slice(0, 300).map(c => `<div class="item" data-client="${esc(c._docId)}"><div class="t">${esc(c.name)} <span class="tag">${esc(normStage(c.stage))}</span>${clientFlags(c)}</div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')} · ${esc(c.entityType || '')}</div>${c.statusNote ? `<div class="s">${esc(c.statusNote)}</div>` : ''}</div>`).join('') : '<div class="empty">لا يوجد عملاء</div>';
+  $('clientList').innerHTML = list.length ? list.slice(0, 300).map(c => `<div class="item" data-client="${esc(c._docId)}"><div class="t">${esc(c.name)} <span class="tag">${esc(jStage(c))}</span>${normStage(c.stage) !== jStage(c) ? ` <span class="small muted">· آخر إجراء: ${esc(normStage(c.stage))}</span>` : ''}${clientFlags(c)}</div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')} · ${esc(c.entityType || '')}</div>${c.statusNote ? `<div class="s">${esc(c.statusNote)}</div>` : ''}</div>`).join('') : '<div class="empty">لا يوجد عملاء</div>';
 }
 function renderLog() {
   if (!$('logDate').value) $('logDate').value = cairoDate();
@@ -1436,6 +1439,13 @@ async function finClientBox(c) {
 
 // ================= مركز «مطلوب الآن» — كل ما يحتاج تصرّفًا ظاهر مباشرة =================
 const SI = s => STAGES.indexOf(normStage(s));
+// أعلى مرحلة وصل لها العميل في رحلته (لا تتراجع بإجراء متابعة مثل مكالمة أو واتساب)
+function jStage(c) {
+  const h = (Array.isArray(c.stageHistory) ? c.stageHistory : []).map(x => normStage(typeof x === 'string' ? x : x?.stage));
+  h.push(normStage(c.stage));
+  return h.reduce((a, b) => STAGES.indexOf(b) > STAGES.indexOf(a) ? b : a, h[0] || STAGES[0]);
+}
+const jSI = c => STAGES.indexOf(jStage(c));
 const daysSince = ms => ms ? Math.floor((Date.now() - ms) / 864e5) : null;
 const stageAge = c => { const v = c.stageAt || c.stageUpdatedAt || c.updatedAt || c.createdAt; return daysSince(typeof v === 'number' ? v : Date.parse(v || '') || 0); };
 const hasContractData = c => !!(String(c.contractCrNumber || '').trim() && String(c.contractVatNumber || '').trim());
@@ -1482,21 +1492,22 @@ function loadMeetings(force) {
   })();
   return MT.loading;
 }
+const nmExact = (a, b) => { a = normName(a); b = normName(b); return !!a && !!b && a === b; };
 const nmMatch = (a, b) => { a = normName(a); b = normName(b); return !!a && !!b && (a === b || (Math.min(a.length, b.length) > 4 && (a.includes(b) || b.includes(a)))); };
 function meetOf(c) {
   if (!MT.loaded) return { meetings: [], briefs: [] };
   const ph = digits(c.phone).slice(-9), names = [c.name, c.contractTradeName].filter(Boolean);
-  const meetings = MT.meetings.filter(m => (ph.length === 9 && m.phone === ph) || names.some(n => nmMatch(n, m.org)));
-  const briefs = MT.briefs.filter(b => names.some(n => nmMatch(n, b.client) || (normName(n).length > 4 && normName(b.title).includes(normName(n)))));
+  const meetings = MT.meetings.filter(m => (ph.length === 9 && m.phone === ph) || names.some(n => nmExact(n, m.org)));
+  const briefs = MT.briefs.filter(b => names.some(n => nmExact(n, b.client)));
   return { meetings, briefs };
 }
-function meetClientOf(m, clients) { const ph = m.phone; return clients.find(c => (ph && ph.length === 9 && digits(c.phone).slice(-9) === ph) || nmMatch(c.name, m.org) || nmMatch(c.contractTradeName, m.org)); }
-function myMeeting(m) { if (accessOf(state.me) !== 'employee') return true; const s = normName(m.staff), n = normName(state.me.name); return !!s && (n.startsWith(s) || n.split(' ')[0] === s.split(' ')[0]); }
+function meetClientOf(m, clients) { const ph = m.phone; return clients.find(c => (ph && ph.length === 9 && digits(c.phone).slice(-9) === ph) || nmExact(c.name, m.org) || nmExact(c.contractTradeName, m.org)); }
+function myMeeting(m, team) { if (team && accessOf(state.me) !== 'employee') return true; const s = normName(m.staff), n = normName(state.me.name); return !!s && (n.startsWith(s) || n.split(' ')[0] === s.split(' ')[0]); }
 function meetPanelHtml(clients, showOwner) {
   if (!feat('meetings')) return '';
   if (!MT.loaded) return MT.err ? `<div class="small muted" style="margin-bottom:8px">تعذّر تحميل الاجتماعات: ${esc(MT.err)}</div>` : '';
   const today = cairoDate(), tmr = cairoDate(new Date(Date.now() + 864e5)), old = cairoDate(new Date(Date.now() - 14 * 864e5));
-  const mine = MT.meetings.filter(myMeeting);
+  const mine = MT.meetings.filter(m => myMeeting(m, showOwner));
   const upcoming = mine.filter(m => m.date === today || m.date === tmr).sort((a, b) => (a.date + a.timeEg).localeCompare(b.date + b.timeEg));
   const iMeet = SI('عقد اجتماع');
   const stale = mine.filter(m => m.date < today && m.date >= old && !/ملغ/.test(m.status || '')).map(m => ({ m, c: meetClientOf(m, clients) })).filter(x => x.c && SI(x.c.stage) < iMeet)
@@ -1580,10 +1591,10 @@ function pbSignText(f) {
   const name = String(f.centerName || f.clientName || '').trim();
   return [`السادة/ ${name} المحترمين،`, 'السلام عليكم ورحمة الله وبركاته،', '', 'نود إفادتكم بأن عقد انضمامكم إلى منصة نبضي قد اعتُمد وخُتم من جهتنا، ونأمل التكرم بتوقيعه وإعادة إرساله، إلى جانب المستندات المطلوبة، لنتمكن من تفعيل حسابكم وعرض خدماتكم على المنصة في أقرب وقت.', '', 'ونحن في خدمتكم لأي استفسار.', '', 'مع خالص التحية،', 'فريق منصة نبضي'].join('\n');
 }
-function pipeBoardHtml() {
+function pipeBoardHtml(team) {
   if (!feat('contract') || !state.me) return '';
   if (!FD.map.size) { pbEnsure(); return ''; }
-  const seeAll = accessOf(state.me) !== 'employee';
+  const seeAll = team && accessOf(state.me) !== 'employee';
   const list = fdLive().filter(f => seeAll || fdMine(f));
   if (!list.length) return '';
   const G = [
@@ -1604,8 +1615,8 @@ document.addEventListener('click', e => {
   const w = e.target.closest('[data-fdwa2]'); if (w) { e.stopPropagation(); fdRemind(w.dataset.fdwa2); return; }
   const o = e.target.closest('[data-pbopen]'); if (o && !e.target.closest('a,button')) openFolder(o.dataset.pbopen);
 });
-function contractPanelHtml(clients) {
-  if (!feat('contract') || !state.me || accessOf(state.me) === 'employee' || !CT.loaded) return '';
+function contractPanelHtml(clients, team) {
+  if (!team || !feat('contract') || !state.me || accessOf(state.me) === 'employee' || !CT.loaded) return '';
   const pending = CT.list.filter(k => !ctApproved(k) && !ctRejected(k)), since = cairoDate(new Date(Date.now() - 3 * 864e5));
   const recent = CT.list.filter(k => ctApproved(k) && (k.updated || k.approvedAt || '').slice(0, 10) >= since).slice(-20).reverse();
   const row = (k, done) => { return `<div class="acrow" data-actr="${esc(k.no)}"><div><b>${esc(k.trade || k.name)}</b> <span class="tag">${esc(k.no)}</span><div class="small muted">${esc(k.status)} · ${esc(k.staff)} · ${esc(k.type)} · ${done ? 'اعتُمد ' + esc(k.approvedAt) : 'أُنشئ ' + esc(k.created)}</div></div>${done && k.url ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(k.url)}" onclick="event.stopPropagation()"><i class="fa-solid fa-file-pdf"></i> العقد</a>` : `<a class="btn primary sm" target="_blank" rel="noopener" href="${esc(CONTRACTS_URL)}" onclick="event.stopPropagation()"><i class="fa-solid fa-stamp"></i> مراجعة واعتماد</a>`}</div>`; };
@@ -1655,11 +1666,13 @@ function actionGroups(clients) {
   const iC = SI('الاتفاق على التعاقد'), iSend = SI('إرسال العقد'), iSign = SI('توقيع العقد'), iSup = SI('إرسال البيانات إلى الدعم الفني');
   return [
     { k: 'contract', icon: 'fa-file-signature', c: '#7c3aed', t: 'يحتاج عقد انضمام', d: 'اتُّفق على التعاقد أو اكتملت بيانات العقد، ولم يُرسل العقد بعد',
-      list: live.filter(c => { const i = SI(c.stage); return i >= 0 && i < iSend && (i >= iC || hasContractData(c)); }), btn: 'contract' },
+      list: live.filter(c => { const i = jSI(c); if (!(i >= iC && i < iSend) || c.supportPackage || c.contractNo) return false;
+        if (fdLive().some(f => f.clientId === c.id || normName(f.clientName) === normName(c.name) || normName(f.centerName) === normName(c.name))) return false;
+        return !(CT.loaded && CT.list.some(k => normName(k.name) === normName(c.name) || normName(k.trade) === normName(c.name))); }), btn: 'contract' },
     { k: 'sign', icon: 'fa-pen-nib', c: '#d97706', t: 'بانتظار توقيع العميل', d: 'أُرسل العقد ولم يُوقّع بعد',
-      list: live.filter(c => SI(c.stage) === iSend) },
+      list: live.filter(c => jSI(c) === iSend && !c.supportPackage) },
     { k: 'handoff', icon: 'fa-headset', c: '#0891b2', t: 'وقّع ولم يُحَل إلى الدعم الفني', d: 'العقد موقّع، والمطلوب استكمال البيانات وإحالتها للدعم',
-      list: live.filter(c => { const i = SI(c.stage); if (!(i >= iSign && i < iSup && !c.supportPackage)) return false;
+      list: live.filter(c => { const i = jSI(c); if (!(i >= iSign && i < iSup && !c.supportPackage)) return false;
         const v = c.stageAt || c.stageUpdatedAt || c.updatedAt || c.createdAt, ms = typeof v === 'number' ? v : Date.parse(v || ''); if (!ms || ms < Date.parse(HANDOFF_SINCE + 'T00:00:00+02:00')) return false;
         return !fdLive().some(f => f.clientId === c.id || nmMatch(f.clientName, c.name)); }), btn: 'handoff' },
     { k: 'money', icon: 'fa-sack-dollar', c: '#16a34a', t: 'عملاء لديهم حركة مالية', d: 'عملاء مسجّل لهم حجوزات على نبضي',
@@ -1677,7 +1690,7 @@ function actionCenterHtml(clients, showOwner) {
     return `<div class="acrow" ${g.fin ? `data-afin="${esc(c._docId)}"` : `data-aopen="${esc(c._docId)}"`}><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
   };
   return `<div class="ac-head"><h3><i class="fa-solid fa-bell"></i> مطلوب الآن ${total ? `<span class="pill">${total}</span>` : ''}</h3>${!FIN.loaded && AI_URL && feat('finance') ? '<span class="small muted">جارٍ تحميل الحركة المالية…</span>' : ''}</div>
-  ${contractPanelHtml(clients)}${pipeBoardHtml()}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
+  ${contractPanelHtml(clients, showOwner)}${pipeBoardHtml(showOwner)}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
     <div class="aclist">${g.list.length ? g.list.slice(0, 50).map(c => row(g, c)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
 }
 const AC = { lastClients: null };
@@ -1698,21 +1711,19 @@ async function openFinanceDetails(c) {
 function renderActionCenter() {
   const el = $('actionCenter'); if (!el) return;
   if (!feat('actionCenter')) { el.classList.add('hidden'); el.innerHTML = ''; return; }
-  if (accessOf(state.me) === 'supervisor') {
-    if (!all.loaded && !all.clients.size) { el.innerHTML = '<div class="small muted">جارٍ تحميل عملاء الفريق…</div>'; loadAllClientsQuiet(); return; }
-    el.innerHTML = actionCenterHtml([...all.clients.values()], true); return;
-  }
   el.innerHTML = actionCenterHtml(liveClients(), false);
 }
 function renderMgrActionCenter() {
   const el = $('mgrActionCenter'); if (!el) return;
+  if (!state.me || accessOf(state.me) === 'employee') { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.classList.remove('hidden');
   if (!all.loaded && !all.clients.size) { el.innerHTML = '<div class="small muted">جارٍ تحميل العملاء…</div>'; loadAllClientsQuiet(); return; }
   el.innerHTML = actionCenterHtml([...all.clients.values()], true);
 }
 async function loadAllClientsQuiet() {
   if (AC.loadingAll) return; AC.loadingAll = true;
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) {}
-  AC.loadingAll = false; renderMgrActionCenter(); if (accessOf(state.me) === 'supervisor') renderActionCenter();
+  AC.loadingAll = false; renderMgrActionCenter();
 }
 function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
 function findAnyClient(id) { return state.clients.get(id) || all.clients.get(id); }
