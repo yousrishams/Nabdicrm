@@ -956,6 +956,7 @@ function projHtml(p) {
         ${p.handoffStatus === 'تم الاستلام' && mgr ? `<button class="btn line sm" data-pact="addtask|${esc(p._docId)}"><i class="fa-solid fa-plus"></i> مهمة</button>` : ''}
         ${p.handoffStatus === 'تم الاستلام' && (mgr || normName(p.receivedBy) === normName(me)) ? `<button class="btn ok sm" data-pact="complete|${esc(p._docId)}"><i class="fa-solid fa-circle-check"></i> تم التسليم للعميل</button><button class="btn danger sm" data-pact="return|${esc(p._docId)}"><i class="fa-solid fa-rotate-left"></i> إعادة للمبيعات</button>` : ''}
         ${p.handoffStatus === 'تم الرفع بنجاح' && mgr ? `<button class="btn line sm" data-pact="reopen|${esc(p._docId)}"><i class="fa-solid fa-lock-open"></i> إعادة فتح</button>` : ''}
+        ${mgr && isMgr() ? `<button class="btn danger sm" data-pact="delete|${esc(p._docId)}"><i class="fa-solid fa-trash"></i> حذف الملف</button>` : ''}
       </div></div>`;
   }
   return `<div class="proj"><div class="ph" data-ptoggle="${esc(p._docId)}"><div><h4>${esc(p.clientName || 'عميل')} <span class="hs ${cls}">${esc(p.handoffStatus || '—')}</span>${late ? ` <span class="hs ret">${late} متأخرة</span>` : ''}</h4>
@@ -998,6 +999,11 @@ async function projAction(kind, id) {
       toast('✓ تم إغلاق الملف ونقله إلى المكتملة', 'ok');
     } else if (kind === 'reopen') {
       await mutateProject(id, p => { p.handoffStatus = 'تم الاستلام'; p.completedAt = ''; p.completedBy = ''; });
+    } else if (kind === 'delete') {
+      if (!isMgr()) throw new Error('الحذف للمدير فقط');
+      const pr = S.projects.get(id); if (!confirm(`هل تريد حذف ملف «${pr?.clientName || ''}» من قائمة الدعم الفني؟ يمكن استرجاعه من الإدارة التقنية عند الحاجة.`)) return;
+      await mutateProject(id, p => { p.deletedAt = now; p.deletedBy = me; });
+      toast('✓ تم حذف الملف', 'ok');
     } else if (kind === 'addtask') openSupTask(id, '');
   } catch (e) { toast(e.message, 'err'); }
 }
