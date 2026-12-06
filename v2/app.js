@@ -266,7 +266,8 @@ const sdAutoHtml = a => a ? `<div class="rkpis" style="margin:8px 0">${[['الح
 // دقائق اليوم بتوقيت القاهرة؛ نهاية الشفت الصباحي 15:00 (900 دقيقة)، والمسائي 21:00 (1260 دقيقة)
 function cairoNowMin() { const t = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo', hour12: false }).split(':'); return (+t[0]) * 60 + (+t[1]); }
 async function renderSupDaily(force) {
-  const el = $('supDaily'); if (!el) return;
+  // المدير يرى تقارير المشرفين في لوحة المتابعة (حسابه لا يعرض تبويب مهام اليوم)
+  const el = isMgr() ? $('supDailyDash') : $('supDaily'); if (!el) return;
   if (!supFeat('daily')) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
   const me = state.me, d = cairoDate(), mgr = isMgr();
@@ -819,7 +820,7 @@ function trendSvg(byDay) {
 const barsHtml = (items, color = 'var(--p2)') => { const max = Math.max(1, ...items.map(x => x.v)); return `<div class="bars">${items.map(x => `<div class="bar"><span class="n" title="${esc(x.l)}">${esc(x.l)}</span><span class="tr"><i style="width:${x.v * 100 / max}%;background:${x.c || color}"></i></span><span class="v">${fmt(x.v)}</span></div>`).join('') || '<div class="empty">لا توجد بيانات</div>'}</div>`; };
 const rateCls = r => r >= 60 ? 'good' : r >= 40 ? 'mid' : 'low';
 function renderDash() {
-  renderMgrActionCenter(); loadFinanceAll(); loadMeetings(); loadContracts();
+  renderMgrActionCenter(); loadFinanceAll(); loadMeetings(); loadContracts(); renderSupDaily();
   if (!D.data) return;
   const r = computeDash(); D.last = r;
   const k = r.k, pk = D.prev ? computeDash(D.prev).k : null;
