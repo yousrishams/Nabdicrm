@@ -249,7 +249,7 @@ function renderAssistant(d) {
   const h = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: 'numeric', hour12: false }).format(new Date()));
   const greet = h < 12 ? 'صباح الخير' : h < 17 ? 'نهارك سعيد' : 'مساء الخير';
   const name = String(state.me?.name || '').trim().split(' ')[0];
-  const meet = feat('meetings') && MT.loaded ? MT.meetings.filter(m => m.date === today && myMeeting(m) && !/ملغ/.test(m.status || '')).sort((a, b) => String(a.timeEg).localeCompare(String(b.timeEg))) : [];
+  const meet = feat('meetings') && MT.loaded ? MT.meetings.filter(m => m.date === today && myMeeting(m) && !meetEnded(m) && !/ملغ/.test(m.status || '')).sort((a, b) => String(a.timeEg).localeCompare(String(b.timeEg))) : [];
   const hot = ['عميل مهتم', 'الاتفاق على الاجتماع', 'ما قبل عقد الاجتماع', 'عقد اجتماع', 'الاتفاق على التعاقد', 'ما قبل كتابة العقد'];
   const lbc = latestByClient();
   const stuck = liveClients().filter(c => hot.includes(jStage(c))).filter(c => {
@@ -1502,13 +1502,27 @@ function meetOf(c) {
   return { meetings, briefs };
 }
 function meetClientOf(m, clients) { const ph = m.phone; return clients.find(c => (ph && ph.length === 9 && digits(c.phone).slice(-9) === ph) || nmExact(c.name, m.org) || nmExact(c.contractTradeName, m.org)); }
+// دقائق اليوم لوقت مكتوب بالعربية مثل «10:00 صباحًا» أو «4:30 مساءً» (بتوقيت مصر)
+function arTimeMin(t) {
+  const m = String(t || '').match(/(\d{1,2})[:٫.](\d{2})/); if (!m) return null;
+  let h = +m[1]; const mi = +m[2], s = String(t);
+  if (/صباح|ص\b/.test(s)) { if (h === 12) h = 0; } else if (/ظهر/.test(s)) { if (h < 11) h += 12; } else if (/عصر|مساء|م\b/.test(s)) { if (h < 12) h += 12; }
+  return h * 60 + mi;
+}
+// الاجتماع انتهى: موعده اليوم ومرّ وقت بدايته + مدته (أو ساعة إن لم تُحدد)
+function meetEnded(m) {
+  const today = cairoDate(); if (m.date < today) return true; if (m.date > today) return false;
+  const st = arTimeMin(m.timeEg); if (st == null) return false;
+  const now = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: 'numeric', hour12: false }).format(new Date())) * 60 + new Date().getMinutes();
+  return now > st + (Number(m.dur) || 60);
+}
 function myMeeting(m, team) { if (team && accessOf(state.me) !== 'employee') return true; const s = normName(m.staff), n = normName(state.me.name); return !!s && (n.startsWith(s) || n.split(' ')[0] === s.split(' ')[0]); }
 function meetPanelHtml(clients, showOwner) {
   if (!feat('meetings')) return '';
   if (!MT.loaded) return MT.err ? `<div class="small muted" style="margin-bottom:8px">تعذّر تحميل الاجتماعات: ${esc(MT.err)}</div>` : '';
   const today = cairoDate(), tmr = cairoDate(new Date(Date.now() + 864e5)), old = cairoDate(new Date(Date.now() - 14 * 864e5));
   const mine = MT.meetings.filter(m => myMeeting(m, showOwner));
-  const upcoming = mine.filter(m => m.date === today || m.date === tmr).sort((a, b) => (a.date + a.timeEg).localeCompare(b.date + b.timeEg));
+  const upcoming = mine.filter(m => (m.date === today || m.date === tmr) && !meetEnded(m) && !/ملغ/.test(m.status || '')).sort((a, b) => (a.date + a.timeEg).localeCompare(b.date + b.timeEg));
   const iMeet = SI('عقد اجتماع');
   const stale = mine.filter(m => m.date < today && m.date >= old && !/ملغ/.test(m.status || '')).map(m => ({ m, c: meetClientOf(m, clients) })).filter(x => x.c && SI(x.c.stage) < iMeet)
     .map(x => ({ ...x, held: MT.briefs.some(b => b.date === x.m.date && (nmMatch(b.client, x.m.org) || normName(b.title).includes(normName(x.m.org)))) }));
