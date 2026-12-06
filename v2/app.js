@@ -242,7 +242,15 @@ function renderToday() {
 // ===== التقرير اليومي للمشرف (تجريبي) =====
 const SD = { busy: false, date: '', auto: null, list: null };
 // أقسام المشرف: القسم الأساسي + قسم إضافي اختياري (مشرف على قسمين)
-const supDepts = e => [e?.department, e?.extraDept].filter(Boolean);
+// القسم الإضافي يُحفظ في مجموعة منفصلة (supScope) لا يقرؤها إلا المدير والمشرف نفسه
+const SCOPE = {};
+async function loadScope() {
+  try {
+    if (isMgr()) { const sn = await getDocs(col('supScope')); sn.forEach(x => { SCOPE[x.id] = x.data().dept || ''; }); }
+    else if (accessOf(state.me) === 'supervisor') { const d = await getDoc(doc(col('supScope'), state.me.id)); if (d.exists()) SCOPE[state.me.id] = d.data().dept || ''; }
+  } catch (e) {}
+}
+const supDepts = e => [e?.department, SCOPE[e?.id]].filter(Boolean);
 const inMyDepts = (x, me) => supDepts(me).includes(x.department);
 function supTeamOf(sup) { return state.employees.filter(e => !e.deletedAt && e.id !== sup.id && accessOf(e) === 'employee' && inMyDepts(e, sup)); }
 async function supDailyAuto(sup, d) {
@@ -2582,7 +2590,7 @@ function openEmp(e = null) {
   EM = e;
   $('emTitle').textContent = e ? `تعديل: ${e.name}` : 'إضافة موظف';
   $('emName').value = e?.name || ''; $('emDept').value = deptOf(e) === 'الدعم الفني' ? 'الدعم الفني' : (String(e?.department || '').includes('إدارة') ? 'الإدارة' : 'خدمات العملاء');
-  $('emDept2').value = e?.extraDept || ''; $('emLevel').value = e ? accessOf(e) : 'employee'; $('emShift').value = e?.shift === 'شفت مسائي' ? 'شفت مسائي' : 'شفت صباحي';
+  $('emDept2').value = (e && SCOPE[e.id]) || ''; $('emLevel').value = e ? accessOf(e) : 'employee'; $('emShift').value = e?.shift === 'شفت مسائي' ? 'شفت مسائي' : 'شفت صباحي';
   $('emPin').value = ''; $('emPinWrap').classList.toggle('hidden', !!e); $('emMsg').textContent = '';
   $('empModal').classList.remove('hidden');
 }
@@ -2593,8 +2601,9 @@ async function saveEmp() {
   if (!EM && !/^\d{6,12}$/.test(pin)) { msg.textContent = 'رمز الدخول يجب أن يتكون من 6 أرقام على الأقل'; return; }
   if (!EM && state.employees.some(x => normName(x.name) === normName(name))) { msg.textContent = 'يوجد موظف مسجّل بنفس الاسم'; return; }
   const level = $('emLevel').value;
-  const data = EM ? { ...EM, name, shift: $('emShift').value, department: level === 'manager' ? 'الإدارة' : $('emDept').value, extraDept: (level === 'supervisor' && $('emDept2').value && $('emDept2').value !== $('emDept').value) ? $('emDept2').value : '', accessLevel: level, updatedAt: Date.now() } : { id: 'emp_' + Date.now(), name, shift: $('emShift').value, department: level === 'manager' ? 'الإدارة' : $('emDept').value, accessLevel: level, pin, createdAt: Date.now(), updatedAt: Date.now() };
-  delete data._docId; delete data._syncAt;
+  const data = EM ? { ...EM, name, shift: $('emShift').value, department: level === 'manager' ? 'الإدارة' : $('emDept').value, accessLevel: level, updatedAt: Date.now() } : { id: 'emp_' + Date.now(), name, shift: $('emShift').value, department: level === 'manager' ? 'الإدارة' : $('emDept').value, accessLevel: level, pin, createdAt: Date.now(), updatedAt: Date.now() };
+  delete data._docId; delete data._syncAt; delete data.extraDept;
+  const extra = (level === 'supervisor' && $('emDept2').value && $('emDept2').value !== $('emDept').value) ? $('emDept2').value : '';
   $('emSave').disabled = true;
   try {
     const docId = EM?._docId || data.id;
@@ -2607,6 +2616,7 @@ async function saveEmp() {
       ACC.map.set(data.id, { empId: data.id, uid, email, verified: true });
     }
     await withTimeout(setDoc(doc(col('employees'), docId), data, { merge: true }), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
+    if (extra || SCOPE[data.id]) { await setDoc(doc(col('supScope'), data.id), { id: data.id, dept: extra, updatedAt: Date.now() }, { merge: true }); SCOPE[data.id] = extra; }
     const i = state.employees.findIndex(x => x.id === data.id);
     if (i >= 0) state.employees[i] = { ...data, _docId: docId }; else state.employees.push({ ...data, _docId: docId });
     $('empModal').classList.add('hidden'); toast(EM ? '✓ تم حفظ بيانات الموظف' : `✓ تمت إضافة ${name}`, 'ok'); renderAccounts();
@@ -2663,7 +2673,7 @@ function itScopeEmployees() {
   return state.employees.filter(e => !e.deletedAt && e.id !== me.id && deptOf(e) === deptOf(me) && accessOf(e) !== 'manager');
 }
 const DEPTS = ['خدمات العملاء', 'الدعم الفني', 'الإدارة'];
-const supIsCS = e => deptKey(e) === 'خدمات العملاء' || deptKey({ department: e?.extraDept }) === 'خدمات العملاء' && !!e?.extraDept;
+const supIsCS = e => deptKey(e) === 'خدمات العملاء' || SCOPE[e?.id] === 'خدمات العملاء';
 const deptKey = e => { const d = deptOf(e) || e.department || ''; return d.includes('الدعم') ? 'الدعم الفني' : (d.includes('إدارة') || accessOf(e) === 'manager') ? 'الإدارة' : 'خدمات العملاء'; };
 function renderPick(sel) {
   const emps = itScopeEmployees(), one = !!IT.editing;
@@ -3180,6 +3190,7 @@ function kpiReport() {
 function startApp(emp) {
   state.me = emp;
   loadFeatures();
+  loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); setTab(state.tab); } catch (e) {} });
   $('loginView').classList.add('hidden'); $('appView').classList.remove('hidden');
   $('whoName').textContent = emp.name;
   $('whoAvatar').textContent = String(emp.name || '؟').trim().charAt(0);

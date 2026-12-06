@@ -13,8 +13,15 @@ service cloud.firestore {
     }
 
     // باقي بيانات النظام للحسابات الحقيقية فقط
+    // نطاق الإشراف الإضافي: يقرؤه المدير والمشرف صاحب الشأن فقط، ويكتبه المدير وحده
+    function isMgrAcct() { return signedIn() && request.auth.token.email == 'yousri.shams@gmail.com'; }
+    match /artifacts/{workspaceId}/public/data/supScope/{id} {
+      allow read: if isMgrAcct() || (staff() && request.auth.token.email.split('@')[0] == id.lower());
+      allow write: if isMgrAcct();
+    }
+
     match /artifacts/{workspaceId}/public/data/{coll}/{rest=**} {
-      allow read, write: if staff() && coll != 'employees';
+      allow read, write: if staff() && coll != 'employees' && coll != 'supScope';
     }
 
     match /{document=**} {
