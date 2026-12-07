@@ -1113,11 +1113,19 @@ function setSupView(v) {
   if (v === 'folders') { startFolders(); renderFolders(); }
 }
 // الفلاتر السريعة من لوحة المتابعة (نفس بنود لوحة التحكم في الشيت)
-let FD_DUP = new Set();
+let FD_DUP = new Set(), FD_DKEY = new Map();
+// مفتاح تشابه الاسم: الجزء قبل (/ - ( ،) بعد حذف الكلمات العامة، ويُعتمد أول كلمتين مميزتين
+const FD_GENERIC = new Set(['مختبر', 'مختبرات', 'مركز', 'مجمع', 'عيادات', 'عياده', 'عيادة', 'مستوصف', 'مستشفى', 'صيدلية', 'صيدليه', 'الطبي', 'الطبيه', 'الطبية', 'طبي', 'شركة', 'شركه', 'مؤسسة', 'مؤسسه', 'للتحاليل', 'التحاليل', 'الطبيه', 'ال', 'و']);
+function fdNameKey(n) {
+  const head = normName(n).split(/[\/\\\-(،,]/)[0] || '';
+  const tk = head.split(/\s+/).filter(w => w && !FD_GENERIC.has(w));
+  return tk.length >= 2 ? tk.slice(0, 2).join(' ') : (tk.length === 1 && tk[0].length >= 5 ? tk[0] : '');
+}
 function fdComputeDups(all) {
   const by = new Map(), add = (k, f) => { if (!k) return; const a = by.get(k) || []; a.push(f._docId); by.set(k, a); };
-  for (const f of all) { add('n:' + normName(f.clientName), f); const d = digits(f.ownerPhone); if (d.length >= 9) add('p:' + d.slice(-9), f); }
-  FD_DUP = new Set(); for (const a of by.values()) if (a.length > 1) a.forEach(i => FD_DUP.add(i));
+  for (const f of all) { add('n:' + fdNameKey(f.clientName), f); const d = digits(f.ownerPhone); if (d.length >= 9) add('p:' + d.slice(-9), f); }
+  FD_DUP = new Set(); FD_DKEY = new Map();
+  for (const [k, a] of by) if (a.length > 1) a.forEach(i => { FD_DUP.add(i); if (!FD_DKEY.has(i)) FD_DKEY.set(i, k); });
 }
 const FD_STATS = [
   ['all', 'إجمالي العملاء', () => true, '#5A3B8B'],
@@ -1204,7 +1212,7 @@ function renderFolders() {
   $('fdMissF').value = FD.f.miss;
   keep('fdUpF', '<option value="">كل حالات الرفع</option>' + FD_UP.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join(''));
   $('fdUpF').value = FD.f.up;
-  const list = fdFiltered(all).sort((a, b) => (+a.no || 1e9) - (+b.no || 1e9) || String(a.clientName).localeCompare(String(b.clientName), 'ar'));
+  const list = fdFiltered(all).sort((a, b) => (FD.f.stat === 'dups' ? String(FD_DKEY.get(a._docId) || '').localeCompare(String(FD_DKEY.get(b._docId) || ''), 'ar') : 0) || (+a.no || 1e9) - (+b.no || 1e9) || String(a.clientName).localeCompare(String(b.clientName), 'ar'));
   $('fdCount').textContent = `المعروض: ${list.length} من ${all.length}`;
   $('fdGrid').innerHTML = list.length ? list.map(fdCard).join('') : `<div class="card empty" style="grid-column:1/-1">${all.length ? 'لا توجد ملفات مطابقة للبحث' : 'لا توجد ملفات بعد. ابدأ بإضافة ملف عميل أو استيراد بيانات الشيت.'}</div>`;
 }
