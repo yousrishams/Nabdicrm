@@ -1076,6 +1076,7 @@ async function saveHandoff() {
     Object.assign(base, { clientName: c.name, phone: c.phone || '', sender: me, sentAt: now, handoffStatus: 'تم إرسال رابط البيانات', receivedBy: '', receivedAt: '', prevReturn: existing?.handoffStatus === 'مرتجع لخدمات العملاء' ? (existing.returnedReason || '') : '', returnedReason: '', supportPackage: pack, tasks: existing?.handoffStatus === 'تم الاستلام' ? base.tasks : [] });
     await withTimeout(setDoc(doc(col('supportProjects'), pid), base), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
     const local = state.clients.get(c._docId); if (local) local.supportPackage = pack;
+    fdEnsureFromClient({ ...c, supportPackage: pack }, FD_FROM_STAGE);
     $('handoffModal').classList.add('hidden'); toast('✓ تمت إحالة الملف إلى فريق الدعم الفني', 'ok');
   } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
 }
@@ -1112,6 +1113,12 @@ function setSupView(v) {
   if (v === 'folders') { startFolders(); renderFolders(); }
 }
 // الفلاتر السريعة من لوحة المتابعة (نفس بنود لوحة التحكم في الشيت)
+let FD_DUP = new Set();
+function fdComputeDups(all) {
+  const by = new Map(), add = (k, f) => { if (!k) return; const a = by.get(k) || []; a.push(f._docId); by.set(k, a); };
+  for (const f of all) { add('n:' + normName(f.clientName), f); const d = digits(f.ownerPhone); if (d.length >= 9) add('p:' + d.slice(-9), f); }
+  FD_DUP = new Set(); for (const a of by.values()) if (a.length > 1) a.forEach(i => FD_DUP.add(i));
+}
 const FD_STATS = [
   ['all', 'إجمالي العملاء', () => true, '#5A3B8B'],
   ['c_done', 'حالة العقد (مكتمل)', f => fdComplete(f), '#16a34a'],
@@ -1125,7 +1132,8 @@ const FD_STATS = [
   ['u_progress', 'جاري الرفع', f => f.uploadStatus === 'progress', '#7c3aed'],
   ['remind', 'تحتاج تذكيرًا الآن', f => fdNeedsRemind(f), '#e11d48'],
   ['fromsales', 'ملفات جديدة من المبيعات', f => f.source === 'sales' && f.uploadStatus === 'none', '#0891b2'],
-  ['expiring', 'مستندات تنتهي خلال 30 يومًا', f => fdExpSoon(f).length > 0, '#d97706']
+  ['expiring', 'مستندات تنتهي خلال 30 يومًا', f => fdExpSoon(f).length > 0, '#d97706'],
+  ['dups', 'ملفات متكررة (نفس الاسم أو الجوال)', f => FD_DUP.has(f._docId), '#be123c']
 ];
 const specKey = v => normName(v).replace(/\s+/g, ' ');
 const FD_SPECS = ['أسنان', 'جلدية وتجميل', 'طب عام', 'علاج طبيعي', 'علاج طبيعي وتأهيل', 'رعاية صحية وتأهيل', 'رعاية منزلية', 'طب نفسي', 'عيون وبصريات', 'مختبرات', 'أشعة وتشخيص', 'تغذية', 'مجمع متكامل', 'مركز طبي شامل', 'متعدد التخصصات', 'صيدليات', 'أدوية', 'مستلزمات طبية', 'أخرى'];
@@ -1179,7 +1187,7 @@ function fdFiltered(all) {
   });
 }
 function renderFolders() {
-  const all = fdLive();
+  const all = fdLive(); fdComputeDups(all);
   $('fdImport').classList.toggle('hidden', !canManageSupport());
   $('fdTidy').classList.toggle('hidden', !isMgr());
   $('fdAdd').classList.toggle('hidden', !canEditFolders());
@@ -1281,6 +1289,7 @@ function openFolder(id) {
   const link = /^https?:\/\//i.test(f?.file || '') ? ` · <a href="${esc(f.file)}" target="_blank" rel="noopener"><i class="fa-brands fa-google-drive"></i> فتح الملف</a>` : '';
   $('fdMeta').innerHTML = f ? `${f.updatedBy ? `آخر تعديل بواسطة ${esc(f.updatedBy)}` : ''}${f.updatedAt ? ` في ${esc(new Date(f.updatedAt).toLocaleString('ar-EG'))}` : ''}${link}` : '';
   $('fdDel').classList.toggle('hidden', !f || !canDeleteFiles());
+  $('fdMeet').classList.toggle('hidden', !f || !feat('meetings'));
   $('fdRemind').classList.toggle('hidden', !f || !canEditFolders() || !(fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient)));
   $('fdSave').classList.toggle('hidden', ro && !fdCanDocs(f));
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
@@ -1417,6 +1426,7 @@ async function fdEnsureFromClient(c, stage, k) {
     const ex = await fdFindForClient(c);
     if (ex) {
       const up = {}; if (!ex.clientId) up.clientId = c.id;
+      if (c.supportPackage?.driveLink && !ex.file) up.file = c.supportPackage.driveLink;
       if (k && !yes(ex.signMgmt)) { up.signMgmt = 'نعم'; up.log = [...(ex.log || []), { at: Date.now(), by: 'نظام العقود', what: `اعتماد العقد ${k.no} من نبضي` }]; }
       if (k && !ex.contractNo) { up.contractNo = k.no; up.contractPdf = k.url || ''; }
       if (Object.keys(up).length) await setDoc(doc(col('clientFolders'), ex._docId), up, { merge: true });
@@ -1505,6 +1515,8 @@ $('fdAdd').onclick = () => openFolder(null);
 $('fdTidy').onclick = async () => { const b = $('fdTidy'); b.disabled = true; try { const n = await fdTidy(); toast(`✓ تم توحيد بيانات ${n} ملف`, 'ok'); } catch (e) { toast(e.message, 'err'); } finally { b.disabled = false; } };
 $('fdSave').onclick = saveFolder;
 $('fdDel').onclick = deleteFolder;
+$('fdMeet').onclick = () => { const f = FD.cur && FD.map.get(FD.cur); if (f) openMeetingFor({ name: f.clientName, phone: f.ownerPhone, contactPerson: f.ownerName, addedBy: f.agent }); };
+if ($('dashMeet')) $('dashMeet').onclick = () => { window.open(MEETINGS_URL, '_blank', 'noopener'); };
 $('fdXls').onclick = fdExcel;
 $('fdImport').onclick = () => { $('fdImpText').value = ''; $('fdImpPrev').textContent = ''; $('fdImpMsg').textContent = ''; $('fdImpModal').classList.remove('hidden'); };
 $('fdImpText').addEventListener('input', fdImpPreview);

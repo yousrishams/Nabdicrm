@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=267">
+<link rel="stylesheet" href="./app.css?v=268">
 </head>
 <body>
 
@@ -60,6 +60,7 @@
   <main>
     <!-- لوحة التحكم -->
     <section id="tab-dash" class="hidden">
+      <div class="frow mgrsup hidden" style="margin-bottom:8px"><button class="btn line sm" id="dashMeet"><i class="fa-solid fa-video"></i> فتح برنامج الاجتماعات</button></div>
       <div class="card hidden" id="supDailyDash"></div>
       <div class="card actioncenter" id="mgrActionCenter"></div>
       <div class="pagehead"><h1>لوحة التحكم</h1>
@@ -416,6 +417,7 @@
     <div class="frow" style="margin-top:14px;gap:8px">
       <button id="fdSave" class="btn primary" style="flex:1">حفظ الملف</button>
       <button id="fdRemind" class="btn line hidden"><i class="fa-brands fa-whatsapp"></i> تذكير العميل بالنواقص</button>
+      <button id="fdMeet" class="btn line hidden"><i class="fa-solid fa-video"></i> جدولة اجتماع</button>
       <button id="fdDel" class="btn danger hidden">حذف</button>
     </div>
     <div id="fdMsg" class="msg"></div>
@@ -563,6 +565,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=267"></script>
+<script type="module" src="./app.js?v=268"></script>
 </body>
 </html>
