@@ -1113,6 +1113,29 @@ function setSupView(v) {
   if (v === 'folders') { startFolders(); renderFolders(); }
 }
 // الفلاتر السريعة من لوحة المتابعة (نفس بنود لوحة التحكم في الشيت)
+let FD_DUP = new Set(), FD_DKEY = new Map();
+// مفتاح تشابه الاسم: الجزء قبل (/ - ( ،) بعد حذف الكلمات العامة، ويُعتمد أول كلمتين مميزتين
+const FD_GENERIC = new Set(['مختبر', 'مختبرات', 'مركز', 'مجمع', 'عيادات', 'عياده', 'عيادة', 'مستوصف', 'مستشفى', 'صيدلية', 'صيدليه', 'الطبي', 'الطبيه', 'الطبية', 'طبي', 'شركة', 'شركه', 'مؤسسة', 'مؤسسه', 'للتحاليل', 'التحاليل', 'الطبيه', 'ال', 'و']);
+function fdNameKey(n) {
+  const head = normName(n).split(/[\/\\\-(،,]/)[0] || '';
+  const tk = head.split(/\s+/).filter(w => w && !FD_GENERIC.has(w));
+  return tk.length >= 2 ? tk.slice(0, 2).join(' ') : (tk.length === 1 && tk[0].length >= 5 ? tk[0] : '');
+}
+let FD_DWHY = new Map();
+function fdComputeDups(all) {
+  const by = new Map(), add = (k, f) => { if (!k) return; const a = by.get(k) || []; a.push(f); by.set(k, a); };
+  for (const f of all) { const nk = fdNameKey(f.clientName); if (nk) add('n:' + nk, f); const d = digits(f.ownerPhone); if (d.length >= 9 && !/^(\d)\1+$/.test(d)) add('p:' + d.slice(-9), f); }
+  FD_DUP = new Set(); FD_DKEY = new Map(); FD_DWHY = new Map();
+  for (const [k, a] of by) {
+    if (a.length < 2) continue;
+    if (k[0] === 'p' && a.length > 3) continue; // جوال مشترك بين عدة ملفات: غالبًا رقم عام وليس تكرارًا
+    for (const f of a) {
+      FD_DUP.add(f._docId); if (!FD_DKEY.has(f._docId)) FD_DKEY.set(f._docId, k);
+      const others = a.filter(x => x._docId !== f._docId).map(x => x.clientName).join('، ');
+      FD_DWHY.set(f._docId, [...(FD_DWHY.get(f._docId) || []), `${k[0] === 'n' ? 'اسم متقارب' : 'نفس الجوال'} مع: ${others}`]);
+    }
+  }
+}
 const FD_STATS = [
   ['all', 'إجمالي العملاء', () => true, '#5A3B8B'],
   ['c_done', 'حالة العقد (مكتمل)', f => fdComplete(f), '#16a34a'],
@@ -1126,7 +1149,8 @@ const FD_STATS = [
   ['u_progress', 'جاري الرفع', f => f.uploadStatus === 'progress', '#7c3aed'],
   ['remind', 'تحتاج تذكيرًا الآن', f => fdNeedsRemind(f), '#e11d48'],
   ['fromsales', 'ملفات جديدة من المبيعات', f => f.source === 'sales' && f.uploadStatus === 'none', '#0891b2'],
-  ['expiring', 'مستندات تنتهي خلال 30 يومًا', f => fdExpSoon(f).length > 0, '#d97706']
+  ['expiring', 'مستندات تنتهي خلال 30 يومًا', f => fdExpSoon(f).length > 0, '#d97706'],
+  ['dups', 'ملفات متكررة (نفس الاسم أو الجوال)', f => FD_DUP.has(f._docId), '#be123c']
 ];
 const specKey = v => normName(v).replace(/\s+/g, ' ');
 const FD_SPECS = ['أسنان', 'جلدية وتجميل', 'طب عام', 'علاج طبيعي', 'علاج طبيعي وتأهيل', 'رعاية صحية وتأهيل', 'رعاية منزلية', 'طب نفسي', 'عيون وبصريات', 'مختبرات', 'أشعة وتشخيص', 'تغذية', 'مجمع متكامل', 'مركز طبي شامل', 'متعدد التخصصات', 'صيدليات', 'أدوية', 'مستلزمات طبية', 'أخرى'];
@@ -1180,7 +1204,7 @@ function fdFiltered(all) {
   });
 }
 function renderFolders() {
-  const all = fdLive();
+  const all = fdLive(); fdComputeDups(all);
   $('fdImport').classList.toggle('hidden', !canManageSupport());
   $('fdTidy').classList.toggle('hidden', !isMgr());
   $('fdAdd').classList.toggle('hidden', !canEditFolders());
@@ -1197,7 +1221,7 @@ function renderFolders() {
   $('fdMissF').value = FD.f.miss;
   keep('fdUpF', '<option value="">كل حالات الرفع</option>' + FD_UP.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join(''));
   $('fdUpF').value = FD.f.up;
-  const list = fdFiltered(all).sort((a, b) => (+a.no || 1e9) - (+b.no || 1e9) || String(a.clientName).localeCompare(String(b.clientName), 'ar'));
+  const list = fdFiltered(all).sort((a, b) => (FD.f.stat === 'dups' ? String(FD_DKEY.get(a._docId) || '').localeCompare(String(FD_DKEY.get(b._docId) || ''), 'ar') : 0) || (+a.no || 1e9) - (+b.no || 1e9) || String(a.clientName).localeCompare(String(b.clientName), 'ar'));
   $('fdCount').textContent = `المعروض: ${list.length} من ${all.length}`;
   $('fdGrid').innerHTML = list.length ? list.map(fdCard).join('') : `<div class="card empty" style="grid-column:1/-1">${all.length ? 'لا توجد ملفات مطابقة للبحث' : 'لا توجد ملفات بعد. ابدأ بإضافة ملف عميل أو استيراد بيانات الشيت.'}</div>`;
 }
@@ -1213,6 +1237,7 @@ function fdCard(f) {
     <div class="tags">${f.source === 'sales' && f.uploadStatus === 'none' ? '<span class="hs ret">جديد من المبيعات</span>' : ''}<span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || 'غير مكتمل')}</span><span class="hs" style="background:${up[2]}1a;color:${up[2]}">${esc(up[1])}</span>${f.dashboard === 'تم' ? '<span class="hs sent">تم تسليم الداش بورد</span>' : ''}</div>
     <div class="prog"><i style="width:${p}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}</div>
     ${miss.length ? `<div class="miss">${miss.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--grn);font-weight:700"><i class="fa-solid fa-circle-check"></i> جميع المستندات مكتملة</div>'}
+    ${FD_DWHY.has(f._docId) ? `<div class="small" style="background:#fff1f2;color:#9f1239;border-radius:8px;padding:5px 8px;margin-top:4px"><b>مشتبه بتكراره:</b> ${esc(FD_DWHY.get(f._docId).join(' | '))}</div>` : ''}
     ${f.lastUpdate ? `<div class="small muted">آخر تحديث: ${esc(f.lastUpdate)}</div>` : ''}
     ${fdFileCount(f) ? `<div class="small" style="color:var(--p2);font-weight:700"><i class="fa-solid fa-paperclip"></i> ${fdFileCount(f)} ملف مرفق</div>` : ''}
     ${fdExpSoon(f).map(x => `<div class="small ${daysTo(x.d) < 0 ? 'red' : 'amber'}" style="font-weight:700"><i class="fa-solid fa-hourglass-end"></i> ${esc(x.l)} ${daysTo(x.d) < 0 ? 'منتهي' : `ينتهي خلال ${daysTo(x.d)} يوم`}</div>`).join('')}
