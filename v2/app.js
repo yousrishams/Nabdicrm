@@ -430,6 +430,7 @@ function openClient(c) {
     <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm${feat('meetings') ? '' : ' hidden'}" id="clientMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button> <button class="btn line sm${feat('contract') ? '' : ' hidden'}" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientFolderBox"></div>
+    <div id="clientSupBox"></div>
     <div id="clientCtBox"></div>
     <div id="clientMeetBox"></div>
     <div id="clientFinanceBox"></div>
@@ -443,7 +444,7 @@ function openClient(c) {
   $('clientContract').onclick = () => openContractFor(c);
   $('clientMeeting').onclick = () => openMeetingFor(c);
   $('clientDelete').onclick = () => deleteClient(c);
-  fdClientBox(c);
+  fdClientBox(c); supClientBox(c);
   finClientBox(c);
   meetClientBox(c);
   ctClientBox(c);
@@ -887,7 +888,7 @@ function startSupport() {
   if (S.unsub) return;
   S.unsub = onSnapshot(col('supportProjects'), snap => {
     snap.docChanges().forEach(ch => { if (ch.type === 'removed') S.projects.delete(ch.doc.id); else { const d = ch.doc.data(); S.projects.set(ch.doc.id, { ...d, id: d.id || ch.doc.id, _docId: ch.doc.id }); } });
-    supBadge();
+    supBadge(); try { updateBell(); } catch (e) {}
     if (state.tab === 'support') renderSupport();
   }, e => { $('supList').innerHTML = `<div class="card empty">تعذّر تحميل ملفات الدعم: ${esc(e.message)}</div>`; });
 }
@@ -958,12 +959,17 @@ function projHtml(p) {
         ${p.handoffStatus === 'تم الاستلام' && mgr ? `<button class="btn line sm" data-pact="addtask|${esc(p._docId)}"><i class="fa-solid fa-plus"></i> مهمة</button>` : ''}
         ${p.handoffStatus === 'تم الاستلام' && (mgr || normName(p.receivedBy) === normName(me)) ? `<button class="btn ok sm" data-pact="complete|${esc(p._docId)}"><i class="fa-solid fa-circle-check"></i> تم التسليم للعميل</button><button class="btn danger sm" data-pact="return|${esc(p._docId)}"><i class="fa-solid fa-rotate-left"></i> إعادة للمبيعات</button>` : ''}
         ${p.handoffStatus === 'تم الرفع بنجاح' && mgr ? `<button class="btn line sm" data-pact="reopen|${esc(p._docId)}"><i class="fa-solid fa-lock-open"></i> إعادة فتح</button>` : ''}
+        ${mgr && feat('meetings') ? `<button class="btn line sm" data-pact="meet|${esc(p._docId)}"><i class="fa-solid fa-video"></i> جدولة اجتماع</button>` : ''}
         ${mgr && canDeleteFiles() ? `<button class="btn danger sm" data-pact="delete|${esc(p._docId)}"><i class="fa-solid fa-trash"></i> حذف الملف</button>` : ''}
       </div></div>`;
   }
-  return `<div class="proj"><div class="ph" data-ptoggle="${esc(p._docId)}"><div><h4>${esc(p.clientName || 'عميل')} <span class="hs ${cls}">${esc(p.handoffStatus || '—')}</span>${late ? ` <span class="hs ret">${late} متأخرة</span>` : ''}</h4>
+  const nb = 'font-size:12.5px;border-radius:8px;padding:6px 8px;margin-top:6px;line-height:1.7;white-space:pre-wrap';
+  const note = (p.handoffStatus === 'مرتجع لخدمات العملاء' && p.returnedReason ? `<div style="${nb};background:#fef2f2;color:#991b1b"><b>سبب الإعادة إلى خدمة العملاء:</b> ${esc(p.returnedReason)}${p.returnedBy ? ` — ${esc(p.returnedBy)}` : ''}</div>` : '')
+    + (p.handoffStatus === 'تم إرسال رابط البيانات' && p.prevReturn ? `<div style="${nb};background:#fffbeb;color:#92400e"><b>سبب الإعادة السابقة:</b> ${esc(p.prevReturn)}</div>` : '')
+    + (['تم إرسال رابط البيانات', 'تم الاستلام'].includes(p.handoffStatus) && pk.notes ? `<div style="${nb};background:#f5f3ff;color:#4c1d95"><b>ملاحظات خدمة العملاء:</b> ${esc(pk.notes)}</div>` : '');
+  return `<div class="proj"><div class="ph" data-ptoggle="${esc(p._docId)}"><div><h4>${esc(p.clientName || 'عميل')} <span class="hs ${cls}">${esc(p.handoffStatus || '—')}</span>${p.handoffStatus === 'تم إرسال رابط البيانات' && Date.now() - (Date.parse(p.sentAt) || 0) < 3 * 864e5 ? ' <span class="hs ret">جديد</span>' : ''}${late ? ` <span class="hs ret">${late} متأخرة</span>` : ''}</h4>
     <div class="small muted">${esc(p.phone || '')} · المُرسِل: ${esc(p.sender || '—')}${p.sentAt ? ` · ${esc(String(p.sentAt).slice(0, 10))}` : ''}${p.receivedBy ? ` · المستلم: <b>${esc(p.receivedBy)}</b>` : ''}${p.completedAt ? ` · سُلّم للعميل في ${esc(String(p.completedAt).slice(0, 10))}` : ''}</div>
-    ${ts.length ? `<div class="prog"><i style="width:${pct(done, ts.length)}%"></i></div><div class="small muted">${done} من ${ts.length} مهام</div>` : ''}</div>
+    ${note}${ts.length ? `<div class="prog"><i style="width:${pct(done, ts.length)}%"></i></div><div class="small muted">${done} من ${ts.length} مهام</div>` : ''}</div>
     <i class="fa-solid fa-chevron-${open ? 'up' : 'down'} grey"></i></div>${body}</div>`;
 }
 async function mutateProject(docId, fn) {
@@ -1001,6 +1007,8 @@ async function projAction(kind, id) {
       toast('✓ تم إغلاق الملف ونقله إلى المكتملة', 'ok');
     } else if (kind === 'reopen') {
       await mutateProject(id, p => { p.handoffStatus = 'تم الاستلام'; p.completedAt = ''; p.completedBy = ''; });
+    } else if (kind === 'meet') {
+      const pr = S.projects.get(id); if (pr) openMeetingFor({ name: pr.clientName, phone: pr.phone, addedBy: pr.sender });
     } else if (kind === 'delete') {
       if (!canDeleteFiles()) throw new Error('غير مصرّح بالحذف');
       const pr = S.projects.get(id); if (!confirm(`هل تريد حذف ملف «${pr?.clientName || ''}» من قائمة الدعم الفني؟ يمكن استرجاعه من الإدارة التقنية عند الحاجة.`)) return;
@@ -1065,7 +1073,7 @@ async function saveHandoff() {
     if (existing?.handoffStatus === 'تم الرفع بنجاح' && !confirm('ملف هذا العميل مكتمل لدى الدعم الفني. هل تريد إعادة إرساله لتحديث بياناته؟')) { btn.disabled = false; return; }
     const pid = existing?._docId || ('sp_' + Date.now());
     const base = existing ? (({ _docId, _syncAt, ...r }) => r)(existing) : { id: pid, clientId: c.id, clientName: c.name, phone: c.phone || '', createdAt: now, tasks: [] };
-    Object.assign(base, { clientName: c.name, phone: c.phone || '', sender: me, sentAt: now, handoffStatus: 'تم إرسال رابط البيانات', receivedBy: '', receivedAt: '', returnedReason: '', supportPackage: pack, tasks: existing?.handoffStatus === 'تم الاستلام' ? base.tasks : [] });
+    Object.assign(base, { clientName: c.name, phone: c.phone || '', sender: me, sentAt: now, handoffStatus: 'تم إرسال رابط البيانات', receivedBy: '', receivedAt: '', prevReturn: existing?.handoffStatus === 'مرتجع لخدمات العملاء' ? (existing.returnedReason || '') : '', returnedReason: '', supportPackage: pack, tasks: existing?.handoffStatus === 'تم الاستلام' ? base.tasks : [] });
     await withTimeout(setDoc(doc(col('supportProjects'), pid), base), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
     const local = state.clients.get(c._docId); if (local) local.supportPackage = pack;
     $('handoffModal').classList.add('hidden'); toast('✓ تمت إحالة الملف إلى فريق الدعم الفني', 'ok');
@@ -1200,7 +1208,7 @@ function fdCard(f) {
   return `<div class="fcard ${fdNeedsRemind(f) && fdLastRemind(f) ? 'late' : ''}" data-fdopen="${esc(f._docId)}">
     <div class="fh"><i class="fa-solid fa-folder${f.uploadStatus === 'done' ? '-closed' : '-open'} fic" style="--fc:${color}"></i>
       <div style="flex:1;min-width:0"><h4>${f.no ? `<span class="muted">${esc(f.no)}.</span> ` : ''}${esc(f.clientName || 'عميل')}</h4>
-      <div class="sub">${esc(f.specialty || 'بدون تخصص')}${f.agent ? ` · الموظف: <b>${esc(f.agent)}</b>` : ''}</div></div></div>
+      <div class="sub">${esc(f.specialty || 'بدون تخصص')}${f.agent ? ` · الموظف: <b>${esc(f.agent)}</b>` : ''}</div></div>${canDeleteFiles() ? `<button class="iconbtn" data-fddel="${esc(f._docId)}" title="حذف الملف (مكرر)"><i class="fa-solid fa-trash" style="color:#dc2626"></i></button>` : ''}</div>
     <div class="tags">${f.source === 'sales' && f.uploadStatus === 'none' ? '<span class="hs ret">جديد من المبيعات</span>' : ''}<span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || 'غير مكتمل')}</span><span class="hs" style="background:${up[2]}1a;color:${up[2]}">${esc(up[1])}</span>${f.dashboard === 'تم' ? '<span class="hs sent">تم تسليم الداش بورد</span>' : ''}</div>
     <div class="prog"><i style="width:${p}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}</div>
     ${miss.length ? `<div class="miss">${miss.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--grn);font-weight:700"><i class="fa-solid fa-circle-check"></i> جميع المستندات مكتملة</div>'}
@@ -1425,6 +1433,14 @@ async function fdEnsureFromClient(c, stage, k) {
     toast('✓ تم إنشاء ملف العميل لدى الدعم الفني تلقائيًا', 'ok');
   } catch (e) { /* لا نوقف عمل المبيعات لو فشل الإنشاء */ }
 }
+function supClientBox(c) {
+  const box = $('clientSupBox'); if (!box) return;
+  const p = liveProjects().find(x => x.clientId === c.id); if (!p) { box.innerHTML = ''; return; }
+  const ret = p.handoffStatus === 'مرتجع لخدمات العملاء';
+  box.innerHTML = `<div class="fdbox" style="margin-top:8px"><div><b><i class="fa-solid fa-headset"></i> حالة الملف لدى الدعم الفني:</b> <span class="hs ${HS[p.handoffStatus] || 'wait'}">${esc(p.handoffStatus || '—')}</span></div>
+    ${ret ? `<div class="small" style="color:#991b1b;background:#fef2f2;border-radius:8px;padding:6px 8px;margin-top:6px;white-space:pre-wrap"><b>سبب الإعادة:</b> ${esc(p.returnedReason || '—')}${p.returnedBy ? ` — ${esc(p.returnedBy)}` : ''}</div><button class="btn primary sm" id="supResend" style="margin-top:6px"><i class="fa-solid fa-paper-plane"></i> استكمال البيانات وإعادة الإرسال</button>` : ''}</div>`;
+  if (ret && $('supResend')) $('supResend').onclick = () => openHandoff(c);
+}
 async function fdClientBox(c) {
   const box = $('clientFolderBox'); if (!box) return;
   const f = await fdFindForClient(c);
@@ -1497,6 +1513,7 @@ document.addEventListener('click', e => { const op = e.target.closest('#clientFo
 $('supFolders').addEventListener('click', e => {
   const st = e.target.closest('[data-fdstat]'); if (st) { const k = st.dataset.fdstat; FD.f.stat = (k === 'all' || FD.f.stat === k) ? '' : k; renderFolders(); return; }
   const sp = e.target.closest('[data-fdspec]'); if (sp) { const k = sp.dataset.fdspec; FD.f.spec = FD.f.spec === k ? '' : k; renderFolders(); return; }
+  const dl = e.target.closest('[data-fddel]'); if (dl) { e.stopPropagation(); FD.cur = dl.dataset.fddel; deleteFolder(); return; }
   const wa = e.target.closest('[data-fdwa]'); if (wa) { e.stopPropagation(); fdRemind(wa.dataset.fdwa); return; }
   const op = e.target.closest('[data-fdopen]'); if (op) openFolder(op.dataset.fdopen);
 });
@@ -2898,6 +2915,15 @@ function bellItems() {
   if (state.me?.id !== 'manager') for (const t of myInternalTasks()) if (itState(t) !== 'مكتملة') out.push({ key: 'it:' + t._docId, title: `مهمة مسندة: ${t.title || ''}`, sub: `من ${t.assignedBy || 'الإدارة'} · التسليم ${fmtDate(t.date)}`, at: t.createdAt || 0, go: () => { setTab('today'); openItDetail(t._docId); } });
   if (isMgr() || isSup()) for (const t of IT.map.values()) if (isInternal(t)) { const l = (t.activityLog || []).slice(-1)[0]; if (l && !['تعديل الإسناد', 'إعادة إسناد المهمة'].includes(l.type) && Date.now() - Date.parse(l.at) < 7 * 864e5) out.push({ key: 'itl:' + t._docId + ':' + l.at, title: `${l.type}: ${t.title || ''}`, sub: `${l.by || ''} — ${l.comment || ''}`, at: Date.parse(l.at), go: () => { setTab('itasks'); openItDetail(t._docId); } }); }
   if (canSeeBulletins()) for (const b of BL.list.slice(0, 10)) out.push({ key: 'bul:' + b._docId, title: `تعميم: ${b.title}`, sub: b.assignedBy || '', at: b.createdAt || 0, go: () => setTab('support') });
+  if (S.projects.size) {
+    const recent = t => Date.now() - (Date.parse(t) || 0) < 3 * 864e5, mineName = normName(actor());
+    for (const p of liveProjects()) {
+      if (canManageSupport() || isSupport(state.me)) {
+        if (p.handoffStatus === 'تم إرسال رابط البيانات' && recent(p.sentAt)) out.push({ key: 'sp:' + p._docId + ':' + (p.sentAt || ''), title: `ملف عميل جديد: ${p.clientName || ''}`, sub: `أرسلته ${p.sender || 'خدمة العملاء'} — بانتظار الاستلام`, at: Date.parse(p.sentAt) || 0, go: () => { S.open.add(p._docId); setTab('support'); } });
+      }
+      if (p.handoffStatus === 'مرتجع لخدمات العملاء' && recent(p.returnedAt) && (normName(p.sender) === mineName || accessOf(state.me) !== 'employee')) out.push({ key: 'spr:' + p._docId + ':' + (p.returnedAt || ''), title: `أعاد الدعم الفني ملف: ${p.clientName || ''}`, sub: `السبب: ${p.returnedReason || '—'}`, at: Date.parse(p.returnedAt) || 0, go: () => { const c = [...state.clients.values()].find(x => x.id === p.clientId); if (c) openClient(c); } });
+    }
+  }
   return out.sort((a, b) => b.at - a.at).slice(0, 40);
 }
 function updateBell() {
@@ -3201,6 +3227,7 @@ function kpiReport() {
 function startApp(emp) {
   state.me = emp;
   loadFeatures();
+  try { startSupport(); } catch (e) {}
   loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); setTab(state.tab); } catch (e) {} });
   $('loginView').classList.add('hidden'); $('appView').classList.remove('hidden');
   $('whoName').textContent = emp.name;
