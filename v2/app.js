@@ -1121,11 +1121,20 @@ function fdNameKey(n) {
   const tk = head.split(/\s+/).filter(w => w && !FD_GENERIC.has(w));
   return tk.length >= 2 ? tk.slice(0, 2).join(' ') : (tk.length === 1 && tk[0].length >= 5 ? tk[0] : '');
 }
+let FD_DWHY = new Map();
 function fdComputeDups(all) {
-  const by = new Map(), add = (k, f) => { if (!k) return; const a = by.get(k) || []; a.push(f._docId); by.set(k, a); };
-  for (const f of all) { add('n:' + fdNameKey(f.clientName), f); const d = digits(f.ownerPhone); if (d.length >= 9) add('p:' + d.slice(-9), f); }
-  FD_DUP = new Set(); FD_DKEY = new Map();
-  for (const [k, a] of by) if (a.length > 1) a.forEach(i => { FD_DUP.add(i); if (!FD_DKEY.has(i)) FD_DKEY.set(i, k); });
+  const by = new Map(), add = (k, f) => { if (!k) return; const a = by.get(k) || []; a.push(f); by.set(k, a); };
+  for (const f of all) { add('n:' + fdNameKey(f.clientName), f); const d = digits(f.ownerPhone); if (d.length >= 9 && !/^(\d)\1+$/.test(d)) add('p:' + d.slice(-9), f); }
+  FD_DUP = new Set(); FD_DKEY = new Map(); FD_DWHY = new Map();
+  for (const [k, a] of by) {
+    if (a.length < 2) continue;
+    if (k[0] === 'p' && a.length > 3) continue; // جوال مشترك بين عدة ملفات: غالبًا رقم عام وليس تكرارًا
+    for (const f of a) {
+      FD_DUP.add(f._docId); if (!FD_DKEY.has(f._docId)) FD_DKEY.set(f._docId, k);
+      const others = a.filter(x => x._docId !== f._docId).map(x => x.clientName).join('، ');
+      FD_DWHY.set(f._docId, [...(FD_DWHY.get(f._docId) || []), `${k[0] === 'n' ? 'اسم متقارب' : 'نفس الجوال'} مع: ${others}`]);
+    }
+  }
 }
 const FD_STATS = [
   ['all', 'إجمالي العملاء', () => true, '#5A3B8B'],
@@ -1228,6 +1237,7 @@ function fdCard(f) {
     <div class="tags">${f.source === 'sales' && f.uploadStatus === 'none' ? '<span class="hs ret">جديد من المبيعات</span>' : ''}<span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || 'غير مكتمل')}</span><span class="hs" style="background:${up[2]}1a;color:${up[2]}">${esc(up[1])}</span>${f.dashboard === 'تم' ? '<span class="hs sent">تم تسليم الداش بورد</span>' : ''}</div>
     <div class="prog"><i style="width:${p}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}</div>
     ${miss.length ? `<div class="miss">${miss.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--grn);font-weight:700"><i class="fa-solid fa-circle-check"></i> جميع المستندات مكتملة</div>'}
+    ${FD_DWHY.has(f._docId) ? `<div class="small" style="background:#fff1f2;color:#9f1239;border-radius:8px;padding:5px 8px;margin-top:4px"><b>مشتبه بتكراره:</b> ${esc(FD_DWHY.get(f._docId).join(' | '))}</div>` : ''}
     ${f.lastUpdate ? `<div class="small muted">آخر تحديث: ${esc(f.lastUpdate)}</div>` : ''}
     ${fdFileCount(f) ? `<div class="small" style="color:var(--p2);font-weight:700"><i class="fa-solid fa-paperclip"></i> ${fdFileCount(f)} ملف مرفق</div>` : ''}
     ${fdExpSoon(f).map(x => `<div class="small ${daysTo(x.d) < 0 ? 'red' : 'amber'}" style="font-weight:700"><i class="fa-solid fa-hourglass-end"></i> ${esc(x.l)} ${daysTo(x.d) < 0 ? 'منتهي' : `ينتهي خلال ${daysTo(x.d)} يوم`}</div>`).join('')}
