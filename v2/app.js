@@ -1124,7 +1124,7 @@ function fdNameKey(n) {
 let FD_DWHY = new Map();
 function fdComputeDups(all) {
   const by = new Map(), add = (k, f) => { if (!k) return; const a = by.get(k) || []; a.push(f); by.set(k, a); };
-  for (const f of all) { add('n:' + fdNameKey(f.clientName), f); const d = digits(f.ownerPhone); if (d.length >= 9 && !/^(\d)\1+$/.test(d)) add('p:' + d.slice(-9), f); }
+  for (const f of all) { const nk = fdNameKey(f.clientName); if (nk) add('n:' + nk, f); const d = digits(f.ownerPhone); if (d.length >= 9 && !/^(\d)\1+$/.test(d)) add('p:' + d.slice(-9), f); }
   FD_DUP = new Set(); FD_DKEY = new Map(); FD_DWHY = new Map();
   for (const [k, a] of by) {
     if (a.length < 2) continue;
