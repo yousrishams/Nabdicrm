@@ -264,22 +264,22 @@ function sendReminder_(b) {
 const QUYOOD_ID = '18vVSscT63hzKSEkQAjrc8Vq7ZN-1XkijRJnDiPjwdRI';
 const normAr_ = s => String(s || '').trim().toLowerCase().replace(/[إأآا]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[ًٌٍَُِّْـ]/g, '').replace(/\s+/g, ' ');
 const num_ = v => { const n = Number(String(v == null ? '' : v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : 0; };
-const ymd_ = v => v instanceof Date ? Utilities.formatDate(v, 'Asia/Riyadh', 'yyyy-MM-dd') : String(v || '').slice(0, 10);
+const ymd_ = v => { if (v instanceof Date) return Utilities.formatDate(v, 'Asia/Riyadh', 'yyyy-MM-dd'); const s = String(v || '').replace(/\s+/g, ''); let m = s.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})/); if (m) return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2); m = s.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{4})/); if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2); return s.slice(0, 10); };
 function financeData_() {
-  const cache = CacheService.getScriptCache(), hit = cache.get('fin_v2');
+  const cache = CacheService.getScriptCache(), hit = cache.get('fin_v3');
   if (hit) return JSON.parse(hit);
   const ss = SpreadsheetApp.openById(QUYOOD_ID);
   const b = ss.getSheetByName('الحجوزات').getDataRange().getValues();
   const hi = b.findIndex(r => String(r[0]).trim() === 'رقم الحجز');
   const H = b[hi] || [], col = name => H.findIndex(h => String(h).trim().startsWith(name));
-  const c = { no: col('رقم الحجز'), date: col('تاريخ التحصيل'), prov: col('المزود'), service: col('الخدمة'), price: col('سعر الخدمة'), total: col('إجمالي المحصّل'), comm: col('العمولة الصافية'), commVat: col('ضريبة العمولة'), due: col('صافي مستحق المزود'), paid: col('تاريخ سداد المزود'), stage: col('المرحلة') };
-  const bookings = b.slice(hi + 1).filter(r => String(r[c.no] || '').trim() && String(r[c.prov] || '').trim()).map(r => ({
-    no: String(r[c.no]).trim(), date: ymd_(r[c.date]), prov: String(r[c.prov]).trim(), service: c.service >= 0 ? String(r[c.service] || '').trim() : '', total: num_(r[c.total]), price: num_(r[c.price]),
+  const c = { no: col('رقم الحجز'), date: col('تاريخ التحصيل'), prov: col('المزود'), service: col('الخدمة'), price: col('سعر الخدمة'), total: col('إجمالي المحصّل'), comm: col('العمولة الصافية'), commVat: col('ضريبة العمولة'), due: col('صافي مستحق المزود'), paid: col('تاريخ سداد المزود'), stage: col('المرحلة'), settle: col('تاريخ التسوية') };
+  const bookings = b.slice(hi + 1).map((r, i) => [r, i]).filter(([r]) => String(r[c.prov] || '').trim() && (String(r[c.no] || '').trim() || num_(r[c.total]) > 0)).map(([r, i]) => ({
+    no: String(r[c.no] || '').trim() || ('بدون رقم — صف ' + (hi + i + 2)), date: ymd_(r[c.date]) || (c.settle >= 0 ? ymd_(r[c.settle]) : ''), prov: String(r[c.prov]).trim(), service: c.service >= 0 ? String(r[c.service] || '').trim() : '', total: num_(r[c.total]), price: num_(r[c.price]),
     comm: num_(r[c.comm]) + num_(r[c.commVat]), due: num_(r[c.due]), paid: !!String(r[c.paid] || '').trim(), stage: String(r[c.stage] || '').trim() }));
   const v = ss.getSheetByName('سجل السندات').getDataRange().getValues(), VH = v[0] || [], vc = n => VH.findIndex(h => String(h).trim() === n);
   const vouchers = v.slice(1).filter(r => String(r[vc('رقم السند')] || '').trim()).map(r => ({ no: String(r[vc('رقم السند')]), date: ymd_(r[vc('تاريخ السند')]), prov: String(r[vc('المزود')] || '').trim(), net: num_(r[vc('الصافي')]), status: String(r[vc('الحالة')] || '') }));
   const out = { bookings, vouchers, at: Date.now() };
-  try { cache.put('fin_v2', JSON.stringify(out), 600); } catch (e) {}
+  try { cache.put('fin_v3', JSON.stringify(out), 600); } catch (e) {}
   return out;
 }
 function financeFor_(b) {
@@ -298,7 +298,7 @@ function financeFor_(b) {
 }
 
 /** تشغيل يدوي للتحقق من قراءة الحسابات */
-function checkFinance() { ownerOnly_(); CacheService.getScriptCache().remove('fin_v2'); const d = financeData_(); Logger.log('الحجوزات: ' + d.bookings.length + ' — السندات: ' + d.vouchers.length); }
+function checkFinance() { ownerOnly_(); CacheService.getScriptCache().remove('fin_v3'); const d = financeData_(); Logger.log('الحجوزات: ' + d.bookings.length + ' — السندات: ' + d.vouchers.length); }
 
 /** ملخص الحركة المالية لكل المزودين (بدون أي بيانات بنكية) */
 function financeAll_() {
