@@ -36,7 +36,7 @@ const normName = v => String(v || '').normalize('NFKC').replace(/[أإآٱ]/g, '
 // ---------------- الصلاحيات ----------------
 const STAFF_DOMAIN = 'staff.nabdicrm.app';
 const accId = emp => String(emp?.id || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
-const DEF_COS = [['nabdi', 'نبضي', ['خدمة العملاء', 'الدعم الفني', 'المبيعات الميدانية', 'الإدارة', 'الحسابات']], ['tech', 'نبضي تك', ['المبيعات', 'التقنية']], ['fullix', 'فوليكس', ['التشغيل', 'الحسابات']], ['imp', 'شركة الاستيراد', ['المشتريات والشحن', 'المبيعات والتوزيع']], ['soie', 'سوا', ['المتجر', 'التسويق']]];
+const DEF_COS = [['nabdi', 'نبضي', ['خدمة العملاء', 'الدعم الفني', 'المبيعات الميدانية', 'الإدارة', 'الحسابات']], ['tech', 'نبضي تك', ['المبيعات', 'التقنية']], ['fullix', 'فوليكس', ['التشغيل', 'الحسابات']], ['imp', 'شركة الاستيراد', ['المشتريات والشحن', 'المبيعات والتوزيع']]];
 let COMPANIES = DEF_COS.map(c => [...c]);
 const CO = { loaded: false, cur: (() => { try { return localStorage.getItem('nabdiGwCo') || 'all'; } catch (e) { return 'all'; } })() };
 const LV = ['لا يرى', 'يرى فقط', 'يعدّل', 'يعتمد'];
@@ -64,7 +64,7 @@ const allowedCos = () => ME.mgr ? COMPANIES.map(c => c[0]) : (ME.acc?.cos || [])
 async function loadCompanies() {
   try {
     const s = await getDocs(col('adm_companies')); const arr = []; s.forEach(d => arr.push(d.data()));
-    if (arr.length) COMPANIES = arr.filter(c => c.active !== false).sort((a, b) => (a.order || 0) - (b.order || 0)).map(c => [c.id, c.name, c.deps || []]);
+    if (arr.length) COMPANIES = arr.filter(c => c.active !== false && c.id !== 'soie').sort((a, b) => (a.order || 0) - (b.order || 0)).map(c => [c.id, c.name, c.deps || []]);
     else if (ME.mgr) { for (let i = 0; i < DEF_COS.length; i++) { const c = DEF_COS[i]; await setDoc(doc(col('adm_companies'), c[0]), { id: c[0], name: c[1], deps: c[2], order: i, active: true, createdAt: Date.now() }); } }
   } catch (e) { /* تبقى القائمة الافتراضية */ }
   CO.loaded = true; if (CO.cur !== 'all' && !allowedCos().includes(CO.cur)) CO.cur = 'all'; render();
