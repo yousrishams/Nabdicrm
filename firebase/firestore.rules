@@ -50,6 +50,12 @@ service cloud.firestore {
       allow write: if isMgrAcct() || (admSal(workspaceId) && admLevel(workspaceId, 'payroll') >= 2);
     }
 
+    // المدخل الإداري: أرشيف المستندات الذكية
+    match /artifacts/{workspaceId}/public/data/adm_docs/{id} {
+      allow read: if isMgrAcct() || admLevel(workspaceId, 'docs') >= 1;
+      allow write: if isMgrAcct() || admLevel(workspaceId, 'docs') >= 2;
+    }
+
     match /artifacts/{workspaceId}/public/data/{coll}/{rest=**} {
       allow read, write: if staff() && coll != 'employees' && coll != 'supScope' && !coll.matches('adm_.*');
     }

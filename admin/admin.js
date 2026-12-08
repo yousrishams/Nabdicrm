@@ -147,7 +147,7 @@ const APPS = [
 const linkOf = a => LINKS[a[0]] || a[4];
 
 // ---------------- الصفحات ----------------
-const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['meetings', 'الاجتماعات', 'meet'], ['g', 'المالية'], ['settle', 'تسويات مقدمي الخدمة', 'money'], ['g', 'الموارد البشرية'], ['approvals', 'مركز الموافقات', 'inbox'], ['myreq', 'طلباتي', 'req'], ['hr', 'ملفات الموظفين', 'card'], ['payroll', 'الرواتب', 'pay'], ['g', 'الأنظمة'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
+const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['meetings', 'الاجتماعات', 'meet'], ['g', 'المالية'], ['settle', 'تسويات مقدمي الخدمة', 'money'], ['g', 'الموارد البشرية'], ['approvals', 'مركز الموافقات', 'inbox'], ['myreq', 'طلباتي', 'req'], ['hr', 'ملفات الموظفين', 'card'], ['payroll', 'الرواتب', 'pay'], ['g', 'الأنظمة'], ['docs', 'المستندات الذكية', 'spark'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
 const V = {};
 const loadingCard = () => S.err ? `<div class="card empty">${esc(S.err)}</div>` : '<div class="card empty"><span class="spin"></span> جارٍ تحميل البيانات من نبضي CRM…</div>';
 
@@ -206,7 +206,7 @@ V.next = () => head('المراحل القادمة', 'هذه هي المرحلة
 
 // ---------------- الصلاحيات (للمدير العام) ----------------
 const P = { list: null, audit: null, sel: '', err: '' };
-const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['apps', 'جميع البرامج']];
+const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['docs', 'المستندات الذكية'], ['apps', 'جميع البرامج']];
 async function loadPerms() {
   try {
     const [a, l] = await Promise.all([getDocs(col('adm_access')), getDocs(col('adm_audit')).catch(() => null)]);
@@ -232,7 +232,7 @@ V.perms = () => {
     <fieldset class="cbx"><legend>نطاق الشركات (إلزامي)</legend>${COMPANIES.map(c => `<label><input type="checkbox" name="pCo" value="${c[0]}" ${(A.cos || []).includes(c[0]) ? 'checked' : ''}> ${c[1]}</label>`).join('')}</fieldset>
     <fieldset class="cbx"><legend>الأقسام (اتركها فارغة لكل الأقسام)</legend>${[...new Set(emps.map(e => e.department || 'غير محدد'))].map(d => `<label><input type="checkbox" name="pDep" value="${esc(d)}" ${(A.deps || []).includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('')}</fieldset>
     <label style="display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:14px"><input type="checkbox" id="pSal" ${A.sal ? 'checked' : ''} style="width:18px;height:18px"> يرى الرواتب وبيانات الموظفين المالية</label>
-    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${(['approvals', 'hr', 'payroll'].includes(p[0]) ? LV : LV.slice(0, 2)).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
+    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${(['approvals', 'hr', 'payroll', 'docs'].includes(p[0]) ? LV : LV.slice(0, 2)).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
     <p style="color:var(--mute);font-size:12.5px">مركز الموافقات: «يعتمد» تتيح قبول الطلبات ورفضها. ملفات الموظفين والرواتب: لا تظهر إلا مع تفعيل «يرى الرواتب»، و«يعدّل» تتيح التعديل. صفحات الـCRM تتطلب وجود «نبضي» ضمن نطاق الشركات.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="pSave">حفظ الصلاحيات</button>${P.list[accId(sel)] && P.list[accId(sel)].active !== false ? '<button class="btn g" id="pOff" style="color:var(--bad)">إيقاف الدخول</button>' : ''}<button class="btn g" data-psel="">إغلاق</button></div>`
     : '<h3>تعديل الصلاحيات</h3><div class="empty">اختر موظفًا من القائمة لمنحه دخولًا أو تعديل صلاحياته.</div>'}</div>
@@ -460,6 +460,80 @@ async function savePay(status) {
   catch (e) { alertMsg('تعذّر الحفظ: ' + (e?.code || '')); }
 }
 
+// ---------------- المستندات الذكية ----------------
+const DC = { list: null, cur: null, busy: '', err: '' };
+async function loadDocs() { try { const s = await getDocs(col('adm_docs')); DC.list = []; s.forEach(d => DC.list.push(d.data())); DC.list.sort((a, b) => b.at - a.at); } catch (e) { DC.list = []; DC.err = 'تعذّر تحميل الأرشيف: ' + (e?.code || ''); } render(); }
+const loadJS = u => new Promise((ok, no) => { if (document.querySelector(`script[src="${u}"]`)) return ok(); const s = document.createElement('script'); s.src = u; s.onload = ok; s.onerror = () => no(new Error('تعذّر تحميل مكتبة القراءة')); document.head.appendChild(s); });
+const b64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('تعذّر قراءة الملف')); r.readAsDataURL(f); });
+async function analyzeFile(f) {
+  if (f.size > 10 * 1024 * 1024) { alertMsg('الحد الأقصى لحجم الملف 10 ميجابايت'); return; }
+  const nm = f.name.toLowerCase(); DC.busy = 'جارٍ قراءة «' + f.name + '»…'; DC.cur = null; render();
+  try {
+    const body = { action: 'analyze', fileName: f.name, wish: ($('dWish') || {}).value || '', companies: COMPANIES.map(c => ({ id: c[0], name: c[1] })) };
+    if (/\.(xlsx|xls|csv)$/.test(nm)) {
+      await loadJS('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
+      const wb = XLSX.read(await f.arrayBuffer()); let t = '';
+      for (const sn of wb.SheetNames.slice(0, 5)) t += '\n### ورقة: ' + sn + '\n' + XLSX.utils.sheet_to_csv(wb.Sheets[sn]).split('\n').slice(0, 400).join('\n');
+      body.text = t.slice(0, 60000);
+    } else if (/\.(pdf|png|jpe?g|webp)$/.test(nm)) { body.data = await b64(f); body.mimeType = f.type || (nm.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'); }
+    else throw new Error('نوع الملف غير مدعوم. المدعوم: PDF والصور وExcel وCSV');
+    DC.busy = 'جارٍ الفهم والتحليل والحساب…'; render();
+    body.idToken = await auth.currentUser.getIdToken();
+    const r = await Promise.race([fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) }).then(x => x.json()), new Promise((_, rej) => setTimeout(() => rej(new Error('تأخر الرد، حاول مرة أخرى')), 120000))]);
+    if (!r.ok) throw new Error(r.error || 'تعذّر التحليل');
+    const res = r.result || {}; checkMath(res);
+    const id = 'dc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const rec = { id, file: f.name, at: Date.now(), by: ME.name, done: false, type: res.type || '', company_id: res.company_id || '', party: res.party || '', total: +res.total || +res.net_due || 0, currency: res.currency || '', summary: res.summary || '', result: JSON.stringify(res) };
+    try { await setDoc(doc(col('adm_docs'), id), rec); } catch (e) { DC.err = 'حُلّل المستند لكن تعذّر حفظه في الأرشيف'; }
+    DC.list = [rec, ...(DC.list || [])]; DC.cur = rec; audit(`تحليل مستند: ${rec.type} — ${f.name}`);
+  } catch (e) { alertMsg(e.message || 'تعذّر التحليل'); }
+  DC.busy = ''; render();
+}
+function checkMath(r) {
+  r.warnings = Array.isArray(r.warnings) ? r.warnings.filter(Boolean) : []; const n = x => +x || 0;
+  if (n(r.subtotal) && n(r.total) && r.type !== 'مستخلص أعمال') { const d = n(r.subtotal) + n(r.vat) - n(r.deductions) - n(r.total); if (Math.abs(d) > 1) r.warnings.push('مراجعة المنظومة: الإجمالي لا يساوي الصافي مع الضريبة (فرق ' + fmt(d) + ')'); }
+  if (n(r.subtotal) && n(r.vat_rate) && n(r.vat)) { const v = n(r.subtotal) * n(r.vat_rate) / (n(r.vat_rate) > 1 ? 100 : 1); if (Math.abs(v - n(r.vat)) > 1) r.warnings.push('مراجعة المنظومة: الضريبة المحسوبة ' + fmt(v) + ' بدلًا من ' + fmt(r.vat)); }
+  if (Array.isArray(r.journal) && r.journal.length) { const dr = r.journal.reduce((a, j) => a + n(j.debit), 0), cr = r.journal.reduce((a, j) => a + n(j.credit), 0); if (Math.abs(dr - cr) > 1) r.warnings.push('مراجعة المنظومة: القيد غير متوازن'); }
+}
+const coName = id => (COMPANIES.find(c => c[0] === id) || [id, id || 'غير محددة'])[1];
+function docCard(rec) {
+  let r = {}; try { r = JSON.parse(rec.result || '{}'); } catch (e) {}
+  const n = x => +x || 0, cur = esc(r.currency || ''), w = r.warnings || [];
+  const f = [['النوع', r.type], ['الشركة', coName(r.company_id)], ['الطرف', r.party], ['رقم المستند', r.doc_no], ['التاريخ', r.date], ['قبل الضريبة', n(r.subtotal) ? sar(r.subtotal) + ' ' + cur : ''], ['الضريبة', n(r.vat) ? sar(r.vat) + ' ' + cur : ''], ['ضمان أعمال محتجز', n(r.retention) ? sar(r.retention) + ' ' + cur : ''], ['مستخلصات سابقة', n(r.previous) ? sar(r.previous) + ' ' + cur : ''], ['الإجمالي', n(r.total) ? sar(r.total) + ' ' + cur : ''], ['الصافي المستحق', n(r.net_due) ? sar(r.net_due) + ' ' + cur : '']].filter(x => x[1]);
+  const can = lv('docs') >= 2;
+  return `<div class="card" style="margin-top:16px" id="dCur"><h3>${esc(r.type || 'مستند')} — ${esc(rec.file)} <span class="tag ${w.length ? 'warn' : 'ok'}">${w.length ? w.length + ' ملاحظات' : 'الحسابات سليمة'}</span></h3>
+  <p style="margin-top:0">${esc(r.summary || '')}</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px">${f.map(x => `<div><div style="color:var(--mute);font-size:12px">${x[0]}</div><b>${esc(x[1])}</b></div>`).join('')}</div>
+  ${r.company_reason ? `<p style="color:var(--mute);font-size:13px">سبب ربطه بالشركة: ${esc(r.company_reason)}</p>` : ''}
+  ${Array.isArray(r.lines) && r.lines.length ? `<div class="scroll"><table class="stack"><thead><tr><th>البند</th><th>الكمية</th><th>السعر</th><th>القيمة</th></tr></thead><tbody>${r.lines.slice(0, 40).map(l => `<tr><td data-l="البند">${esc(l.desc || '')}</td><td data-l="الكمية" class="num">${l.qty ? fmt(l.qty) : ''}</td><td data-l="السعر" class="num">${l.price ? sar(l.price) : ''}</td><td data-l="القيمة" class="num">${l.amount ? sar(l.amount) : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  ${Array.isArray(r.journal) && r.journal.length ? `<h3 style="margin-top:14px">القيد المقترح</h3><table><thead><tr><th>الحساب</th><th>مدين</th><th>دائن</th></tr></thead><tbody>${r.journal.map(j => `<tr><td>${esc(j.account || '')}</td><td class="num">${n(j.debit) ? sar(j.debit) : ''}</td><td class="num">${n(j.credit) ? sar(j.credit) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${w.length ? `<ul class="feed" style="margin-top:10px">${w.map(x => `<li><div>⚠ ${esc(x)}</div></li>`).join('')}</ul>` : ''}
+  ${can && !rec.done ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${(r.actions || []).some(a => a.kind === 'approval') || n(r.net_due) || n(r.total) ? `<button class="btn" data-dsend="${esc(rec.id)}">إرسال لمركز الموافقات</button>` : ''}<button class="btn g" data-ddone="${esc(rec.id)}">اعتماد الحفظ في الأرشيف</button></div>` : rec.done ? '<p><span class="tag ok">تم التنفيذ</span></p>' : ''}
+  ${(r.actions || []).length ? `<p style="color:var(--mute);font-size:13px;margin-bottom:0">الإجراءات المقترحة: ${(r.actions || []).map(a => esc(a.label)).join(' • ')}</p>` : ''}</div>`;
+}
+V.docs = () => {
+  if (!DC.list) { loadDocs(); return head('المستندات الذكية', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
+  const can = lv('docs') >= 2;
+  return head('المستندات الذكية', 'ارفع أي فاتورة أو فاتورة ضريبية أو مستخلص أو كشف حساب أو ملف إكسل، فيتعرّف النظام على نوعه والشركة التابع لها، ويحسب الضريبة والصافي، ويقترح القيد والإجراء.') + `${DC.err ? `<div class="note">${esc(DC.err)}</div>` : ''}
+  ${can ? `<label class="card" id="drop" style="display:block;text-align:center;border:2px dashed var(--line);padding:30px;cursor:pointer"><b style="display:block;font-size:16px;margin-bottom:4px">${DC.busy ? '<span class="spin"></span> ' + esc(DC.busy) : 'اسحب الملف هنا أو اضغط للاختيار'}</b><span style="color:var(--mute);font-size:13px">PDF، صور، Excel، CSV — حتى 10 ميجابايت</span><input type="file" id="dFile" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv" hidden ${DC.busy ? 'disabled' : ''}></label>
+  <div style="margin-top:10px"><input id="dWish" placeholder="ماذا تريد من الملف؟ (اختياري) مثال: سجّلها على شركة الاستيراد واحسب الضريبة" style="${inp}"></div>` : ''}
+  ${DC.cur ? docCard(DC.cur) : ''}
+  <div class="card scroll" style="margin-top:16px"><h3>أرشيف المستندات</h3>${DC.list.length ? `<table class="stack"><thead><tr><th>الملف</th><th>النوع</th><th>الشركة</th><th>الطرف</th><th>الإجمالي</th><th>التاريخ</th><th></th></tr></thead><tbody>${DC.list.map(d => `<tr><td data-l="الملف">${esc(d.file)}</td><td data-l="النوع">${esc(d.type || '—')}</td><td data-l="الشركة">${esc(coName(d.company_id))}</td><td data-l="الطرف">${esc(d.party || '—')}</td><td data-l="الإجمالي" class="num">${d.total ? sar(d.total) + ' ' + esc(d.currency || '') : '—'}</td><td data-l="التاريخ" class="num">${new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td><button class="btn g" data-dopen="${esc(d.id)}" style="min-height:34px">عرض</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">لم تُرفع مستندات بعد.</div>'}</div>`;
+};
+async function docDone(id, send) {
+  const d = (DC.list || []).find(x => x.id === id); if (!d) return;
+  try {
+    if (send) {
+      let r = {}; try { r = JSON.parse(d.result || '{}'); } catch (e) {}
+      const rid = 'rq_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      await setDoc(doc(col('adm_requests'), rid), { id: rid, acc: myAcc(), empId: ME.emp?.id || 'manager', name: ME.name, dept: '', type: 'مستند مالي: ' + (d.type || ''), details: `${d.party || ''} — ${coName(d.company_id)} — ${d.file}`, from: '', to: '', amount: +r.net_due || +d.total || 0, status: 'pending', createdAt: Date.now(), docId: id });
+      RQ.all = null;
+    }
+    const up = { ...d, done: true, doneBy: ME.name, doneAt: Date.now() }; await setDoc(doc(col('adm_docs'), id), up); Object.assign(d, up);
+    audit((send ? 'إرسال مستند للموافقات: ' : 'اعتماد حفظ مستند: ') + d.file); alertMsg(send ? 'أُرسل إلى مركز الموافقات' : 'حُفظ في الأرشيف', true); render();
+  } catch (e) { alertMsg('تعذّر التنفيذ: ' + (e?.code || '')); }
+}
+
 function head(t, p) { return `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div></div>`; }
 function bar(label, n, mx) { return `<div class="bar"><span>${esc(label)}</span><div class="track"><i style="width:${mx ? n / mx * 100 : 0}%"></i></div><span class="num">${fmt(n)}</span></div>`; }
 
@@ -480,6 +554,9 @@ document.addEventListener('click', ev => {
   if (b.dataset.save) { const v = String(document.querySelector(`[data-link="${b.dataset.save}"]`).value || '').trim(); if (!/^https:\/\//.test(v)) { alertMsg('يرجى لصق رابط يبدأ بـ https://'); return; } LINKS[b.dataset.save] = v; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.unlink) { delete LINKS[b.dataset.unlink]; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.stmt !== undefined) { SET.open = b.dataset.stmt; if (SET.open) svc('finance', { name: SET.open, full: true }, 'fin:' + SET.open); render(); if (SET.open) setTimeout(() => $('stmt') && $('stmt').scrollIntoView({ behavior: 'smooth' }), 50); return; }
+  if (b.dataset.dopen) { DC.cur = (DC.list || []).find(x => x.id === b.dataset.dopen) || null; render(); setTimeout(() => $('dCur') && $('dCur').scrollIntoView({ behavior: 'smooth' }), 50); return; }
+  if (b.dataset.dsend) { docDone(b.dataset.dsend, true); return; }
+  if (b.dataset.ddone) { docDone(b.dataset.ddone, false); return; }
   if (b.dataset.dec) { const [id, st] = b.dataset.dec.split(':'); decide(id, st); return; }
   if (b.dataset.hsel !== undefined) { HR.sel = b.dataset.hsel; render(); setTimeout(() => $('hEdit') && $('hEdit').scrollIntoView({ behavior: 'smooth' }), 50); return; }
   if (b.id === 'pSaveM') { savePay(); return; }
@@ -489,12 +566,15 @@ document.addEventListener('click', ev => {
   if (b.dataset.psel !== undefined) { P.sel = b.dataset.psel; render(); if (P.sel) $('pEdit').scrollIntoView({ behavior: 'smooth' }); return; }
   if (b.id === 'pSave') { savePerms(false); return; }
   if (b.id === 'pOff') { savePerms(true); return; }
-  if (b.id === 'refBtn') { if (!ME.basic) loadAll(); Object.keys(X).forEach(k => delete X[k]); RQ.mine = null; RQ.all = null; HR.map = null; HR.att = {}; if (ME.mgr) { P.list = null; P.audit = null; } return; }
+  if (b.id === 'refBtn') { DC.list = null; if (!ME.basic) loadAll(); Object.keys(X).forEach(k => delete X[k]); RQ.mine = null; RQ.all = null; HR.map = null; HR.att = {}; if (ME.mgr) { P.list = null; P.audit = null; } return; }
   if (b.id === 'menuBtn') { $('side').classList.toggle('open'); return; }
   if (b.id === 'outBtn') { signOut(auth).finally(() => location.reload()); return; }
 });
 function alertMsg(m, ok) { const s = $('sync'); s.innerHTML = `<span class="tag ${ok ? 'ok' : 'bad'}">${esc(m)}</span>`; setTimeout(setSync, 3500); }
 document.addEventListener('submit', ev => { if (ev.target.id === 'rqF') { ev.preventDefault(); submitReq(); } else if (ev.target.id === 'hF') { ev.preventDefault(); saveHr(); } });
+document.addEventListener('change', ev => { if (ev.target.id === 'dFile' && ev.target.files[0]) analyzeFile(ev.target.files[0]); });
+document.addEventListener('dragover', ev => { if (ev.target.closest && ev.target.closest('#drop')) ev.preventDefault(); });
+document.addEventListener('drop', ev => { if (ev.target.closest && ev.target.closest('#drop')) { ev.preventDefault(); const f = ev.dataTransfer.files[0]; if (f && !DC.busy) analyzeFile(f); } });
 document.addEventListener('change', ev => { if (ev.target.id === 'pM' && ev.target.value) { HR.month = ev.target.value; render(); } });
 document.addEventListener('input', ev => { if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 window.addEventListener('hashchange', render);
