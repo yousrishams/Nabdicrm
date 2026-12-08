@@ -43,7 +43,9 @@ const CRM_PAGES = ['home', 'team', 'contracts', 'sales', 'settle', 'meetings'];
 function lv(k) {
   if (ME.mgr) return 3;
   if (k === 'perms' || k === 'next') return 0;
+  if (k === 'myreq') return ME.emp ? 1 : 0;
   const a = ME.acc; if (!a || a.active === false) return 0;
+  if ((k === 'hr' || k === 'payroll') && !a.sal) return 0;
   if (CRM_PAGES.includes(k) && !(a.cos || []).includes('nabdi')) return 0;
   return +((a.perms || {})[k] || 0);
 }
@@ -70,7 +72,11 @@ const IC = {
   portal: 'c:12,12,9|M3 12h18|M12 3a14 14 0 0 1 0 18|M12 3a14 14 0 0 0 0 18',
   spark: 'M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z',
   next: 'M5 12h14|m12 5 7 7-7 7',
-  perms: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z|m9 12 2 2 4-4'
+  perms: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z|m9 12 2 2 4-4',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2|M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
+  req: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z|M14 2v6h6|M12 18v-6|M9 15h6',
+  card: 'r:2,5,20,14|c:8,11,2|M5 16c.5-1.5 1.7-2 3-2s2.5.5 3 2|M14 10h5|M14 14h4',
+  pay: 'r:2,6,20,12|c:12,12,2.5|M6 12h.01|M18 12h.01'
 };
 const ic = k => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (IC[k] || '').split('|').map(s => s.startsWith('c:') ? (a => `<circle cx="${a[0]}" cy="${a[1]}" r="${a[2]}"/>`)(s.slice(2).split(',')) : s.startsWith('r:') ? (a => `<rect x="${a[0]}" y="${a[1]}" width="${a[2]}" height="${a[3]}" rx="2"/>`)(s.slice(2).split(',')) : `<path d="${s}"/>`).join('') + '</svg>';
 
@@ -141,7 +147,7 @@ const APPS = [
 const linkOf = a => LINKS[a[0]] || a[4];
 
 // ---------------- الصفحات ----------------
-const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['meetings', 'الاجتماعات', 'meet'], ['g', 'المالية'], ['settle', 'تسويات مقدمي الخدمة', 'money'], ['g', 'الأنظمة'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
+const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['meetings', 'الاجتماعات', 'meet'], ['g', 'المالية'], ['settle', 'تسويات مقدمي الخدمة', 'money'], ['g', 'الموارد البشرية'], ['approvals', 'مركز الموافقات', 'inbox'], ['myreq', 'طلباتي', 'req'], ['hr', 'ملفات الموظفين', 'card'], ['payroll', 'الرواتب', 'pay'], ['g', 'الأنظمة'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
 const V = {};
 const loadingCard = () => S.err ? `<div class="card empty">${esc(S.err)}</div>` : '<div class="card empty"><span class="spin"></span> جارٍ تحميل البيانات من نبضي CRM…</div>';
 
@@ -200,7 +206,7 @@ V.next = () => head('المراحل القادمة', 'هذه هي المرحلة
 
 // ---------------- الصلاحيات (للمدير العام) ----------------
 const P = { list: null, audit: null, sel: '', err: '' };
-const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['apps', 'جميع البرامج']];
+const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['apps', 'جميع البرامج']];
 async function loadPerms() {
   try {
     const [a, l] = await Promise.all([getDocs(col('adm_access')), getDocs(col('adm_audit')).catch(() => null)]);
@@ -225,8 +231,9 @@ V.perms = () => {
    <div class="card" id="pEdit">${sel ? `<h3>صلاحيات: ${esc(sel.name)}</h3>
     <fieldset class="cbx"><legend>نطاق الشركات (إلزامي)</legend>${COMPANIES.map(c => `<label><input type="checkbox" name="pCo" value="${c[0]}" ${(A.cos || []).includes(c[0]) ? 'checked' : ''}> ${c[1]}</label>`).join('')}</fieldset>
     <fieldset class="cbx"><legend>الأقسام (اتركها فارغة لكل الأقسام)</legend>${[...new Set(emps.map(e => e.department || 'غير محدد'))].map(d => `<label><input type="checkbox" name="pDep" value="${esc(d)}" ${(A.deps || []).includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('')}</fieldset>
-    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${LV.slice(0, 2).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
-    <p style="color:var(--mute);font-size:12.5px">صفحات المدخل الحالية للعرض فقط؛ مستويا «يعدّل» و«يعتمد» يُفعَّلان مع الأقسام التالية. صفحات الـCRM تتطلب وجود «نبضي» ضمن نطاق الشركات.</p>
+    <label style="display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:14px"><input type="checkbox" id="pSal" ${A.sal ? 'checked' : ''} style="width:18px;height:18px"> يرى الرواتب وبيانات الموظفين المالية</label>
+    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${(['approvals', 'hr', 'payroll'].includes(p[0]) ? LV : LV.slice(0, 2)).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
+    <p style="color:var(--mute);font-size:12.5px">مركز الموافقات: «يعتمد» تتيح قبول الطلبات ورفضها. ملفات الموظفين والرواتب: لا تظهر إلا مع تفعيل «يرى الرواتب»، و«يعدّل» تتيح التعديل. صفحات الـCRM تتطلب وجود «نبضي» ضمن نطاق الشركات.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="pSave">حفظ الصلاحيات</button>${P.list[accId(sel)] && P.list[accId(sel)].active !== false ? '<button class="btn g" id="pOff" style="color:var(--bad)">إيقاف الدخول</button>' : ''}<button class="btn g" data-psel="">إغلاق</button></div>`
     : '<h3>تعديل الصلاحيات</h3><div class="empty">اختر موظفًا من القائمة لمنحه دخولًا أو تعديل صلاحياته.</div>'}</div>
   </div>
@@ -242,7 +249,7 @@ async function savePerms(off) {
     if (!cos.length) { alertMsg('حدّد شركة واحدة على الأقل في نطاق الموظف'); return; }
     const deps = [...document.querySelectorAll('input[name=pDep]:checked')].map(x => x.value);
     const perms = {}; document.querySelectorAll('select[name=pPerm]').forEach(s => { perms[s.dataset.k] = +s.value; });
-    rec = { empId: e.id, name: e.name, email: id + '@' + STAFF_DOMAIN, cos, deps, perms, active: true, updatedAt: Date.now(), updatedBy: ME.name };
+    rec = { empId: e.id, name: e.name, email: id + '@' + STAFF_DOMAIN, cos, deps, perms, sal: !!($('pSal') && $('pSal').checked), active: true, updatedAt: Date.now(), updatedBy: ME.name };
   }
   try {
     await setDoc(doc(col('adm_access'), id), rec);
@@ -327,6 +334,132 @@ function ctrSection() {
   <div class="chips" style="margin-bottom:12px">${Object.entries(groups).sort((a, b) => b[1].length - a[1].length).map(([k, v]) => `<span class="tag">${esc(k)}: ${v.length}</span>`).join('')}</div>
   ${pend.length ? `<table class="stack"><thead><tr><th>رقم العقد</th><th>المنشأة</th><th>الموظف</th><th>تاريخ الإنشاء</th><th>الحالة</th></tr></thead><tbody>${pend.map(c => `<tr><td data-l="رقم العقد">${esc(c.no)}</td><td data-l="المنشأة"><b>${esc(c.trade || c.name)}</b></td><td data-l="الموظف">${esc(c.staff || '—')}</td><td data-l="تاريخ الإنشاء" class="num">${esc(String(c.created).slice(0, 10))}</td><td data-l="الحالة"><span class="tag warn">${esc(c.status || '—')}</span></td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد عقود معلّقة.</div>'}</div>`;
 }
+// ---------------- الطلبات والموافقات ----------------
+const REQ_TYPES = ['إجازة سنوية', 'إجازة مرضية', 'إجازة طارئة', 'إذن تأخير أو خروج', 'عمل من المنزل', 'سلفة', 'خطاب تعريف بالراتب', 'شهادة خبرة', 'طلب شراء', 'أخرى'];
+const RQ = { mine: null, all: null, err: '' };
+const myAcc = () => ME.mgr ? 'manager' : accId(ME.emp);
+async function loadMyReq() { try { const s = await getDocs(query(col('adm_requests'), where('acc', '==', myAcc()))); RQ.mine = []; s.forEach(d => RQ.mine.push(d.data())); RQ.mine.sort((a, b) => b.createdAt - a.createdAt); } catch (e) { RQ.mine = []; RQ.err = 'تعذّر تحميل الطلبات: ' + (e?.code || ''); } render(); }
+async function loadAllReq() { try { const s = await getDocs(col('adm_requests')); RQ.all = []; s.forEach(d => RQ.all.push(d.data())); RQ.all.sort((a, b) => b.createdAt - a.createdAt); } catch (e) { RQ.all = []; RQ.err = 'تعذّر تحميل الطلبات: ' + (e?.code || ''); } render(); }
+const rqTag = s => s === 'approved' ? '<span class="tag ok">مقبول</span>' : s === 'rejected' ? '<span class="tag bad">مرفوض</span>' : '<span class="tag warn">قيد المراجعة</span>';
+const inp = 'border:1px solid var(--line);border-radius:9px;padding:9px 12px;min-height:44px;font-size:16px;width:100%;background:#fff';
+V.myreq = () => {
+  if (!RQ.mine) { loadMyReq(); return head('طلباتي', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
+  return head('طلباتي', 'قدّم طلبك وتابع حالته. يصل الطلب إلى المسؤول المختص للمراجعة والاعتماد.') + `
+  <div class="grid two"><div class="card"><h3>طلب جديد</h3><form id="rqF" style="display:grid;gap:10px">
+   <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">نوع الطلب<select id="rqT" style="${inp}">${REQ_TYPES.map(t => `<option>${t}</option>`).join('')}</select></label>
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">من تاريخ<input type="date" id="rqFrom" style="${inp}"></label><label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">إلى تاريخ<input type="date" id="rqTo" style="${inp}"></label></div>
+   <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">المبلغ (للسلفة أو الشراء)<input type="number" id="rqAmt" min="0" step="1" inputmode="numeric" style="${inp}"></label>
+   <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">التفاصيل<textarea id="rqD" rows="3" required style="${inp}"></textarea></label>
+   <button class="btn" type="submit" style="justify-content:center;min-height:44px">إرسال الطلب</button></form></div>
+  <div class="card scroll"><h3>طلباتي السابقة</h3>${RQ.mine.length ? `<table class="stack"><thead><tr><th>الطلب</th><th>التاريخ</th><th>الحالة</th><th>ملاحظة المراجع</th></tr></thead><tbody>${RQ.mine.map(r => `<tr><td data-l="الطلب"><b>${esc(r.type)}</b><br><small style="color:var(--mute)">${esc(r.details)}</small></td><td data-l="التاريخ" class="num">${new Date(r.createdAt).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td data-l="الحالة">${rqTag(r.status)}</td><td data-l="ملاحظة المراجع">${esc(r.note || '—')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد طلبات.</div>'}</div></div>`;
+};
+V.approvals = () => {
+  if (!RQ.all) { loadAllReq(); return head('مركز الموافقات', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
+  const can = lv('approvals') >= 3, list = RQ.all.filter(r => byScope(r.name)), pend = list.filter(r => r.status === 'pending'), done = list.filter(r => r.status !== 'pending').slice(0, 40);
+  if (!X.contractsAll && lv('contracts') > 0) svc('contractsAll');
+  const ctr = X.contractsAll && X.contractsAll.data ? (X.contractsAll.data.contracts || []).filter(c => /بانتظار|انتظار|مراجعة/.test(c.status || '')) : [];
+  return head('مركز الموافقات', 'طلبات الموظفين من إجازات وسلف وأذونات وغيرها، مع العقود التي تنتظر الاعتماد.') + `${RQ.err ? `<div class="note">${esc(RQ.err)}</div>` : ''}
+  <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))"><div class="card kpi hero"><div class="l">طلبات تنتظر القرار</div><div class="v">${pend.length}</div></div><div class="card kpi"><div class="l">عقود تنتظر الاعتماد</div><div class="v">${ctr.length}</div></div></div>
+  <div class="card scroll" style="margin-top:16px"><h3>طلبات تنتظر القرار</h3>${pend.length ? `<table class="stack"><thead><tr><th>الموظف</th><th>الطلب</th><th>الفترة / المبلغ</th><th>تاريخ الطلب</th><th>القرار</th></tr></thead><tbody>${pend.map(r => `<tr><td data-l="الموظف"><b>${esc(r.name)}</b><br><small style="color:var(--mute)">${esc(r.dept || '')}</small></td><td data-l="الطلب"><b>${esc(r.type)}</b><br><small>${esc(r.details)}</small></td><td data-l="الفترة / المبلغ" class="num">${r.from ? esc(r.from) + (r.to ? ' ← ' + esc(r.to) : '') : ''}${r.amount ? '<br>' + fmt(r.amount) : ''}</td><td data-l="تاريخ الطلب" class="num">${new Date(r.createdAt).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td data-l="القرار">${can ? `<div style="display:grid;gap:6px;min-width:180px"><input data-note="${esc(r.id)}" placeholder="ملاحظة (اختياري)" style="border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:14px"><div style="display:flex;gap:6px"><button class="btn" data-dec="${esc(r.id)}:approved" style="min-height:34px;background:var(--ok)">اعتماد</button><button class="btn g" data-dec="${esc(r.id)}:rejected" style="min-height:34px;color:var(--bad)">رفض</button></div></div>` : '<span class="tag">للعرض فقط</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد طلبات معلّقة.</div>'}</div>
+  ${ctr.length ? `<div class="card scroll" style="margin-top:16px"><h3>عقود تنتظر الاعتماد <a class="btn g" style="min-height:34px" target="_blank" rel="noopener" href="${esc(linkOf(APPS.find(a => a[0] === 'contracts')))}">فتح نظام العقود</a></h3><table class="stack"><thead><tr><th>رقم العقد</th><th>المنشأة</th><th>الموظف</th><th>التاريخ</th></tr></thead><tbody>${ctr.map(c => `<tr><td data-l="رقم العقد">${esc(c.no)}</td><td data-l="المنشأة"><b>${esc(c.trade || c.name)}</b></td><td data-l="الموظف">${esc(c.staff || '—')}</td><td data-l="التاريخ" class="num">${esc(String(c.created).slice(0, 10))}</td></tr>`).join('')}</tbody></table></div>` : ''}
+  <div class="card scroll" style="margin-top:16px"><h3>آخر القرارات</h3>${done.length ? `<table class="stack"><thead><tr><th>الموظف</th><th>الطلب</th><th>القرار</th><th>بواسطة</th></tr></thead><tbody>${done.map(r => `<tr><td data-l="الموظف">${esc(r.name)}</td><td data-l="الطلب">${esc(r.type)}</td><td data-l="القرار">${rqTag(r.status)}${r.note ? '<br><small>' + esc(r.note) + '</small>' : ''}</td><td data-l="بواسطة">${esc(r.decidedBy || '—')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد قرارات بعد.</div>'}</div>`;
+};
+async function submitReq() {
+  const type = $('rqT').value, details = $('rqD').value.trim(); if (!details) { alertMsg('يرجى كتابة تفاصيل الطلب'); return; }
+  const me = S.employees.find(e => e.id === ME.emp?.id) || loginEmps.find(e => e.id === ME.emp?.id) || {};
+  const id = 'rq_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  const rec = { id, acc: myAcc(), empId: ME.emp?.id || 'manager', name: ME.name, dept: me.department || '', type, details, from: $('rqFrom').value || '', to: $('rqTo').value || '', amount: +$('rqAmt').value || 0, status: 'pending', createdAt: Date.now() };
+  try { await setDoc(doc(col('adm_requests'), id), rec); RQ.mine = [rec, ...(RQ.mine || [])]; if (RQ.all) RQ.all = [rec, ...RQ.all]; audit(`طلب جديد من ${ME.name}: ${type}`); alertMsg('أُرسل الطلب', true); render(); }
+  catch (e) { alertMsg('تعذّر إرسال الطلب: ' + (e?.code || '')); }
+}
+async function decide(id, status) {
+  const r = (RQ.all || []).find(x => x.id === id); if (!r) return;
+  const note = (document.querySelector(`[data-note="${CSS.escape(id)}"]`) || {}).value || '';
+  const up = { ...r, status, note: note.trim(), decidedBy: ME.name, decidedAt: Date.now() };
+  try { await setDoc(doc(col('adm_requests'), id), up); Object.assign(r, up); audit(`${status === 'approved' ? 'اعتماد' : 'رفض'} طلب ${r.type} لـ${r.name}`); alertMsg(status === 'approved' ? 'اعتُمد الطلب' : 'رُفض الطلب', true); render(); }
+  catch (e) { alertMsg('تعذّر حفظ القرار: ' + (e?.code || '')); }
+}
+
+// ---------------- ملفات الموظفين والرواتب ----------------
+const HR = { map: null, pay: {}, att: {}, month: cairoDate().slice(0, 7), sel: '', err: '' };
+async function loadHr() { try { const s = await getDocs(col('adm_hr')); HR.map = {}; s.forEach(d => { HR.map[d.id] = d.data(); }); } catch (e) { HR.map = {}; HR.err = 'تعذّر تحميل ملفات الموظفين: ' + (e?.code || ''); } render(); }
+const daysLeft = d => d ? Math.round((new Date(d + 'T00:00:00') - new Date(cairoDate() + 'T00:00:00')) / 864e5) : null;
+const DOC_TYPES = ['الهوية / الإقامة', 'جواز السفر', 'عقد العمل', 'التأمين الطبي', 'التأمينات الاجتماعية'];
+V.hr = () => {
+  if (!S.loaded) return head('ملفات الموظفين', '') + loadingCard();
+  if (!HR.map) { loadHr(); return head('ملفات الموظفين', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
+  const em = S.employees.filter(empInScope), edit = lv('hr') >= 2, sel = em.find(e => accId(e) === HR.sel), R0 = sel ? (HR.map[accId(sel)] || {}) : null;
+  const alerts = []; em.forEach(e => { const r = HR.map[accId(e)] || {}; (r.docs || []).forEach(d => { const n = daysLeft(d.expiry); if (n !== null && n <= 60) alerts.push([e.name, d.type, d.expiry, n]); }); });
+  return head('ملفات الموظفين', 'البيانات الوظيفية والمالية لكل موظف، وتنبيهات انتهاء الوثائق. هذه البيانات لا تظهر إلا للمدير العام ومن منحه صلاحية رؤية الرواتب.') + `${HR.err ? `<div class="note">${esc(HR.err)}</div>` : ''}
+  ${alerts.length ? `<div class="card" style="margin-bottom:16px"><h3>وثائق تنتهي خلال 60 يومًا <span class="tag bad">${alerts.length}</span></h3><ul class="feed">${alerts.sort((a, b) => a[3] - b[3]).map(a => `<li><div><b>${esc(a[0])}</b> — ${esc(a[1])}<small>${a[3] < 0 ? 'منتهية منذ ' + (-a[3]) + ' يومًا' : 'تنتهي خلال ' + a[3] + ' يومًا'} (${esc(a[2])})</small></div></li>`).join('')}</ul></div>` : ''}
+  <div class="grid two"><div class="card scroll"><h3>الموظفون</h3><table class="stack"><thead><tr><th>الموظف</th><th>الدولة</th><th>الراتب الأساسي</th><th>تاريخ التعيين</th><th></th></tr></thead><tbody>
+  ${em.map(e => { const r = HR.map[accId(e)] || {}; return `<tr><td data-l="الموظف"><b>${esc(e.name)}</b><br><small style="color:var(--mute)">${esc(e.department || '')}</small></td><td data-l="الدولة">${r.country === 'SA' ? 'السعودية' : r.country === 'EG' ? 'مصر' : '—'}</td><td data-l="الراتب الأساسي" class="num">${r.salary ? fmt(r.salary) + ' ' + (r.cur === 'SAR' ? 'ر.س' : 'ج.م') : '—'}</td><td data-l="تاريخ التعيين" class="num">${esc(r.joinDate || '—')}</td><td><button class="btn g" data-hsel="${esc(accId(e))}" style="min-height:34px">${edit ? 'تعديل' : 'عرض'}</button></td></tr>`; }).join('')}
+  </tbody></table></div>
+  <div class="card" id="hEdit">${sel ? `<h3>${esc(sel.name)}</h3><form id="hF" style="display:grid;gap:10px">
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+    <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">الدولة<select id="hC" style="${inp}"><option value="EG" ${R0.country !== 'SA' ? 'selected' : ''}>مصر</option><option value="SA" ${R0.country === 'SA' ? 'selected' : ''}>السعودية</option></select></label>
+    <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">العملة<select id="hCur" style="${inp}"><option value="EGP" ${R0.cur !== 'SAR' ? 'selected' : ''}>جنيه مصري</option><option value="SAR" ${R0.cur === 'SAR' ? 'selected' : ''}>ريال سعودي</option></select></label>
+    <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">الراتب الأساسي<input id="hS" type="number" min="0" value="${esc(R0.salary || '')}" style="${inp}"></label>
+    <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">البدلات الشهرية<input id="hA" type="number" min="0" value="${esc(R0.allow || '')}" style="${inp}"></label>
+    <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">تاريخ التعيين<input id="hJ" type="date" value="${esc(R0.joinDate || '')}" style="${inp}"></label>
+    <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">رصيد الإجازات (يوم)<input id="hL" type="number" min="0" value="${esc(R0.leave ?? '')}" style="${inp}"></label>
+   </div>
+   <fieldset class="cbx" style="display:grid;gap:8px"><legend>تواريخ انتهاء الوثائق</legend>${DOC_TYPES.map((t, i) => { const d = (R0.docs || []).find(x => x.type === t) || {}; return `<label style="display:grid;grid-template-columns:1fr 170px;gap:8px;align-items:center">${t}<input type="date" data-hdoc="${i}" value="${esc(d.expiry || '')}" style="${inp}"></label>`; }).join('')}</fieldset>
+   ${edit ? '<button class="btn" type="submit" style="justify-content:center;min-height:44px">حفظ</button>' : ''}</form>` : '<h3>بيانات الموظف</h3><div class="empty">اختر موظفًا لعرض بياناته.</div>'}</div></div>`;
+};
+async function saveHr() {
+  const e = S.employees.find(x => accId(x) === HR.sel); if (!e) return;
+  const docs = DOC_TYPES.map((t, i) => ({ type: t, expiry: (document.querySelector(`[data-hdoc="${i}"]`) || {}).value || '' })).filter(d => d.expiry);
+  const rec = { acc: accId(e), empId: e.id, name: e.name, country: $('hC').value, cur: $('hCur').value, salary: +$('hS').value || 0, allow: +$('hA').value || 0, joinDate: $('hJ').value || '', leave: $('hL').value === '' ? null : +$('hL').value, docs, updatedAt: Date.now(), updatedBy: ME.name };
+  try { await setDoc(doc(col('adm_hr'), rec.acc), rec); HR.map[rec.acc] = rec; audit(`تحديث ملف الموظف ${e.name}`); alertMsg('حُفظت البيانات', true); render(); }
+  catch (err) { alertMsg('تعذّر الحفظ: ' + (err?.code || '')); }
+}
+async function loadMonth(m) {
+  HR.att[m] = { loading: true };
+  try {
+    const [y, mo] = m.split('-').map(Number), last = new Date(y, mo, 0).getDate();
+    const [a, p] = await Promise.all([getDocs(query(col('attendance'), where('date', '>=', m + '-01'), where('date', '<=', m + '-' + String(last).padStart(2, '0')))), getDoc(doc(col('adm_payroll'), m))]);
+    const rows = []; a.forEach(d => rows.push(d.data())); HR.att[m] = { rows }; HR.pay[m] = p.exists() ? p.data() : { month: m, items: {}, status: 'draft' };
+  } catch (e) { HR.att[m] = { rows: [], err: e?.code || 'error' }; HR.pay[m] = HR.pay[m] || { month: m, items: {}, status: 'draft' }; }
+  render();
+}
+function payRows(m) {
+  const at = HR.att[m]?.rows || [], P0 = HR.pay[m] || { items: {} };
+  return S.employees.filter(empInScope).map(e => {
+    const r = HR.map[accId(e)] || {}, mine = at.filter(x => x.employeeId === e.id), days = mine.length;
+    const hours = mine.reduce((s, x) => s + hoursOf(x), 0), ot = mine.reduce((s, x) => s + Math.max(0, hoursOf(x) - 6), 0);
+    const it = (P0.items || {})[accId(e)] || {}, base = r.salary || 0, allow = r.allow || 0;
+    const otPay = base ? base / 26 / 6 * ot * (P0.otRate || 1) : 0;
+    const net = base + allow + otPay + (+it.bonus || 0) - (+it.ded || 0) - (+it.adv || 0);
+    return { e, r, days, hours, ot, otPay, it, base, allow, net };
+  });
+}
+V.payroll = () => {
+  if (!S.loaded) return head('الرواتب', '') + loadingCard();
+  if (!HR.map) { loadHr(); return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
+  const m = HR.month; if (!HR.att[m]) { loadMonth(m); return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ حساب الشهر…</div>'; }
+  if (HR.att[m].loading) return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ حساب الشهر…</div>';
+  const rows = payRows(m), P0 = HR.pay[m], edit = lv('payroll') >= 2 && P0.status !== 'approved', canAp = lv('payroll') >= 3;
+  const tot = c => rows.filter(x => (x.r.cur || 'EGP') === c).reduce((s, x) => s + x.net, 0);
+  const missing = rows.filter(x => !x.base).length;
+  return head('الرواتب', 'تُحسب من الراتب الأساسي والبدلات في ملفات الموظفين، والساعات الإضافية من الحضور الفعلي في الـCRM (ما زاد على 6 ساعات يوميًا)، مع الحوافز والخصومات والسلف.') + `
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><label style="font-size:14px">الشهر <input type="month" id="pM" value="${m}" style="border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:40px;font-size:15px"></label><span class="tag ${P0.status === 'approved' ? 'ok' : 'warn'}">${P0.status === 'approved' ? 'معتمد — ' + esc(P0.approvedBy || '') : 'مسودة'}</span>${missing ? `<span class="tag bad">${missing} موظفين بلا راتب أساسي في ملفاتهم</span>` : ''}</div>
+  <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="card kpi hero"><div class="l">صافي رواتب مصر</div><div class="v">${fmt(tot('EGP'))} ج.م</div></div><div class="card kpi"><div class="l">صافي رواتب السعودية</div><div class="v">${fmt(tot('SAR'))} ر.س</div></div><div class="card kpi"><div class="l">إجمالي الساعات الإضافية</div><div class="v">${rows.reduce((s, x) => s + x.ot, 0).toFixed(1)}</div></div></div>
+  <div class="card scroll" style="margin-top:16px"><table class="stack"><thead><tr><th>الموظف</th><th>أيام الحضور</th><th>الساعات</th><th>إضافي</th><th>الأساسي + البدلات</th><th>قيمة الإضافي</th><th>حافز</th><th>خصم</th><th>سلفة</th><th>الصافي</th></tr></thead><tbody>
+  ${rows.map(x => { const k = accId(x.e), cur = x.r.cur === 'SAR' ? 'ر.س' : 'ج.م', f = (n, v) => edit ? `<input type="number" min="0" data-pi="${esc(k)}:${n}" value="${esc(v || '')}" style="width:90px;border:1px solid var(--line);border-radius:7px;padding:5px 6px;font-size:14px">` : fmt(v); return `<tr><td data-l="الموظف"><b>${esc(x.e.name)}</b></td><td data-l="أيام الحضور" class="num">${x.days}</td><td data-l="الساعات" class="num">${x.hours.toFixed(1)}</td><td data-l="إضافي" class="num">${x.ot.toFixed(1)}</td><td data-l="الأساسي + البدلات" class="num">${x.base ? fmt(x.base + x.allow) : '—'}</td><td data-l="قيمة الإضافي" class="num">${fmt(x.otPay)}</td><td data-l="حافز">${f('bonus', x.it.bonus)}</td><td data-l="خصم">${f('ded', x.it.ded)}</td><td data-l="سلفة">${f('adv', x.it.adv)}</td><td data-l="الصافي" class="num"><b>${fmt(x.net)} ${cur}</b></td></tr>`; }).join('')}
+  </tbody></table>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${edit ? '<button class="btn g" id="pSaveM">حفظ المسودة</button>' : ''}${canAp && P0.status !== 'approved' ? '<button class="btn" id="pApprove">اعتماد مسير الشهر</button>' : ''}${canAp && P0.status === 'approved' ? '<button class="btn g" id="pReopen">إعادة فتح المسير</button>' : ''}</div>
+  <p style="color:var(--mute);font-size:12.5px;margin-bottom:0">قيمة ساعة الإضافي = الراتب الأساسي ÷ 26 يومًا ÷ 6 ساعات. التأمينات والضرائب لا تُحتسب هنا حتى تُعتمد نسبها لكل دولة.</p></div>`;
+};
+async function savePay(status) {
+  const m = HR.month, P0 = HR.pay[m] || { items: {} }; const items = { ...(P0.items || {}) };
+  document.querySelectorAll('[data-pi]').forEach(i => { const [k, n] = i.dataset.pi.split(':'); items[k] = { ...(items[k] || {}), [n]: +i.value || 0 }; });
+  const rec = { ...P0, month: m, items, status: status || P0.status || 'draft', updatedAt: Date.now(), updatedBy: ME.name, ...(status === 'approved' ? { approvedBy: ME.name, approvedAt: Date.now(), totals: { EGP: payRows(m).filter(x => (x.r.cur || 'EGP') === 'EGP').reduce((s, x) => s + x.net, 0), SAR: payRows(m).filter(x => x.r.cur === 'SAR').reduce((s, x) => s + x.net, 0) } } : {}) };
+  HR.pay[m] = rec;
+  try { await setDoc(doc(col('adm_payroll'), m), rec); audit(status === 'approved' ? `اعتماد مسير رواتب ${m}` : status === 'draft' ? `إعادة فتح مسير رواتب ${m}` : `حفظ مسودة رواتب ${m}`); alertMsg(status === 'approved' ? 'اعتُمد مسير الرواتب' : 'حُفظ', true); render(); }
+  catch (e) { alertMsg('تعذّر الحفظ: ' + (e?.code || '')); }
+}
+
 function head(t, p) { return `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div></div>`; }
 function bar(label, n, mx) { return `<div class="bar"><span>${esc(label)}</span><div class="track"><i style="width:${mx ? n / mx * 100 : 0}%"></i></div><span class="num">${fmt(n)}</span></div>`; }
 
@@ -347,15 +480,22 @@ document.addEventListener('click', ev => {
   if (b.dataset.save) { const v = String(document.querySelector(`[data-link="${b.dataset.save}"]`).value || '').trim(); if (!/^https:\/\//.test(v)) { alertMsg('يرجى لصق رابط يبدأ بـ https://'); return; } LINKS[b.dataset.save] = v; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.unlink) { delete LINKS[b.dataset.unlink]; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.stmt !== undefined) { SET.open = b.dataset.stmt; if (SET.open) svc('finance', { name: SET.open, full: true }, 'fin:' + SET.open); render(); if (SET.open) setTimeout(() => $('stmt') && $('stmt').scrollIntoView({ behavior: 'smooth' }), 50); return; }
+  if (b.dataset.dec) { const [id, st] = b.dataset.dec.split(':'); decide(id, st); return; }
+  if (b.dataset.hsel !== undefined) { HR.sel = b.dataset.hsel; render(); setTimeout(() => $('hEdit') && $('hEdit').scrollIntoView({ behavior: 'smooth' }), 50); return; }
+  if (b.id === 'pSaveM') { savePay(); return; }
+  if (b.id === 'pApprove') { savePay('approved'); return; }
+  if (b.id === 'pReopen') { savePay('draft'); return; }
   if (b.dataset.retry) { const k = b.dataset.retry; delete X[k]; render(); return; }
   if (b.dataset.psel !== undefined) { P.sel = b.dataset.psel; render(); if (P.sel) $('pEdit').scrollIntoView({ behavior: 'smooth' }); return; }
   if (b.id === 'pSave') { savePerms(false); return; }
   if (b.id === 'pOff') { savePerms(true); return; }
-  if (b.id === 'refBtn') { loadAll(); Object.keys(X).forEach(k => delete X[k]); if (ME.mgr) { P.list = null; P.audit = null; } return; }
+  if (b.id === 'refBtn') { if (!ME.basic) loadAll(); Object.keys(X).forEach(k => delete X[k]); RQ.mine = null; RQ.all = null; HR.map = null; HR.att = {}; if (ME.mgr) { P.list = null; P.audit = null; } return; }
   if (b.id === 'menuBtn') { $('side').classList.toggle('open'); return; }
   if (b.id === 'outBtn') { signOut(auth).finally(() => location.reload()); return; }
 });
 function alertMsg(m, ok) { const s = $('sync'); s.innerHTML = `<span class="tag ${ok ? 'ok' : 'bad'}">${esc(m)}</span>`; setTimeout(setSync, 3500); }
+document.addEventListener('submit', ev => { if (ev.target.id === 'rqF') { ev.preventDefault(); submitReq(); } else if (ev.target.id === 'hF') { ev.preventDefault(); saveHr(); } });
+document.addEventListener('change', ev => { if (ev.target.id === 'pM' && ev.target.value) { HR.month = ev.target.value; render(); } });
 document.addEventListener('input', ev => { if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 window.addEventListener('hashchange', render);
 
@@ -390,7 +530,7 @@ async function denied(msg) { try { await signOut(auth); } catch (e) {} showLogin
 function enter(name, role) {
   ME.name = name; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
   $('meName').textContent = name; $('meRole').textContent = role; $('meAv').textContent = String(name || 'م').trim().slice(0, 1);
-  render(); loadAll();
+  render(); if (!ME.basic) loadAll();
 }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
@@ -400,8 +540,13 @@ onAuthStateChanged(auth, async user => {
   if (email.endsWith('@' + STAFF_DOMAIN)) {
     const id = email.split('@')[0];
     let acc = null; try { const s = await getDoc(doc(col('adm_access'), id)); acc = s.exists() ? s.data() : null; } catch (e) { acc = null; }
-    if (!acc || acc.active === false || !(acc.cos || []).length) { await denied('ليس لديك صلاحية دخول المدخل الإداري. يرجى التواصل مع المدير العام.'); return; }
-    ME.mgr = false; ME.acc = acc; ME.emp = { id: acc.empId, name: acc.name };
+    if (!acc || acc.active === false || !(acc.cos || []).length) {
+      if (!loginEmps.length) await loadLoginNames();
+      const e = loginEmps.find(x => accId(x) === id);
+      ME.mgr = false; ME.acc = null; ME.basic = true; ME.emp = { id: e ? e.id : id, name: e ? e.name : '' };
+      location.hash = 'myreq'; enter(e ? e.name : 'موظف', 'تقديم الطلبات'); return;
+    }
+    ME.mgr = false; ME.basic = false; ME.acc = acc; ME.emp = { id: acc.empId, name: acc.name };
     enter(acc.name || 'موظف', 'صلاحية ممنوحة');
     audit(`دخول ${acc.name || ''} إلى المدخل الإداري`);
     return;
