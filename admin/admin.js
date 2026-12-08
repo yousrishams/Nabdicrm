@@ -482,7 +482,7 @@ function payRows(m) {
     const r = HR.map[p.key] || {}, mine = p.crm ? at.filter(x => x.employeeId === p.e.id) : [], days = mine.length;
     const hours = mine.reduce((s, x) => s + hoursOf(x), 0), ot = mine.reduce((s, x) => s + Math.max(0, hoursOf(x) - 6), 0);
     const it = (P0.items || {})[p.key] || {}, base = r.salary || 0, allow = r.allow || 0;
-    const otPay = base ? base / 26 / 6 * ot * (P0.otRate || 1) : 0;
+    const otPay = P0.otOn && base ? base / 26 / 6 * ot * (P0.otRate || 1) : 0;
     const net = base + allow + otPay + (+it.bonus || 0) - (+it.ded || 0) - (+it.adv || 0);
     return { p, r, days, hours, ot, otPay, it, base, allow, net };
   });
@@ -512,7 +512,7 @@ function payLive() {
     const g = f => pnum((tr.querySelector(`[data-f="${f}"]`) || {}).value), base = g('salary'), cur = (tr.querySelector('[data-f="cur"]') || {}).value || tr.dataset.cur || 'EGP';
     const ot = base ? base / 26 / 6 * (+tr.dataset.ot || 0) * (+tr.dataset.rate || 1) : 0, net = base + g('allow') + ot + g('bonus') - g('ded') - g('adv');
     const sIn = tr.querySelector('[data-f="salary"]'); if (sIn) sIn.classList.toggle('miss', !base);
-    tr.querySelector('.po').textContent = tr.dataset.crm === '1' ? fmt(ot) : '—'; tr.querySelector('.pn').textContent = fmt(net) + ' ' + curTxt(cur); tr.querySelector('.pn').classList.toggle('neg', net < 0);
+    tr.querySelector('.po').textContent = tr.dataset.crm === '1' && +tr.dataset.rate ? fmt(ot) : '—'; tr.querySelector('.pn').textContent = fmt(net) + ' ' + curTxt(cur); tr.querySelector('.pn').classList.toggle('neg', net < 0);
     if (!base) miss++; tot[cur === 'SAR' ? 'SAR' : 'EGP'] += net;
   });
   const set = (id, t) => { const e = $(id); if (e) e.textContent = t; };
@@ -525,13 +525,13 @@ V.payroll = () => {
   const m = HR.month; if (!HR.att[m]) { loadMonth(m); return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ حساب الشهر…</div>'; }
   if (HR.att[m].loading) return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ حساب الشهر…</div>';
   const rows = payRows(m), P0 = HR.pay[m], edit = lv('payroll') >= 2 && P0.status !== 'approved', salEdit = pySalEdit(), canAp = lv('payroll') >= 3 && CO.cur === 'all';
-  const tot = c => rows.filter(x => (x.r.cur || 'EGP') === c).reduce((s, x) => s + x.net, 0), missing = rows.filter(x => !x.base).length, rate = P0.otRate || 1;
+  const tot = c => rows.filter(x => (x.r.cur || 'EGP') === c).reduce((s, x) => s + x.net, 0), missing = rows.filter(x => !x.base).length, rate = P0.otOn ? (P0.otRate || 1) : 0;
   const inpS = 'pin';
   const num = (k, f, v, ro, extra = '') => ro ? `<span class="num">${v ? fmt(v) : '—'}</span>` : `<input class="pin ${extra}" inputmode="decimal" autocomplete="off" data-pf="${esc(k)}:${f}" data-f="${f}" value="${v ? esc(Math.round(v * 100) / 100) : ''}" placeholder="0">`;
   return `<div class="ttl"><div><h1>الرواتب</h1><p>مسير شهري لموظفي جميع الشركات. موظفو نبضي تُحتسب ساعاتهم الإضافية من الحضور الفعلي في الـCRM (ما زاد على 6 ساعات يوميًا).</p></div>
    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><select id="pM" title="اختر الشهر" style="${inp};width:auto;min-height:42px;font-weight:600">${lastMonths(24).reverse().map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${mLabel(x, 1)}</option>`).join('')}</select><span class="tag ${P0.status === 'approved' ? 'ok' : 'warn'}">${P0.status === 'approved' ? 'معتمد — ' + esc(P0.approvedBy || '') : 'مسودة'}</span></div></div>
   <div class="pytb"><div class="pys"><input id="pyQ" placeholder="ابحث باسم الموظف…" value="${esc(PY.q)}" autocomplete="off"></div>
-   <div class="pyb">${edit ? `<button class="btn g" id="pyTpl">${ic('card')} تنزيل نموذج Excel</button><label class="btn g" style="cursor:pointer">${ic('req')} رفع ملف Excel<input type="file" id="pyFile" accept=".xlsx,.xls,.csv" hidden></label>` : ''}<button class="btn g" id="pyExp">${ic('pay')} تصدير المسير</button></div></div>
+   <div class="pyb"><label class="sw ${edit ? '' : 'off'}" title="عند التفعيل تُضاف قيمة الساعات الإضافية إلى الصافي"><input type="checkbox" data-pyot="1" ${P0.otOn ? 'checked' : ''} ${edit ? '' : 'disabled'}><i></i><span>احتساب الساعات الإضافية</span></label>${edit ? `<button class="btn g" id="pyTpl">${ic('card')} تنزيل نموذج Excel</button><label class="btn g" style="cursor:pointer">${ic('req')} رفع ملف Excel<input type="file" id="pyFile" accept=".xlsx,.xls,.csv" hidden></label>` : ''}<button class="btn g" id="pyExp">${ic('pay')} تصدير المسير</button></div></div>
   <div id="pyMiss" class="note" style="${missing ? '' : 'display:none;'}margin-bottom:14px">${missing ? missing + ' موظفين بلا راتب أساسي' : ''}</div>
   <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="card kpi hero"><div class="l">صافي الرواتب بالجنيه</div><div class="v" id="pyTE">${fmt(tot('EGP'))} ج.م</div></div><div class="card kpi"><div class="l">صافي الرواتب بالريال</div><div class="v" id="pyTS">${fmt(tot('SAR'))} ر.س</div></div><div class="card kpi"><div class="l">عدد الموظفين</div><div class="v">${rows.length}</div><div class="d">في هذا المسير</div></div></div>
   <div class="card scroll" style="margin-top:16px;padding:0"><table class="stack pay"><thead><tr><th>الموظف</th><th>الحضور</th><th>الراتب الأساسي</th><th>البدلات</th><th>العملة</th><th>قيمة الإضافي</th><th>حافز</th><th>خصم</th><th>سلفة</th><th>الصافي</th></tr></thead><tbody>
@@ -541,12 +541,12 @@ V.payroll = () => {
    <td data-l="الراتب الأساسي">${num(k, 'salary', x.base, !salEdit, x.base ? '' : 'miss')}</td>
    <td data-l="البدلات">${num(k, 'allow', x.allow, !salEdit)}</td>
    <td data-l="العملة">${salEdit ? `<select class="pin cs" data-pf="${esc(k)}:cur" data-f="cur"><option value="EGP" ${cur === 'EGP' ? 'selected' : ''}>جنيه</option><option value="SAR" ${cur === 'SAR' ? 'selected' : ''}>ريال</option></select>` : (cur === 'SAR' ? 'ريال' : 'جنيه')}</td>
-   <td data-l="قيمة الإضافي" class="num po">${x.p.crm ? fmt(x.otPay) : '—'}</td>
+   <td data-l="قيمة الإضافي" class="num po">${x.p.crm && P0.otOn ? fmt(x.otPay) : '—'}</td>
    <td data-l="حافز">${num(k, 'bonus', x.it.bonus, !edit)}</td><td data-l="خصم">${num(k, 'ded', x.it.ded, !edit)}</td><td data-l="سلفة">${num(k, 'adv', x.it.adv, !edit)}</td>
    <td data-l="الصافي" class="num pn ${x.net < 0 ? 'neg' : ''}">${fmt(x.net)} ${curTxt(cur)}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">لا يوجد موظفون.</td></tr>'}
   </tbody></table></div>
   <div class="pybar"><span id="pyDirty" class="tag warn" style="${PY.dirty ? '' : 'display:none'}">تغييرات غير محفوظة</span><span style="flex:1"></span>${edit ? '<button class="btn g" id="pSaveM">حفظ المسودة</button>' : ''}${canAp && P0.status !== 'approved' ? '<button class="btn" id="pApprove">اعتماد مسير الشهر</button>' : ''}${canAp && P0.status === 'approved' ? '<button class="btn g" id="pReopen">إعادة فتح المسير</button>' : ''}${lv('payroll') >= 3 && CO.cur !== 'all' ? '<span style="color:var(--mute);font-size:13px">اعتماد المسير يتم من «كل الشركات».</span>' : ''}</div>
-  <p style="color:var(--mute);font-size:12.5px">قيمة ساعة الإضافي = الراتب الأساسي ÷ 26 يومًا ÷ 6 ساعات. التأمينات والضرائب لا تُحتسب هنا حتى تُعتمد نسبها لكل دولة. ${salEdit ? 'تعديل الراتب الأساسي والبدلات والعملة هنا يُحفظ في ملف الموظف.' : ''}</p>${PY.imp ? pyPreview() : ''}`;
+  <p style="color:var(--mute);font-size:12.5px">الساعات الإضافية لا تُحتسب إلا إذا فعّلت «احتساب الساعات الإضافية»؛ وقيمة الساعة = الراتب الأساسي ÷ 26 يومًا ÷ 6 ساعات. التأمينات والضرائب لا تُحتسب هنا حتى تُعتمد نسبها لكل دولة. ${salEdit ? 'تعديل الراتب الأساسي والبدلات والعملة هنا يُحفظ في ملف الموظف.' : ''}</p>${PY.imp ? pyPreview() : ''}`;
 };
 async function pyTemplate() {
   try {
@@ -959,7 +959,7 @@ document.addEventListener('submit', ev => { const fid = ev.target.id; if (fid ==
 document.addEventListener('change', ev => { if (ev.target.id === 'dFile' && ev.target.files[0]) analyzeFile(ev.target.files[0]); });
 document.addEventListener('dragover', ev => { if (ev.target.closest && ev.target.closest('#drop')) ev.preventDefault(); });
 document.addEventListener('drop', ev => { if (ev.target.closest && ev.target.closest('#drop')) { ev.preventDefault(); const f = ev.dataTransfer.files[0]; if (f && !DC.busy) analyzeFile(f); } });
-document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.pydef) { PY.imp.defCur = t.value; render(); return; } if (t.dataset && t.dataset.pymap !== undefined) { const r = PY.imp.rows[+t.dataset.pymap]; r.p = t.value ? people().find(p => p.key === t.value) || null : null; render(); return; } if (t.id === 'pyFile') { const f = t.files && t.files[0]; t.value = ''; if (f) pyRead(f); return; } if (t.dataset && t.dataset.pf) { payLive(); pyDirty(); return; } if (t.id === 'pM' && t.value) { HR.month = t.value; PY.dirty = false; PY.chg = new Set(); render(); } else if (t.id === 'fM' && t.value) { FIN.month = t.value; render(); } else if (t.dataset.dco !== undefined) setDocMeta(t.dataset.dco, { company_id: t.value }); else if (t.dataset.ddir !== undefined) setDocMeta(t.dataset.ddir, { dir: t.value }); });
+document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.pyot) { pySync(); const m0 = HR.month; HR.pay[m0] = { ...(HR.pay[m0] || { items: {} }), otOn: t.checked }; PY.dirty = true; render(); return; } if (t.dataset && t.dataset.pydef) { PY.imp.defCur = t.value; render(); return; } if (t.dataset && t.dataset.pymap !== undefined) { const r = PY.imp.rows[+t.dataset.pymap]; r.p = t.value ? people().find(p => p.key === t.value) || null : null; render(); return; } if (t.id === 'pyFile') { const f = t.files && t.files[0]; t.value = ''; if (f) pyRead(f); return; } if (t.dataset && t.dataset.pf) { payLive(); pyDirty(); return; } if (t.id === 'pM' && t.value) { HR.month = t.value; PY.dirty = false; PY.chg = new Set(); render(); } else if (t.id === 'fM' && t.value) { FIN.month = t.value; render(); } else if (t.dataset.dco !== undefined) setDocMeta(t.dataset.dco, { company_id: t.value }); else if (t.dataset.ddir !== undefined) setDocMeta(t.dataset.ddir, { dir: t.value }); });
 document.addEventListener('input', ev => { if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 window.addEventListener('hashchange', render);
 
