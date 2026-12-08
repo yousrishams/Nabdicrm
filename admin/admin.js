@@ -637,7 +637,8 @@ function render() {
   const NV = []; PAGES.forEach((p, i) => { if (p[0] === 'g') { let j = i + 1, any = false; while (j < PAGES.length && PAGES[j][0] !== 'g') { if (lv(PAGES[j][0]) > 0) any = true; j++; } if (any) NV.push(p); } else if (lv(p[0]) > 0) NV.push(p); });
   if (!k) { $('nav').innerHTML = ''; $('view').innerHTML = '<div class="card empty">لم تُمنح أي صفحة لهذا الحساب بعد. يرجى التواصل مع المدير العام.</div>'; return; }
   if (!CO.loaded) { CO.loaded = 'loading'; loadCompanies(); }
-  const al = allowedCos(); $('coSw').innerHTML = al.length > 1 ? [['all', ME.mgr ? 'كل الشركات' : 'كل شركاتي'], ...COMPANIES.filter(c => al.includes(c[0]))].map(c => `<button data-cosw="${esc(c[0])}" class="${CO.cur === c[0] ? 'on' : ''}">${esc(c[1])}</button>`).join('') : (al.length ? `<span class="tag">${esc(coName(al[0]))}</span>` : '');
+  const al = allowedCos(); if (!$('coSw')) { const d = document.createElement('div'); d.id = 'coSw'; d.className = 'cosw'; const t = document.querySelectorAll('.top .tr'); (t[t.length - 1] || document.body).prepend(d); }
+  $('coSw').innerHTML = al.length > 1 ? [['all', ME.mgr ? 'كل الشركات' : 'كل شركاتي'], ...COMPANIES.filter(c => al.includes(c[0]))].map(c => `<button data-cosw="${esc(c[0])}" class="${CO.cur === c[0] ? 'on' : ''}">${esc(c[1])}</button>`).join('') : (al.length ? `<span class="tag">${esc(coName(al[0]))}</span>` : '');
   $('nav').innerHTML = NV.map(p => p[0] === 'g' ? `<div class="grp">${p[1]}</div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
   $('crPg').textContent = (PAGES.find(p => p[0] === k) || [])[1] || '';
   document.querySelector('.crumb small').textContent = CO.cur === 'all' ? 'كل الشركات' : coName(CO.cur);
