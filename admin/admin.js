@@ -548,16 +548,6 @@ V.payroll = () => {
   <div class="pybar"><span id="pyDirty" class="tag warn" style="${PY.dirty ? '' : 'display:none'}">تغييرات غير محفوظة</span><span style="flex:1"></span>${edit ? '<button class="btn g" id="pSaveM">حفظ المسودة</button>' : ''}${canAp && P0.status !== 'approved' ? '<button class="btn" id="pApprove">اعتماد مسير الشهر</button>' : ''}${canAp && P0.status === 'approved' ? '<button class="btn g" id="pReopen">إعادة فتح المسير</button>' : ''}${lv('payroll') >= 3 && CO.cur !== 'all' ? '<span style="color:var(--mute);font-size:13px">اعتماد المسير يتم من «كل الشركات».</span>' : ''}</div>
   <p style="color:var(--mute);font-size:12.5px">قيمة ساعة الإضافي = الراتب الأساسي ÷ 26 يومًا ÷ 6 ساعات. التأمينات والضرائب لا تُحتسب هنا حتى تُعتمد نسبها لكل دولة. ${salEdit ? 'تعديل الراتب الأساسي والبدلات والعملة هنا يُحفظ في ملف الموظف.' : ''}</p>${PY.imp ? pyPreview() : ''}`;
 };
-function pyPreview() {
-  const I = PY.imp, ok = I.rows.filter(r => r.p), bad = I.rows.filter(r => !r.p);
-  const cell = (o, n, cur) => n === undefined ? '<span style="color:var(--mute)">—</span>' : (o !== n ? `<b>${cur ? n : fmt(n)}</b><small class="sub">كان ${cur ? (o || '—') : fmt(o)}</small>` : (cur ? n : fmt(n)));
-  return `<div class="mdl" data-pyclose="1"><div class="card mdc" style="width:min(900px,100%);max-height:88vh;overflow:auto"><h3>مراجعة الملف قبل التطبيق</h3>
-  <p style="margin:0;color:var(--mute);font-size:13.5px">الملف: ${esc(I.file)} — ${ok.length} موظفًا مطابقًا${bad.length ? ` و${bad.length} غير موجود` : ''}. لن يُحفظ شيء حتى تضغط «حفظ المسودة».${I.noSal ? ' <b>أعمدة الراتب والبدلات تُتجاهل لأنه لا تملك صلاحية تعديلها.</b>' : ''}</p>
-  <div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الأساسي</th><th>البدلات</th><th>العملة</th><th>حافز</th><th>خصم</th><th>سلفة</th></tr></thead><tbody>
-  ${ok.map(r => { const o = r.old, v = r.v; return `<tr><td data-l="الموظف"><b>${esc(r.p.name)}</b></td><td data-l="الأساسي" class="num">${cell(o.salary, v.salary)}</td><td data-l="البدلات" class="num">${cell(o.allow, v.allow)}</td><td data-l="العملة">${v.cur === undefined ? '<span style="color:var(--mute)">—</span>' : cell(o.cur === 'SAR' ? 'ريال' : 'جنيه', v.cur === 'SAR' ? 'ريال' : 'جنيه', 1)}</td><td data-l="حافز" class="num">${cell(o.bonus, v.bonus)}</td><td data-l="خصم" class="num">${cell(o.ded, v.ded)}</td><td data-l="سلفة" class="num">${cell(o.adv, v.adv)}</td></tr>`; }).join('')}
-  ${bad.map(r => `<tr><td data-l="الموظف"><b>${esc(r.name)}</b></td><td colspan="6"><span class="tag bad">غير موجود في المنظومة — لن يُطبَّق</span></td></tr>`).join('')}</tbody></table></div>
-  <div style="display:flex;gap:8px"><button class="btn" data-pyapply="1" ${ok.length ? '' : 'disabled'}>تطبيق على المسودة</button><button class="btn g" data-pyclose="1">إلغاء</button></div></div></div>`;
-}
 async function pyTemplate() {
   try {
     pySync(); await loadJS(XLSX_URL); const m = HR.month, rows = payRows(m);
@@ -576,27 +566,59 @@ async function pyExport() {
     const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, 'مسير ' + m); XLSX.writeFile(wb, `مسير-رواتب-${m}.xlsx`); audit('تصدير مسير رواتب ' + m);
   } catch (e) { alertMsg(e.message || 'تعذّر التصدير'); }
 }
+const PALIAS = (() => { try { return JSON.parse(localStorage.getItem('nabdiPyAlias') || '{}'); } catch (e) { return {}; } })();
+function pyFind(name, list, co) {
+  const n = nm(name); if (!n) return null;
+  if (PALIAS[n]) { const a = list.find(p => p.key === PALIAS[n]); if (a) return a; }
+  let c = list.filter(p => nm(p.name) === n);
+  if (!c.length) { const T = n.split(' '); c = list.filter(p => { const t = nm(p.name).split(' '); return t.length && t[0] === T[0] && (t.length === 1 || T.length === 1 || t.slice(1).some(w => T.includes(w))); }); if (c.length > 1) { const best = c.filter(p => nm(p.name).split(' ').filter(w => T.includes(w)).length >= 2); if (best.length) c = best; } }
+  if (c.length > 1 && co) { const c2 = c.filter(p => nm(coName(p.co)) === nm(co)); if (c2.length) c = c2; }
+  return c.length === 1 ? c[0] : null;
+}
+const PHEAD2 = [['inc', ['اجمالي الحوافز', 'مجموع الحوافز', 'اجمالي الحافز', 'اجمالي حوافز']], ['cnt', ['العقد', 'العقود', 'عدد العقود', 'عدد الحوافز']], ['ideal', ['الموظف المثالي', 'مكافاه الموظف المثالي', 'مكافاه مثالي']], ['title', ['الوظيفه', 'المسمي الوظيفي', 'المسمى الوظيفي']]];
 async function pyRead(f) {
   try {
     await loadJS(XLSX_URL); const wb = XLSX.read(await f.arrayBuffer()), sn = wb.SheetNames.find(n => nm(n) !== nm('تعليمات')) || wb.SheetNames[0];
     const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: true }); let hi = -1, idx = {};
-    for (let i = 0; i < Math.min(aoa.length, 15) && hi < 0; i++) { const t = {}; (aoa[i] || []).forEach((c, j) => { const n = nm(c); PHEAD.forEach(h => { if (t[h[0]] === undefined && h[2].some(a => nm(a) === n)) t[h[0]] = j; }); }); if (t.name !== undefined) { hi = i; idx = t; } }
-    if (hi < 0) return alertMsg('لم أجد عمود «الموظف» في الملف. استخدم النموذج المنزَّل من هنا.');
-    const people0 = people(), m = HR.month, items = (HR.pay[m] || {}).items || {}, salOk = pySalEdit(), rows = [];
+    const hdr = (i, j) => nm((aoa[i] || [])[j]) || (i > 0 ? nm((aoa[i - 1] || [])[j]) : '');
+    for (let i = 0; i < Math.min(aoa.length, 15) && hi < 0; i++) { const t = {}, w = Math.max(...aoa.slice(0, 15).map(r => (r || []).length), 0);
+      for (let j = 0; j < w; j++) { const n = hdr(i, j); if (!n) continue; PHEAD.concat(PHEAD2.map(h => [h[0], '', h[1]])).forEach(h => { if (t[h[0]] === undefined && h[2].some(a => nm(a) === n)) t[h[0]] = j; }); }
+      if (t.name !== undefined) { hi = i; idx = t; } }
+    if (hi < 0) return alertMsg('لم أجد عمود «اسم الموظف» في الملف. تأكد أن الصف العلوي للجدول يحتوي «اسم الموظف».');
+    const list = people(), m = HR.month, salOk = pySalEdit(), rows = [], at = c => String((aoa || [])[c] || '');
     for (const r of aoa.slice(hi + 1)) {
+      if (r.some(c => nm(c) === nm('الاجماليات'))) break;
       const name = String(r[idx.name] || '').trim(); if (!name) continue;
-      let cands = people0.filter(p => nm(p.name) === nm(name)); if (cands.length > 1 && idx.co !== undefined) { const c2 = cands.filter(p => nm(coName(p.co)) === nm(r[idx.co])); if (c2.length) cands = c2; }
-      const p = cands[0] || null, val = f2 => idx[f2] === undefined || String(r[idx[f2]]).trim() === '' ? undefined : pnum(r[idx[f2]]);
-      const v = { bonus: val('bonus'), ded: val('ded'), adv: val('adv') }; if (salOk) { v.salary = val('salary'); v.allow = val('allow'); v.cur = idx.cur !== undefined ? (pcur(r[idx.cur]) || undefined) : undefined; }
-      if (p) { const h = HR.map[p.key] || {}, it = items[p.key] || {}; rows.push({ p, v, old: { salary: h.salary || 0, allow: h.allow || 0, cur: h.cur || 'EGP', bonus: it.bonus || 0, ded: it.ded || 0, adv: it.adv || 0 } }); } else rows.push({ name, p: null });
+      const g = k => idx[k] === undefined || String(r[idx[k]]).trim() === '' ? undefined : pnum(r[idx[k]]);
+      let bonus; const inc = g('inc'), cnt = g('cnt'), rate = g('bonus'), ideal = g('ideal');
+      if (inc !== undefined) bonus = inc; else if (cnt !== undefined && rate !== undefined) bonus = cnt * rate; else bonus = rate;
+      if (ideal !== undefined) bonus = (bonus || 0) + ideal;
+      const v = { bonus, ded: g('ded'), adv: g('adv') }; if (salOk) { v.salary = g('salary'); v.allow = g('allow'); v.cur = idx.cur !== undefined ? (pcur(r[idx.cur]) || undefined) : undefined; }
+      const p = pyFind(name, list, idx.co !== undefined ? r[idx.co] : '');
+      if (!p && !Object.values(v).some(x => x !== undefined)) continue;
+      rows.push({ name, p, v, title: idx.title !== undefined ? String(r[idx.title] || '').trim() : '' });
     }
     if (!rows.length) return alertMsg('لا توجد صفوف موظفين في الملف');
-    PY.imp = { file: f.name, rows, noSal: !salOk && (idx.salary !== undefined || idx.allow !== undefined) }; render();
+    PY.imp = { file: f.name, rows, noSal: !salOk && (idx.salary !== undefined || idx.allow !== undefined), noCur: salOk && idx.salary !== undefined && idx.cur === undefined }; render();
   } catch (e) { alertMsg('تعذّرت قراءة الملف: ' + (e.message || '')); }
+}
+const pyOld = p => { const h = HR.map[p.key] || {}, it = ((HR.pay[HR.month] || {}).items || {})[p.key] || {}; return { salary: h.salary || 0, allow: h.allow || 0, cur: h.cur || 'EGP', bonus: it.bonus || 0, ded: it.ded || 0, adv: it.adv || 0 }; };
+function pyPreview() {
+  const I = PY.imp, ok = I.rows.filter(r => r.p), bad = I.rows.filter(r => !r.p), used = new Set(ok.map(r => r.p.key)), free = people().filter(p => !used.has(p.key));
+  const cell = (o, n, cur) => n === undefined ? '<span style="color:var(--mute)">—</span>' : (o !== n ? `<b>${cur ? n : fmt(n)}</b><small class="sub">كان ${cur ? (o || '—') : fmt(o)}</small>` : (cur ? n : fmt(n)));
+  return `<div class="mdl" data-pyclose="1"><div class="card mdc" style="width:min(940px,100%);max-height:88vh;overflow:auto"><h3>مراجعة الملف قبل التطبيق</h3>
+  <p style="margin:0;color:var(--mute);font-size:13.5px">الملف: ${esc(I.file)} — ${ok.length} موظفًا مطابقًا${bad.length ? ` و${bad.length} بحاجة إلى ربط يدوي` : ''}. لن يُحفظ شيء حتى تضغط «حفظ المسودة».${I.noSal ? ' <b>أعمدة الراتب والبدلات تُتجاهل لأنك لا تملك صلاحية تعديلها.</b>' : ''}${I.noCur ? ' الملف بلا عمود «العملة»، فتبقى عملة كل موظف كما هي (جنيه إن لم تُحدَّد)، ويمكنك تغييرها من الجدول.' : ''}</p>
+  ${bad.length ? `<div class="note" style="margin:0">اختر الموظف المقابل لكل اسم لم يُعرف؛ سيُحفظ الربط ويُستخدم تلقائيًا في الأشهر القادمة.</div>` : ''}
+  <div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الأساسي</th><th>البدلات</th><th>العملة</th><th>حافز</th><th>خصم</th><th>سلفة</th></tr></thead><tbody>
+  ${I.rows.map((r, i) => { const v = r.v, o = r.p ? pyOld(r.p) : null; return `<tr><td data-l="الموظف">${r.p ? `<b>${esc(r.p.name)}</b>${nm(r.p.name) !== nm(r.name) ? `<small class="sub">في الملف: ${esc(r.name)}</small>` : ''}` : `<b>${esc(r.name)}</b><select class="pin cs" data-pymap="${i}" style="max-width:190px;margin-top:6px"><option value="">اختر الموظف…</option>${free.map(p => `<option value="${esc(p.key)}">${esc(p.name)}</option>`).join('')}</select>`}</td>
+   ${['salary', 'allow'].map(f => `<td data-l="${f === 'salary' ? 'الأساسي' : 'البدلات'}" class="num">${o ? cell(o[f], v[f]) : (v[f] === undefined ? '—' : fmt(v[f]))}</td>`).join('')}
+   <td data-l="العملة">${v.cur === undefined ? '<span style="color:var(--mute)">—</span>' : (o ? cell(o.cur === 'SAR' ? 'ريال' : 'جنيه', v.cur === 'SAR' ? 'ريال' : 'جنيه', 1) : (v.cur === 'SAR' ? 'ريال' : 'جنيه'))}</td>
+   ${['bonus', 'ded', 'adv'].map(f => `<td data-l="${f === 'bonus' ? 'حافز' : f === 'ded' ? 'خصم' : 'سلفة'}" class="num">${o ? cell(o[f], v[f]) : (v[f] === undefined ? '—' : fmt(v[f]))}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div>
+  <div style="display:flex;gap:8px"><button class="btn" data-pyapply="1" ${ok.length ? '' : 'disabled'}>تطبيق على المسودة (${ok.length})</button><button class="btn g" data-pyclose="1">إلغاء</button></div></div></div>`;
 }
 function pyApply() {
   const m = HR.month, P0 = HR.pay[m] || { items: {} }, items = { ...(P0.items || {}) };
-  PY.imp.rows.filter(r => r.p).forEach(r => { const k = r.p.key, v = r.v;
+  PY.imp.rows.filter(r => r.p).forEach(r => { const k = r.p.key, v = r.v; if (nm(r.p.name) !== nm(r.name)) { PALIAS[nm(r.name)] = k; try { localStorage.setItem('nabdiPyAlias', JSON.stringify(PALIAS)); } catch (e) {} }
     ['bonus', 'ded', 'adv'].forEach(f => { if (v[f] !== undefined) items[k] = { ...(items[k] || {}), [f]: v[f] }; });
     const h = { ...(HR.map[k] || {}) }; let c = false; ['salary', 'allow', 'cur'].forEach(f => { if (v[f] !== undefined && v[f] !== (h[f] ?? (f === 'cur' ? 'EGP' : 0))) { h[f] = v[f]; c = true; } }); if (c) { HR.map[k] = h; PY.chg.add(k); } });
   HR.pay[m] = { ...P0, items }; PY.imp = null; PY.dirty = true; render(); alertMsg('طُبّق على المسودة — راجع الجدول ثم احفظ', true);
@@ -936,7 +958,7 @@ document.addEventListener('submit', ev => { const fid = ev.target.id; if (fid ==
 document.addEventListener('change', ev => { if (ev.target.id === 'dFile' && ev.target.files[0]) analyzeFile(ev.target.files[0]); });
 document.addEventListener('dragover', ev => { if (ev.target.closest && ev.target.closest('#drop')) ev.preventDefault(); });
 document.addEventListener('drop', ev => { if (ev.target.closest && ev.target.closest('#drop')) { ev.preventDefault(); const f = ev.dataTransfer.files[0]; if (f && !DC.busy) analyzeFile(f); } });
-document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'pyFile') { const f = t.files && t.files[0]; t.value = ''; if (f) pyRead(f); return; } if (t.dataset && t.dataset.pf) { payLive(); pyDirty(); return; } if (t.id === 'pM' && t.value) { HR.month = t.value; PY.dirty = false; PY.chg = new Set(); render(); } else if (t.id === 'fM' && t.value) { FIN.month = t.value; render(); } else if (t.dataset.dco !== undefined) setDocMeta(t.dataset.dco, { company_id: t.value }); else if (t.dataset.ddir !== undefined) setDocMeta(t.dataset.ddir, { dir: t.value }); });
+document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.pymap !== undefined) { const r = PY.imp.rows[+t.dataset.pymap]; r.p = t.value ? people().find(p => p.key === t.value) || null : null; render(); return; } if (t.id === 'pyFile') { const f = t.files && t.files[0]; t.value = ''; if (f) pyRead(f); return; } if (t.dataset && t.dataset.pf) { payLive(); pyDirty(); return; } if (t.id === 'pM' && t.value) { HR.month = t.value; PY.dirty = false; PY.chg = new Set(); render(); } else if (t.id === 'fM' && t.value) { FIN.month = t.value; render(); } else if (t.dataset.dco !== undefined) setDocMeta(t.dataset.dco, { company_id: t.value }); else if (t.dataset.ddir !== undefined) setDocMeta(t.dataset.ddir, { dir: t.value }); });
 document.addEventListener('input', ev => { if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 window.addEventListener('hashchange', render);
 
