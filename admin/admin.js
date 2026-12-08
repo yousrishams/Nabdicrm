@@ -669,7 +669,7 @@ const loadJS = u => new Promise((ok, no) => { if (document.querySelector(`script
 const b64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('تعذّر قراءة الملف')); r.readAsDataURL(f); });
 async function analyzeFile(f) {
   if (f.size > 10 * 1024 * 1024) { alertMsg('الحد الأقصى لحجم الملف 10 ميجابايت'); return; }
-  const nm = f.name.toLowerCase(); DC.busy = 'جارٍ قراءة «' + f.name + '»…'; DC.cur = null; render();
+  const nm = f.name.toLowerCase(); DC.busy = 'جارٍ قراءة «' + f.name + '»…'; DC.cur = null; DC.err = ''; render();
   try {
     const body = { action: 'analyze', fileName: f.name, wish: ($('dWish') || {}).value || '', companies: COMPANIES.map(c => ({ id: c[0], name: c[1] })) };
     if (/\.(xlsx|xls|csv)$/.test(nm)) {
@@ -688,7 +688,7 @@ async function analyzeFile(f) {
     const rec = { id, file: f.name, at: Date.now(), by: ME.name, done: false, type: res.type || '', company_id: res.company_id || '', party: res.party || '', total: +res.total || +res.net_due || 0, currency: res.currency || '', summary: res.summary || '', result: JSON.stringify(res) };
     try { await setDoc(doc(col('adm_docs'), id), rec); } catch (e) { DC.err = 'حُلّل المستند لكن تعذّر حفظه في الأرشيف'; }
     DC.list = [rec, ...(DC.list || [])]; DC.cur = rec; audit(`تحليل مستند: ${rec.type} — ${f.name}`);
-  } catch (e) { alertMsg(e.message || 'تعذّر التحليل'); }
+  } catch (e) { DC.err = 'تعذّر تحليل الملف: ' + (e.message || 'خطأ غير معروف') + '. يمكنك المحاولة مرة أخرى.'; alertMsg(e.message || 'تعذّر التحليل'); }
   DC.busy = ''; render();
 }
 function checkMath(r) {
