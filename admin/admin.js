@@ -520,21 +520,23 @@ async function savePay(status) {
 const FIN = { month: cairoDate().slice(0, 7) };
 const IN_TYPES = ['فاتورة مبيعات'], OUT_TYPES = ['فاتورة مشتريات', 'إيصال مصروف', 'فاتورة ضريبية', 'كشف رواتب', 'مستخلص أعمال'];
 const dirOf = d => d.dir || (IN_TYPES.includes(d.type) ? 'in' : OUT_TYPES.includes(d.type) ? 'out' : 'none');
-const docMonth = d => { let r = {}; try { r = JSON.parse(d.result || '{}'); } catch (e) {} return (/^\d{4}-\d{2}/.test(r.date || '') ? r.date : new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })).slice(0, 7); };
+const ymOf = v => { const t = String(v || '').replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/\s+/g, ''); let m = t.match(/^(\d{4})[-\/.](\d{1,2})/); if (m && +m[2] >= 1 && +m[2] <= 12) return m[1] + '-' + ('0' + m[2]).slice(-2); m = t.match(/^\d{1,2}[-\/.](\d{1,2})[-\/.](\d{4})/); if (m && +m[1] >= 1 && +m[1] <= 12) return m[2] + '-' + ('0' + m[1]).slice(-2); return ''; };
+const docMonth = d => { let r = {}; try { r = JSON.parse(d.result || '{}'); } catch (e) {} return ymOf(r.date) || new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ }).slice(0, 7); };
 V.finance = () => {
-  if (!DC.list) { loadDocs(); return head('مالية الشركات', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
-  const m = FIN.month, docs = DC.list.filter(d => docMonth(d) === m && coOk(d.company_id || ''));
-  const cos = COMPANIES.filter(c => coOk(c[0]));
-  const sum = (l, dir, cur) => l.filter(d => dirOf(d) === dir && (d.currency || 'SAR') === cur).reduce((s, d) => s + (+d.total || 0), 0);
-  const curs = [...new Set(docs.map(d => d.currency || 'SAR'))]; if (!curs.length) curs.push('SAR');
-  const unk = DC.list.filter(d => docMonth(d) === m && !d.company_id).length;
-  return head('مالية الشركات', 'إيرادات ومصروفات كل شركة من المستندات المرفوعة في «المستندات الذكية». يمكن تعديل الشركة ونوع الحركة لأي مستند من الأرشيف.') + `
-  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><label style="font-size:14px">الشهر <input type="month" id="fM" value="${m}" style="border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:40px;font-size:15px"></label>${unk ? `<span class="tag warn">${unk} مستندات بلا شركة محددة</span>` : ''}</div>
-  <div class="card scroll"><table class="stack"><thead><tr><th>الشركة</th>${curs.map(c => `<th>الإيرادات (${c})</th><th>المصروفات (${c})</th><th>الصافي (${c})</th>`).join('')}<th>المستندات</th></tr></thead><tbody>
-  ${cos.map(c => { const l = docs.filter(d => d.company_id === c[0]); return `<tr><td data-l="الشركة"><b>${esc(c[1])}</b></td>${curs.map(cu => { const i = sum(l, 'in', cu), o = sum(l, 'out', cu); return `<td data-l="الإيرادات" class="num">${sar(i)}</td><td data-l="المصروفات" class="num">${sar(o)}</td><td data-l="الصافي" class="num"><b class="${i - o >= 0 ? '' : ''}" style="color:${i - o < 0 ? 'var(--bad)' : 'var(--ok)'}">${sar(i - o)}</b></td>`; }).join('')}<td data-l="المستندات" class="num">${l.length}</td></tr>`; }).join('')}
-  <tr><td><b>الإجمالي</b></td>${curs.map(cu => { const i = sum(docs, 'in', cu), o = sum(docs, 'out', cu); return `<td class="num"><b>${sar(i)}</b></td><td class="num"><b>${sar(o)}</b></td><td class="num"><b>${sar(i - o)}</b></td>`; }).join('')}<td class="num"><b>${docs.length}</b></td></tr>
-  </tbody></table>
-  <p style="color:var(--mute);font-size:12.5px;margin-bottom:0">عمولات نبضي من الحجوزات تظهر في «تسويات مقدمي الخدمة». تُحتسب هنا المستندات المرفوعة فقط.</p></div>`;
+  finLoad();
+  if (!DC.list) return head('مالية الشركات', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>';
+  const m = FIN.month, cos = COMPANIES.filter(c => allowedCos().includes(c[0]) && (CO.cur === 'all' || CO.cur === c[0])), sc = CO.cur === 'all' ? 'all' : CO.cur;
+  const rows = cos.map(c => [c, finMonth(c[0], m)]), t = finMonth(sc, m), s6 = finSeries(sc, m);
+  const unk = DC.list.filter(d => docMonth(d) === m && !d.company_id && dirOf(d) !== 'none').length;
+  return `<div class="ttl"><div><h1>مالية الشركات</h1><p>${esc(mLabel(m, 1))} — جميع المبالغ بالريال السعودي${finBusy() ? ' <span class="spin"></span>' : ''}</p></div><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><input type="month" id="fM" value="${m}" style="${inp};width:auto;min-height:42px">${addBtn()}</div></div>
+  ${unk ? `<div class="note">${unk} حركات هذا الشهر بلا شركة محددة، ولا تدخل في الأرقام. حدّد شركتها من أرشيف «المستندات الذكية».</div>` : ''}
+  ${finHero(s6, 'صافي ربح ' + mLabel(m, 1), '')}
+  <div class="card scroll" style="margin-top:16px"><h3>الشركات — ${esc(mLabel(m, 1))}</h3><table class="stack"><thead><tr><th>الشركة</th><th>الإيرادات</th><th>المصروفات</th><th>الصافي</th><th>هامش الربح</th></tr></thead><tbody>
+  ${rows.map(([c, x]) => `<tr><td data-l="الشركة"><b>${esc(c[1])}</b>${x.nab ? `<small style="display:block;color:var(--mute)">منها عمولات ${fmt(x.cnt)} حجزًا: ${sar(x.nab)}</small>` : ''}</td><td data-l="الإيرادات" class="num">${sar(x.inc)}</td><td data-l="المصروفات" class="num">${sar(x.out)}</td><td data-l="الصافي" class="num"><b style="color:${x.net < 0 ? 'var(--bad)' : x.net > 0 ? 'var(--ok)' : 'inherit'}">${sar(x.net)}</b></td><td data-l="هامش الربح" class="num">${x.inc ? Math.round(x.net / x.inc * 100) + '%' : '—'}</td></tr>`).join('')}
+  ${rows.length > 1 ? `<tr><td><b>الإجمالي</b></td><td class="num"><b>${sar(t.inc)}</b></td><td class="num"><b>${sar(t.out)}</b></td><td class="num"><b>${sar(t.net)}</b></td><td class="num"><b>${t.inc ? Math.round(t.net / t.inc * 100) + '%' : '—'}</b></td></tr>` : ''}
+  </tbody></table></div>
+  <div class="grid two" style="margin-top:16px"><div class="card"><h3>آخر 6 أشهر حتى ${esc(mLabel(m, 1))}</h3>${finChart(s6)}</div><div class="card"><h3>حركات ${esc(mLabel(m, 1))}</h3>${movesList(sc, m)}</div></div>
+  <p class="fxn">إيرادات نبضي = العمولة قبل الضريبة من «قيود نبضي المتكامل». المبالغ بالجنيه تُحوَّل بسعر ${FX.rate} ج.م للريال <button class="lnk" data-fxset="1">تعديل</button></p>${finForm()}`;
 };
 async function setDocMeta(id, patch) {
   const d = (DC.list || []).find(x => x.id === id); if (!d) return;
@@ -621,28 +623,27 @@ async function loadPayStatus(m) { PST[m] = { loading: true }; try { const s = aw
 // ---------------- اللوحة المالية التنفيذية ----------------
 const FX = { rate: +(localStorage.getItem('nabdiGwFx') || 13) || 13 };
 const toSar = (v, c) => { v = +v || 0; c = (c || 'SAR').toUpperCase(); return c === 'EGP' ? v / FX.rate : c === 'USD' ? v * 3.75 : v; };
-const lastMonths = (n = 6) => { const [y, mo] = cairoDate().slice(0, 7).split('-').map(Number); const a = []; for (let i = n - 1; i >= 0; i--) a.push(new Date(Date.UTC(y, mo - 1 - i, 1)).toISOString().slice(0, 7)); return a; };
+const lastMonths = (n = 6, end) => { const [y, mo] = (end || cairoDate().slice(0, 7)).split('-').map(Number); const a = []; for (let i = n - 1; i >= 0; i--) a.push(new Date(Date.UTC(y, mo - 1 - i, 1)).toISOString().slice(0, 7)); return a; };
 const mLabel = (m, long) => new Date(m + '-01T12:00:00').toLocaleDateString('ar-EG-u-nu-latn', long ? { month: 'long', year: 'numeric' } : { month: 'short' });
 const kfmt = v => { const a = Math.abs(v), s = v < 0 ? '-' : ''; return a >= 1e6 ? s + (a / 1e6).toFixed(2) + ' م' : a >= 1e4 ? s + (a / 1e3).toFixed(1) + ' ألف' : s + Math.round(a).toLocaleString('en-US'); };
-const canFin = () => lv('finance') > 0 || lv('settle') > 0 || lv('docs') > 0;
+const canFin = () => lv('finance') > 0 || lv('settle') > 0;
 function finLoad() {
   if (!DC.list && (lv('docs') > 0 || lv('finance') > 0)) loadDocs();
   if (allowedCos().includes('nabdi') && (lv('settle') > 0 || lv('finance') > 0)) svc('financeMonthly');
 }
 const finBusy = () => (!DC.list && (lv('docs') > 0 || lv('finance') > 0)) || (X.financeMonthly && X.financeMonthly.loading);
-function finSeries(co) {
+function finMonth(co, m) {
   const al = allowedCos(), nb = (X.financeMonthly && X.financeMonthly.data && X.financeMonthly.data.months) || [];
-  return lastMonths().map(m => {
-    let inc = 0, out = 0, cnt = 0;
-    (DC.list || []).forEach(d => {
-      if (co === 'all' ? !al.includes(d.company_id) : d.company_id !== co) return;
-      if (docMonth(d) !== m) return; const v = toSar(d.total, d.currency), k = dirOf(d);
-      if (k === 'in') inc += v; else if (k === 'out') out += v;
-    });
-    if (co === 'nabdi' || (co === 'all' && al.includes('nabdi'))) { const r = nb.find(x => x.month === m); if (r) { inc += r.commNet; cnt = r.count; } }
-    return { m, inc, out, net: inc - out, cnt };
+  let inc = 0, out = 0, cnt = 0, nab = 0;
+  (DC.list || []).forEach(d => {
+    if (co === 'all' ? !al.includes(d.company_id) : d.company_id !== co) return;
+    if (docMonth(d) !== m) return; const v = toSar(d.total, d.currency), k = dirOf(d);
+    if (k === 'in') inc += v; else if (k === 'out') out += v;
   });
+  if (co === 'nabdi' || (co === 'all' && al.includes('nabdi'))) { const r = nb.find(x => x.month === m); if (r) { inc += r.commNet; nab = r.commNet; cnt = r.count; } }
+  return { m, inc, out, net: inc - out, cnt, nab };
 }
+const finSeries = (co, end) => lastMonths(6, end).map(m => finMonth(co, m));
 const pct = (a, b) => b ? Math.round((a - b) / Math.abs(b) * 100) : null;
 const trend = (a, b, inv) => { const p = pct(a, b); if (p == null) return '<span class="tr0">لا مقارنة</span>'; const good = inv ? p <= 0 : p >= 0; return `<span class="${good ? 'tru' : 'trd'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}%</span>`; };
 function spark(vals, color) {
@@ -732,6 +733,7 @@ function approvalsBlock() {
   return `<div class="card"><h3>بانتظار اعتمادك <span class="tag ${it.length ? 'warn' : 'ok'}">${loading && !it.length ? '…' : it.length}</span></h3>${loading && !it.length ? '<div class="empty"><span class="spin"></span> جارٍ التحميل…</div>' : it.length ? `<div class="aps">${it.slice(0, 8).join('')}</div>${it.length > 8 ? `<a href="#approvals" class="more">عرض الكل (${it.length})</a>` : ''}` : '<div class="allok">✓ لا يوجد ما ينتظر اعتمادك</div>'}</div>`;
 }
 function groupHome() {
+  if (!canFin()) return head('لوحة القيادة', '') + (approvalsBlock() || '<div class="card empty">لا توجد عناصر تتطلب إجراءً منك الآن.</div>');
   finLoad();
   const s = finSeries('all'), al = allowedCos(), cos = COMPANIES.filter(c => al.includes(c[0])), m = s[s.length - 1].m;
   const per = cos.map(c => [c, finSeries(c[0])]);
@@ -773,6 +775,7 @@ function coFin(co) {
 function coHome() {
   if (!HR.map && (ME.mgr || (ME.acc?.sal && lv('hr') > 0))) loadHr();
   const c = COMPANIES.find(x => x[0] === CO.cur) || [CO.cur, CO.cur, []], ppl = HR.map ? people() : null;
+  if (!canFin()) return head(esc(c[1]), '') + '<div class="card empty">لم تُمنح صلاحية الاطلاع على البيانات المالية.</div>';
   return `<div class="ttl"><div><h1>${esc(c[1])}</h1><p>${ppl ? ppl.length + ' موظفًا — ' : ''}${(c[2] || []).length} أقسام${finBusy() ? ' <span class="spin"></span>' : ''}</p></div>${addBtn()}</div>${coFin(CO.cur)}${finForm()}`;
 }
 function head(t, p) { return `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div></div>`; }
