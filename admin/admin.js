@@ -620,45 +620,31 @@ const PST = {};
 async function loadPayStatus(m) { PST[m] = { loading: true }; try { const s = await getDoc(doc(col('adm_payroll'), m)); PST[m] = s.exists() ? s.data() : { status: 'none' }; } catch (e) { PST[m] = { status: 'err' }; } render(); }
 function groupHome() {
   const m = cairoDate().slice(0, 7), mName = new Date(m + '-01T00:00:00').toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' });
-  const canDocs = lv('docs') > 0, canAp = lv('approvals') > 0, canHr = lv('hr') > 0, canPay = lv('payroll') > 0, canSet = lv('settle') > 0, canCtr = lv('contracts') > 0;
+  const canDocs = lv('docs') > 0, canAp = lv('approvals') >= 3, canPay = lv('payroll') >= 3, canSet = lv('settle') > 0;
   if (canDocs && !DC.list) loadDocs();
-  if (canAp && !RQ.all) loadAllReq();
-  if ((canHr || canPay) && !HR.map) loadHr();
+  if (lv('approvals') > 0 && !RQ.all) loadAllReq();
   if (canPay && !PST[m]) loadPayStatus(m);
   if (canSet) svc('financeAll');
-  if (canCtr || canAp) svc('contractsAll');
-  const docs = (DC.list || []).filter(d => docMonth(d) === m);
-  const curs = [...new Set(docs.map(d => d.currency || 'SAR'))]; if (!curs.length) curs.push('SAR');
-  const money = (l, dir, cu) => l.filter(d => dirOf(d) === dir && (d.currency || 'SAR') === cu).reduce((s, d) => s + (+d.total || 0), 0);
-  const cos = COMPANIES.filter(c => allowedCos().includes(c[0]));
+  if (canAp) svc('contractsAll');
   const pendReq = (RQ.all || []).filter(r => r.status === 'pending' && allowedCos().includes(r.co || 'nabdi'));
-  const ctrWait = X.contractsAll && X.contractsAll.data ? (X.contractsAll.data.contracts || []).filter(c => /بانتظار|انتظار|مراجعة/.test(c.status || '')) : null;
+  const ctrWait = X.contractsAll && X.contractsAll.data ? (X.contractsAll.data.contracts || []).filter(c => /بانتظار|انتظار|مراجعة/.test(c.status || '')) : [];
+  const pay = PST[m], payReady = canPay && pay && pay.status === 'draft' && pay.updatedAt;
+  const docs = (DC.list || []).filter(d => docMonth(d) === m), cu = 'SAR';
+  const net = docs.filter(d => (d.currency || 'SAR') === cu).reduce((s, d) => s + (dirOf(d) === 'in' ? 1 : dirOf(d) === 'out' ? -1 : 0) * (+d.total || 0), 0);
   const unpaid = X.financeAll && X.financeAll.data ? (X.financeAll.data.totals || {}).unpaid : null;
-  const expiring = []; if (HR.map) people().forEach(p => (HR.map[p.key]?.docs || []).forEach(d => { const n = daysLeft(d.expiry); if (n !== null && n <= 30) expiring.push([p.name, d.type, n, p.co]); }));
-  const noSal = HR.map ? people().filter(p => !(HR.map[p.key] || {}).salary).length : 0;
-  const unk = docs.filter(d => !d.company_id).length;
-  const pay = PST[m];
-  const todo = [];
-  if (canAp && pendReq.length) todo.push([`${pendReq.length} طلبات موظفين تنتظر قرارك`, '#approvals', 'warn']);
-  if (ctrWait && ctrWait.length) todo.push([`${ctrWait.length} عقود انضمام تنتظر الاعتماد`, '#approvals', 'warn']);
-  if (canSet && unpaid) todo.push([`مستحقات مقدمي خدمة غير مسدّدة: ${sar(unpaid)} ر.س`, '#settle', 'bad']);
-  if (expiring.length) todo.push([`${expiring.length} وثائق موظفين تنتهي خلال 30 يومًا`, '#hr', 'bad']);
-  if (canPay && pay && pay.status !== 'approved' && !pay.loading) todo.push([`مسير رواتب ${mName} لم يُعتمد بعد`, '#payroll', 'warn']);
-  if (canHr && noSal) todo.push([`${noSal} موظفين بلا راتب أساسي في ملفاتهم`, '#hr', '']);
-  if (canDocs && unk) todo.push([`${unk} مستندات هذا الشهر بلا شركة محددة`, '#docs', '']);
-  const kpis = [];
-  curs.forEach((cu, i) => { const inc = money(docs, 'in', cu), out = money(docs, 'out', cu); kpis.push([`صافي المجموعة — ${mName}${curs.length > 1 ? ' (' + cu + ')' : ''}`, sar(inc - out) + ' ' + (cu === 'SAR' ? 'ر.س' : cu === 'EGP' ? 'ج.م' : cu), `إيرادات ${sar(inc)} — مصروفات ${sar(out)}`, i === 0]); });
-  if (canAp) kpis.push(['قرارات معلّقة', String(pendReq.length + (ctrWait ? ctrWait.length : 0)), 'طلبات وعقود', false]);
-  if (canSet) kpis.push(['مستحقات المقدمين', unpaid == null ? '…' : sar(unpaid), 'غير مسدّدة — ر.س', false]);
-  if (canPay) kpis.push(['مسير الرواتب', !pay || pay.loading ? '…' : pay.status === 'approved' ? 'معتمد' : 'غير معتمد', mName, false]);
-  return head('المجموعة — نظرة الإدارة', 'أهم المؤشرات والقرارات المطلوبة على مستوى الشركات. لتفاصيل أي شركة اخترها من الأعلى.') + `
-  <div class="grid k4">${kpis.slice(0, 4).map(k => `<div class="card kpi ${k[3] ? 'hero' : ''}"><div class="l">${esc(k[0])}</div><div class="v">${esc(k[1])}</div><div class="d">${esc(k[2])}</div></div>`).join('')}</div>
-  <div class="grid two" style="margin-top:16px">
-   <div class="card"><h3>يحتاج قرارك</h3>${todo.length ? `<ul class="feed">${todo.map(t => `<li><span class="tag ${t[2]}" style="flex:none">!</span><div style="flex:1">${esc(t[0])}</div><a class="btn g" href="${t[1]}" style="min-height:32px">فتح</a></li>`).join('')}</ul>` : '<div class="empty">لا توجد قرارات معلّقة.</div>'}</div>
-   <div class="card scroll"><h3>الشركات — ${esc(mName)}</h3><table class="stack"><thead><tr><th>الشركة</th><th>الإيرادات</th><th>المصروفات</th><th>الصافي</th>${HR.map ? '<th>الموظفون</th>' : ''}${canAp ? '<th>طلبات معلّقة</th>' : ''}<th></th></tr></thead><tbody>
-   ${cos.map(c => { const l = docs.filter(d => d.company_id === c[0]); const cu = curs[0]; const i = money(l, 'in', cu), o = money(l, 'out', cu); return `<tr><td data-l="الشركة"><b>${esc(c[1])}</b></td><td data-l="الإيرادات" class="num">${sar(i)}</td><td data-l="المصروفات" class="num">${sar(o)}</td><td data-l="الصافي" class="num"><b style="color:${i - o < 0 ? 'var(--bad)' : 'var(--ok)'}">${sar(i - o)}</b></td>${HR.map ? `<td data-l="الموظفون" class="num">${people().filter(p => p.co === c[0]).length}</td>` : ''}${canAp ? `<td data-l="طلبات معلّقة" class="num">${pendReq.filter(r => (r.co || 'nabdi') === c[0]).length}</td>` : ''}<td><button class="btn g" data-cosw="${esc(c[0])}" style="min-height:32px">التفاصيل</button></td></tr>`; }).join('')}
-   </tbody></table><p style="color:var(--mute);font-size:12.5px;margin-bottom:0">الإيرادات والمصروفات من المستندات المرفوعة في «المستندات الذكية»${curs.length > 1 ? ' — بعملة ' + esc(curs[0]) : ''}.</p></div>
-  </div>`;
+  const n = (canAp ? pendReq.length + ctrWait.length : 0) + (payReady ? 1 : 0);
+  const loading = (lv('approvals') > 0 && !RQ.all) || (canAp && (!X.contractsAll || X.contractsAll.loading));
+  const row = (badge, title, sub, right, act) => `<div style="display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap"><span class="tag" style="flex:none">${badge}</span><div style="flex:1;min-width:200px"><b>${title}</b><div style="color:var(--mute);font-size:13px">${sub}</div></div>${right ? `<div class="num" style="font-weight:600">${right}</div>` : ''}<div style="display:flex;gap:6px">${act}</div></div>`;
+  const items = [];
+  if (canAp) pendReq.forEach(r => items.push(row(esc(r.type.startsWith('مستند مالي') ? 'مستند مالي' : 'طلب موظف'), esc(r.type) + ' — ' + esc(r.name), esc(coName(r.co || 'nabdi')) + ' — ' + esc(r.details || '') + (r.from ? ' — ' + esc(r.from) + (r.to ? ' ← ' + esc(r.to) : '') : ''), r.amount ? fmt(r.amount) : '', `<button class="btn" data-dec="${esc(r.id)}:approved" style="min-height:34px;background:var(--ok)">اعتماد</button><button class="btn g" data-dec="${esc(r.id)}:rejected" style="min-height:34px;color:var(--bad)">رفض</button>`)));
+  if (canAp) ctrWait.forEach(c => items.push(row('عقد انضمام', esc(c.trade || c.name) + ' — ' + esc(c.no), 'نبضي — أعدّه ' + esc(c.staff || '—') + ' — ' + esc(String(c.created || '').slice(0, 10)), '', `<a class="btn" style="min-height:34px" target="_blank" rel="noopener" href="${esc(linkOf(APPS.find(a => a[0] === 'contracts')))}">مراجعة واعتماد</a>`)));
+  if (payReady) items.push(row('الرواتب', 'مسير رواتب ' + esc(mName), 'أعدّه ' + esc(pay.updatedBy || '—'), '', '<a class="btn" style="min-height:34px" href="#payroll">مراجعة واعتماد</a>'));
+  const kp = [['بانتظار اعتمادك', loading ? '…' : String(n), true]];
+  if (canDocs) kp.push(['صافي ' + mName, sar(net) + ' ر.س', false]);
+  if (canSet) kp.push(['مستحقات المقدمين غير المسدّدة', unpaid == null ? '…' : sar(unpaid) + ' ر.س', false]);
+  return head('لوحة القيادة', 'ما ينتظر اعتمادك فقط، مع موجز إداري للمجموعة.') + `
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">${kp.map(k => `<div class="card kpi ${k[2] ? 'hero' : ''}"><div class="l">${esc(k[0])}</div><div class="v">${esc(k[1])}</div></div>`).join('')}</div>
+  <div class="card" style="margin-top:16px"><h3>بانتظار اعتمادك</h3>${loading && !items.length ? '<div class="empty"><span class="spin"></span> جارٍ التحميل…</div>' : items.length ? items.join('') : '<div class="empty">لا يوجد ما ينتظر اعتمادك الآن.</div>'}</div>`;
 }
 function coHome() {
   if (!DC.list && lv('docs') > 0) loadDocs();
