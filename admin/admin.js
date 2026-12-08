@@ -402,7 +402,10 @@ async function decide(id, status) {
   const r = (RQ.all || []).find(x => x.id === id); if (!r) return;
   const note = (document.querySelector(`[data-note="${CSS.escape(id)}"]`) || {}).value || '';
   const up = { ...r, status, note: note.trim(), decidedBy: ME.name, decidedAt: Date.now() };
-  try { await setDoc(doc(col('adm_requests'), id), up); Object.assign(r, up); audit(`${status === 'approved' ? 'اعتماد' : 'رفض'} طلب ${r.type} لـ${r.name}`); alertMsg(status === 'approved' ? 'اعتُمد الطلب' : 'رُفض الطلب', true); render(); }
+  try { await setDoc(doc(col('adm_requests'), id), up); Object.assign(r, up); audit(`${status === 'approved' ? 'اعتماد' : 'رفض'} طلب ${r.type} لـ${r.name}`); let extra = '';
+    if (r.docId) { try { if (!DC.list) await loadDocs(); const d = (DC.list || []).find(x => x.id === r.docId); if (d) { const u2 = { ...d, payStatus: status }; await setDoc(doc(col('adm_docs'), d.id), u2); Object.assign(d, u2);
+      if (status === 'approved' && d.payroll) { if (!HR.map && (ME.mgr || ME.acc?.sal)) await loadHr(); const a = await applyPayDoc(d).catch(e => ({ ok: false, msg: 'تعذّر التطبيق: ' + (e?.code || e.message) })); extra = a.ok ? ' — وطُبّق على رواتب ' + a.m + ' (' + a.n + ' موظفًا)' : ' — وينتظر التطبيق من قسم الرواتب (' + a.msg + ')'; } } } catch (e) { extra = ' — تعذّر ربطه بالمستند'; } }
+    alertMsg((status === 'approved' ? 'اعتُمد الطلب' : 'رُفض الطلب') + extra, true); render(); }
   catch (e) { alertMsg('تعذّر حفظ القرار: ' + (e?.code || '')); }
 }
 
@@ -532,6 +535,7 @@ V.payroll = () => {
    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><select id="pM" title="اختر الشهر" style="${inp};width:auto;min-height:42px;font-weight:600">${lastMonths(24).reverse().map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${mLabel(x, 1)}</option>`).join('')}</select><span class="tag ${P0.status === 'approved' ? 'ok' : 'warn'}">${P0.status === 'approved' ? 'معتمد — ' + esc(P0.approvedBy || '') : 'مسودة'}</span></div></div>
   <div class="pytb"><div class="pys"><input id="pyQ" placeholder="ابحث باسم الموظف…" value="${esc(PY.q)}" autocomplete="off"></div>
    <div class="pyb"><label class="sw ${edit ? '' : 'off'}" title="عند التفعيل تُضاف قيمة الساعات الإضافية إلى الصافي"><input type="checkbox" data-pyot="1" ${P0.otOn ? 'checked' : ''} ${edit ? '' : 'disabled'}><i></i><span>احتساب الساعات الإضافية</span></label>${edit ? `<button class="btn g" id="pyTpl">${ic('card')} تنزيل نموذج Excel</button><label class="btn g" style="cursor:pointer">${ic('req')} رفع ملف Excel<input type="file" id="pyFile" accept=".xlsx,.xls,.csv" hidden></label>` : ''}<button class="btn g" id="pyExp">${ic('pay')} تصدير المسير</button></div></div>
+  ${(() => { if (!DC.list && lv('docs') > 0 && !DC.loadingP) { DC.loadingP = 1; loadDocs(); } const w = (DC.list || []).filter(d => d.payroll && d.payStatus === 'approved' && !d.applied && d.payroll.month === m); const fd = P0.fromDoc ? `<div class="note" style="margin-bottom:14px;background:#ecfdf5;border-color:#a7f3d0;color:#065f46">طُبّق على هذا المسير ملف «${esc(P0.fromDoc)}» المعتمد من مركز الموافقات.</div>` : ''; const oth = (DC.list || []).filter(d => d.payroll && d.applied && d.payroll.month !== m && Date.now() - (d.appliedAt || 0) < 14 * 864e5).map(d => d.payroll.month).filter((x, i, A) => A.indexOf(x) === i); const go = oth.map(x => `<div class="note" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1">طُبّق ملف رواتب معتمد على شهر ${esc(mLabel(x, 1))}</span><button class="btn" data-pgo="${x}" style="min-height:34px">عرض الشهر</button></div>`).join(''); return go + fd + (w.length && edit ? w.map(d => `<div class="note" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1">ملف رواتب معتمد بانتظار التطبيق: «${esc(d.file)}»</span><button class="btn" data-papply="${esc(d.id)}" style="min-height:34px">تطبيق على المسودة</button></div>`).join('') : ''); })()}
   <div id="pyMiss" class="note" style="${missing ? '' : 'display:none;'}margin-bottom:14px">${missing ? missing + ' موظفين بلا راتب أساسي' : ''}</div>
   <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="card kpi hero"><div class="l">صافي الرواتب بالجنيه</div><div class="v" id="pyTE">${fmt(tot('EGP'))} ج.م</div></div><div class="card kpi"><div class="l">صافي الرواتب بالريال</div><div class="v" id="pyTS">${fmt(tot('SAR'))} ر.س</div></div><div class="card kpi"><div class="l">عدد الموظفين</div><div class="v">${rows.length}</div><div class="d">في هذا المسير</div></div></div>
   <div class="card scroll" style="margin-top:16px;padding:0"><table class="stack pay"><thead><tr><th>الموظف</th><th>الحضور</th><th>الراتب الأساسي</th><th>البدلات</th><th>العملة</th><th>قيمة الإضافي</th><th>حافز</th><th>خصم</th><th>سلفة</th><th>الصافي</th></tr></thead><tbody>
@@ -576,7 +580,7 @@ function pyFind(name, list, co) {
   return c.length === 1 ? c[0] : null;
 }
 const PHEAD2 = [['inc', ['اجمالي الحوافز', 'مجموع الحوافز', 'اجمالي الحافز', 'اجمالي حوافز']], ['cnt', ['العقد', 'العقود', 'عدد العقود', 'عدد الحوافز']], ['ideal', ['الموظف المثالي', 'مكافاه الموظف المثالي', 'مكافاه مثالي']], ['title', ['الوظيفه', 'المسمي الوظيفي', 'المسمى الوظيفي']]];
-async function pyRead(f) {
+async function pyParse(f, forceSal) {
   try {
     await loadJS(XLSX_URL); const wb = XLSX.read(await f.arrayBuffer()), sn = wb.SheetNames.find(n => nm(n) !== nm('تعليمات')) || wb.SheetNames[0];
     const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: true }); let hi = -1, idx = {};
@@ -584,8 +588,8 @@ async function pyRead(f) {
     for (let i = 0; i < Math.min(aoa.length, 15) && hi < 0; i++) { const t = {}, w = Math.max(...aoa.slice(0, 15).map(r => (r || []).length), 0);
       for (let j = 0; j < w; j++) { const n = hdr(i, j); if (!n) continue; PHEAD.concat(PHEAD2.map(h => [h[0], '', h[1]])).forEach(h => { if (t[h[0]] === undefined && h[2].some(a => nm(a) === n)) t[h[0]] = j; }); }
       if (t.name !== undefined) { hi = i; idx = t; } }
-    if (hi < 0) return alertMsg('لم أجد عمود «اسم الموظف» في الملف. تأكد أن الصف العلوي للجدول يحتوي «اسم الموظف».');
-    const list = people(), m = HR.month, salOk = pySalEdit(), rows = [], at = c => String((aoa || [])[c] || '');
+    if (hi < 0) return { err: 'لم أجد عمود «اسم الموظف» في الملف. تأكد أن الصف العلوي للجدول يحتوي «اسم الموظف».' };
+    const list = people(), m = HR.month, salOk = forceSal || pySalEdit(), rows = [], at = c => String((aoa || [])[c] || '');
     for (const r of aoa.slice(hi + 1)) {
       if (r.some(c => nm(c) === nm('الاجماليات'))) break;
       const name = String(r[idx.name] || '').trim(); if (!name) continue;
@@ -598,9 +602,33 @@ async function pyRead(f) {
       if (!p && !Object.values(v).some(x => x !== undefined)) continue;
       rows.push({ name, p, v, title: idx.title !== undefined ? String(r[idx.title] || '').trim() : '' });
     }
-    if (!rows.length) return alertMsg('لا توجد صفوف موظفين في الملف');
-    PY.imp = { file: f.name, rows, noSal: !salOk && (idx.salary !== undefined || idx.allow !== undefined), noCur: salOk && idx.salary !== undefined && idx.cur === undefined, defCur: 'SAR' }; render();
-  } catch (e) { alertMsg('تعذّرت قراءة الملف: ' + (e.message || '')); }
+    if (!rows.length) return { err: 'لا توجد صفوف موظفين في الملف' };
+    return { file: f.name, rows, noSal: !salOk && (idx.salary !== undefined || idx.allow !== undefined), noCur: salOk && idx.salary !== undefined && idx.cur === undefined, defCur: 'SAR' };
+  } catch (e) { return { err: 'تعذّرت قراءة الملف: ' + (e.message || '') }; }
+}
+async function pyRead(f) { const r = await pyParse(f); if (r.err) return alertMsg(r.err); PY.imp = r; render(); }
+// كشف رواتب مرفوع من المستندات الذكية: يُقرأ محليًا ويُربط بالموظفين دون المرور بالذكاء الاصطناعي
+function payDocMonth(name) { const mm = String(name).match(/(?:شهر|month)[\s_\-]*(\d{1,2})/i) || String(name).match(/(20\d{2})[\-_](\d{1,2})/); if (!mm) return HR.month; if (mm.length === 3) return mm[1] + '-' + String(mm[2]).padStart(2, '0'); const y = HR.month.slice(0, 4), n = +mm[1]; return n >= 1 && n <= 12 ? y + '-' + String(n).padStart(2, '0') : HR.month; }
+async function payDocTry(f) {
+  if (!HR.map && (ME.mgr || ME.acc?.sal)) { try { await loadHr(); } catch (e) {} }
+  const r = await pyParse(f, true); if (r.err || !r.rows.length) return null;
+  const matched = r.rows.filter(x => x.p).length; if (!matched) return null;
+  if (r.noCur) r.rows.forEach(x => { if (x.v.salary !== undefined || x.v.allow !== undefined) x.v.cur = r.defCur; });
+  const rows = r.rows.map(x => JSON.parse(JSON.stringify({ name: x.name, key: x.p ? x.p.key : '', title: x.title || '', v: x.v })));
+  return { file: f.name, month: payDocMonth(f.name), rows };
+}
+async function applyPayDoc(d) {
+  const P = d.payroll; if (!P) return { ok: false, msg: 'لا توجد بيانات رواتب في المستند' };
+  if (!(ME.mgr || (ME.acc?.sal && lv('payroll') >= 2))) return { ok: false, msg: 'لا تملك صلاحية تعديل الرواتب' };
+  const m = P.month, snap = await getDoc(doc(col('adm_payroll'), m)), P0 = snap.exists() ? snap.data() : { items: {}, status: 'draft' };
+  if (P0.status === 'approved') return { ok: false, msg: 'مسير ' + m + ' معتمد سابقًا؛ أعد فتحه من صفحة الرواتب ثم طبّق الملف' };
+  const items = { ...(P0.items || {}) }; let n = 0;
+  for (const r of P.rows) { if (!r.key) continue; n++; ['bonus', 'ded', 'adv'].forEach(f => { if (r.v[f] !== undefined) items[r.key] = { ...(items[r.key] || {}), [f]: r.v[f] }; });
+    if (['salary', 'allow', 'cur'].some(f => r.v[f] !== undefined) && HR.map) { const h = { ...(HR.map[r.key] || {}) }; ['salary', 'allow', 'cur'].forEach(f => { if (r.v[f] !== undefined) h[f] = r.v[f]; }); const p = people().find(x => x.key === r.key); if (p) { const rec = { ...h, acc: r.key, empId: p.crm ? p.e.id : p.x.id, name: p.name, co: h.co || p.co, country: h.country || (h.cur === 'SAR' ? 'SA' : 'EG'), cur: h.cur || 'EGP', salary: +h.salary || 0, allow: +h.allow || 0, updatedAt: Date.now(), updatedBy: ME.name }; await setDoc(doc(col('adm_hr'), r.key), rec); HR.map[r.key] = rec; } } }
+  const rec = { ...P0, month: m, items, status: 'draft', updatedAt: Date.now(), updatedBy: ME.name, fromDoc: d.file };
+  await setDoc(doc(col('adm_payroll'), m), rec); HR.pay[m] = rec; delete PST[m];
+  const up = { ...d, applied: true, appliedAt: Date.now(), appliedBy: ME.name }; await setDoc(doc(col('adm_docs'), d.id), up); Object.assign(d, up);
+  audit(`تطبيق ملف رواتب ${d.file} على مسودة ${m} (${n} موظفًا)`); return { ok: true, n, m };
 }
 const pyOld = p => { const h = HR.map[p.key] || {}, it = ((HR.pay[HR.month] || {}).items || {})[p.key] || {}; return { salary: h.salary || 0, allow: h.allow || 0, cur: h.cur || 'EGP', bonus: it.bonus || 0, ded: it.ded || 0, adv: it.adv || 0 }; };
 function pyPreview() {
@@ -673,6 +701,14 @@ async function analyzeFile(f) {
   try {
     const body = { action: 'analyze', fileName: f.name, wish: ($('dWish') || {}).value || '', companies: COMPANIES.map(c => ({ id: c[0], name: c[1] })) };
     if (/\.(xlsx|xls|csv)$/.test(nm)) {
+      const pd = await payDocTry(f);
+      if (pd) {
+        const id = 'dc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), un = pd.rows.filter(x => !x.key).length, tot = pd.rows.reduce((a, x) => a + (x.v.bonus || 0) - (x.v.ded || 0) - (x.v.adv || 0), 0);
+        const res = { type: 'كشف رواتب', company_id: '', party: 'مسير رواتب ' + pd.month, currency: '', date: pd.month, summary: `كشف رواتب لشهر ${pd.month}: ${pd.rows.length - un} موظفًا مطابقًا${un ? ` و${un} غير مطابقين (سيُتجاهلون)` : ''}. عند الاعتماد تُطبَّق الحوافز والخصومات والسلف على مسودة الرواتب.`, lines: pd.rows.map(x => ({ desc: x.name + (x.key ? '' : ' (غير مطابق)'), qty: 0, price: 0, amount: (x.v.bonus || 0) - (x.v.ded || 0) - (x.v.adv || 0) })), total: tot, warnings: [] };
+        const rec = { id, file: f.name, at: Date.now(), by: ME.name, done: false, type: 'كشف رواتب', company_id: '', party: res.party, total: tot, currency: '', summary: res.summary, result: JSON.stringify(res), payroll: pd };
+        try { await setDoc(doc(col('adm_docs'), id), rec); } catch (e) { DC.err = 'قُرئ الملف لكن تعذّر حفظه في الأرشيف'; }
+        DC.list = [rec, ...(DC.list || [])]; DC.cur = rec; audit('قراءة كشف رواتب: ' + f.name); DC.busy = ''; render(); return;
+      }
       await loadJS('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js');
       const wb = XLSX.read(await f.arrayBuffer()); let t = '';
       for (const sn of wb.SheetNames.slice(0, 5)) t += '\n### ورقة: ' + sn + '\n' + XLSX.utils.sheet_to_csv(wb.Sheets[sn]).split('\n').slice(0, 400).join('\n');
@@ -729,7 +765,7 @@ async function docDone(id, send) {
     if (send) {
       let r = {}; try { r = JSON.parse(d.result || '{}'); } catch (e) {}
       const rid = 'rq_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-      await setDoc(doc(col('adm_requests'), rid), { id: rid, acc: myAcc(), empId: ME.emp?.id || 'manager', name: ME.name, dept: '', type: 'مستند مالي: ' + (d.type || ''), details: `${d.party || ''} — ${coName(d.company_id)} — ${d.file}`, from: '', to: '', amount: +r.net_due || +d.total || 0, status: 'pending', createdAt: Date.now(), docId: id });
+      await setDoc(doc(col('adm_requests'), rid), { id: rid, acc: myAcc(), empId: ME.emp?.id || 'manager', name: ME.name, dept: '', type: 'مستند مالي: ' + (d.type || ''), details: `${d.party || ''} — ${coName(d.company_id)} — ${d.file}`, from: '', to: '', amount: +r.net_due || +d.total || 0, status: 'pending', createdAt: Date.now(), docId: id, co: d.company_id || 'nabdi' });
       RQ.all = null;
     }
     const up = { ...d, done: true, doneBy: ME.name, doneAt: Date.now() }; await setDoc(doc(col('adm_docs'), id), up); Object.assign(d, up);
@@ -936,6 +972,8 @@ document.addEventListener('click', ev => {
   if (b.id === 'stX') { HR.add = false; render(); return; }
   if (b.id === 'stDel') { stopStaff(); return; }
   if (b.dataset.dopen) { DC.cur = (DC.list || []).find(x => x.id === b.dataset.dopen) || null; render(); setTimeout(() => $('dCur') && $('dCur').scrollIntoView({ behavior: 'smooth' }), 50); return; }
+  if (b.dataset.papply) { const d = (DC.list || []).find(x => x.id === b.dataset.papply); if (d) applyPayDoc(d).then(a => { alertMsg(a.ok ? 'طُبّق الملف على مسودة ' + a.m : a.msg, a.ok); render(); }).catch(e => alertMsg('تعذّر التطبيق: ' + (e?.code || e.message))); return; }
+  if (b.dataset.pgo) { HR.month = b.dataset.pgo; render(); return; }
   if (b.dataset.dsend) { docDone(b.dataset.dsend, true); return; }
   if (b.dataset.ddone) { docDone(b.dataset.ddone, false); return; }
   if (b.dataset.dec) { const [id, st] = b.dataset.dec.split(':'); decide(id, st); return; }
