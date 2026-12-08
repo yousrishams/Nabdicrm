@@ -16,8 +16,20 @@ service cloud.firestore {
       allow write: if isMgrAcct();
     }
 
+    // المدخل الإداري: صلاحيات الدخول يمنحها المدير العام فقط، وكل موظف يقرأ صلاحيته هو فقط
+    match /artifacts/{workspaceId}/public/data/adm_access/{id} {
+      allow read: if isMgrAcct() || (staff() && request.auth.token.email.split('@')[0] == id);
+      allow write: if isMgrAcct();
+    }
+
+    // المدخل الإداري: سجل النشاط يُضاف إليه فقط، ولا يقرؤه إلا المدير العام، ولا يُعدَّل ولا يُحذف
+    match /artifacts/{workspaceId}/public/data/adm_audit/{id} {
+      allow read: if isMgrAcct();
+      allow create: if staff();
+    }
+
     match /artifacts/{workspaceId}/public/data/{coll}/{rest=**} {
-      allow read, write: if staff() && coll != 'employees' && coll != 'supScope';
+      allow read, write: if staff() && coll != 'employees' && coll != 'supScope' && !coll.matches('adm_.*');
     }
 
     match /{document=**} {
