@@ -143,6 +143,14 @@ tbody tr:hover td{background:#faf8fd}
 .pn{font-weight:700;white-space:nowrap}.pn.neg{color:var(--bad)}
 .pybar{position:sticky;bottom:0;z-index:5;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fffffff2;backdrop-filter:blur(6px);border:1px solid var(--line);border-radius:14px;padding:12px 16px;margin-top:14px;box-shadow:0 -6px 20px -12px rgba(58,32,110,.25)}
 .sw{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:14px;font-weight:600;padding:0 6px}.sw.off{cursor:default;opacity:.7}.sw input{position:absolute;opacity:0;pointer-events:none}.sw i{width:38px;height:22px;border-radius:20px;background:#d9d3e6;position:relative;transition:.2s;flex:none}.sw i:after{content:"";position:absolute;top:3px;right:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 2px #0003}.sw input:checked+i{background:var(--p)}.sw input:checked+i:after{right:19px}.sw input:focus-visible+i{outline:2px solid #cdbbea}
+
+.ftabs{display:flex;gap:6px;overflow-x:auto;margin:0 0 16px;padding:4px;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh)}.ftabs button{flex:0 0 auto;border:0;background:none;font:inherit;font-weight:600;color:var(--mute);padding:10px 16px;border-radius:10px;cursor:pointer;white-space:nowrap}.ftabs button.on{background:linear-gradient(135deg,#5A3A8A,#7a5ab0);color:#fff}
+.kg{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin:6px 0 14px}.kg>div{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:4px}.kg span{color:var(--mute);font-size:12.5px}.kg b{font-size:21px}.kg small{color:var(--mute);font-size:12.5px}
+.pbr{height:7px;background:#efecf5;border-radius:9px;overflow:hidden;margin-top:6px}.pbr i{display:block;height:100%;border-radius:9px}
+.als{display:grid;gap:8px}.al{padding:10px 14px;border-radius:10px;font-size:14px;font-weight:600}.al.ok{background:#ecfdf5;color:#065f46}.al.warn{background:#fff7e0;color:#8a5a00}.al.bad{background:#fdecea;color:#9b1c1c}
+table.rep td,table.rep th{padding:9px 12px}table.rep tr.sec2 td{background:#f6f3fb;color:#5A3A8A}table.rep tr.ttr td{background:#fbfaf5;border-top:2px solid var(--line)}table.rep tr.net td{background:#eef7f1;font-size:16px}
+.num.in,b.in{color:var(--ok)}b.out{color:var(--bad)}
+@media print{.side,.top,.ftabs,.mdl,.btn,button,.cosw,#side{display:none!important}main,#view,.wrap{margin:0!important;padding:0!important;width:100%!important}.card{box-shadow:none!important;break-inside:avoid}}
 </style>
 </head>
 <body>
@@ -172,6 +180,6 @@ tbody tr:hover td{background:#faf8fd}
   <main id="view"></main>
  </div>
 </div>
-<script type="module" src="./admin.js?v=20261208n"></script>
+<script type="module" src="./admin.js?v=20261208o"></script>
 </body>
 </html>
