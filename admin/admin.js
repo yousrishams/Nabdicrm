@@ -714,6 +714,16 @@ async function analyzeFile(f) {
   } catch (e) { DC.err = 'تعذّر تحليل الملف: ' + (e.message || 'خطأ غير معروف') + '. يمكنك المحاولة مرة أخرى.'; alertMsg(e.message || 'تعذّر التحليل'); }
   DC.busy = ''; render();
 }
+async function aiReadFile(f, wish) {
+  if (f.size > 10 * 1024 * 1024) throw new Error('«' + f.name + '»: الحد الأقصى لحجم الملف 10 ميجابايت');
+  const nm = f.name.toLowerCase(), body = { action: 'analyze', fileName: f.name, wish: wish || '', companies: COMPANIES.map(c => ({ id: c[0], name: c[1] })) };
+  if (/\.(xlsx|xls|csv)$/.test(nm)) { await loadJS('https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'); const wb = XLSX.read(await f.arrayBuffer()); let t = ''; for (const sn of wb.SheetNames.slice(0, 3)) t += '\n### ورقة: ' + sn + '\n' + XLSX.utils.sheet_to_csv(wb.Sheets[sn]).split('\n').slice(0, 300).join('\n'); body.text = t.slice(0, 60000); }
+  else if (/\.(pdf|png|jpe?g|webp)$/.test(nm)) { body.data = await b64(f); body.mimeType = f.type || (nm.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'); }
+  else throw new Error('«' + f.name + '»: نوع غير مدعوم. المدعوم: PDF والصور وExcel وCSV');
+  body.idToken = await auth.currentUser.getIdToken();
+  const r = await Promise.race([fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) }).then(x => x.json()), new Promise((_, rej) => setTimeout(() => rej(new Error('تأخر الرد على «' + f.name + '»')), 120000))]);
+  if (!r.ok) throw new Error(r.error || 'تعذّر التحليل'); const res = r.result || {}; checkMath(res); return res;
+}
 function checkMath(r) {
   r.warnings = Array.isArray(r.warnings) ? r.warnings.filter(Boolean) : []; const n = x => +x || 0;
   if (n(r.subtotal) && n(r.total) && r.type !== 'مستخلص أعمال') { const d = n(r.subtotal) + n(r.vat) - n(r.deductions) - n(r.total); if (Math.abs(d) > 1) r.warnings.push('مراجعة المنظومة: الإجمالي لا يساوي الصافي مع الضريبة (فرق ' + fmt(d) + ')'); }
@@ -1004,12 +1014,12 @@ function enter(name, role) {
   $('meName').textContent = name; $('meRole').textContent = role; $('meAv').textContent = String(name || 'م').trim().slice(0, 1);
   render(); if (!ME.basic) loadAll();
 }
-const NG = {
+const NG = { aiRead: aiReadFile,
   get ME() { return ME; }, get CO() { return CO; }, get FIN() { return FIN; }, get FX() { return FX; }, get HR() { return HR; }, get X() { return X; }, get DC() { return DC; }, get COMPANIES() { return COMPANIES; }, V, PAGES,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, onBeforeRender: null
 };
-ERPM = await import('./erp.js?v=20261208q'); ERPM.init(NG);
+ERPM = await import('./erp.js?v=20261208r'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
