@@ -111,9 +111,9 @@ const APPS = [
   ['centers', 'money', 'حسابات المراكز', 'بيانات مقدمي الخدمة ونسب العمولة والحسابات البنكية.', 'https://script.google.com/macros/s/AKfycbwAxfFy0VUuRx-esOxphM302t_PEZ3HdrCrZzn7FMsSzc_QWjh2_NgIvrjoGnElnZKiwg/exec'],
   ['vouchers', 'money', 'سندات الصرف', 'إصدار سندات صرف مستحقات مقدمي الخدمة.', 'https://script.google.com/macros/s/AKfycbygVPt6MxN9BKT1yaBNFo3WcJC58XoFdhBxFn6kX65JNavwN5qZZXG9fUX_GjF_W7ddkQ/exec'],
   ['teamtasks', 'tasks', 'مهام الفريق', 'توزيع المهام اليومية على الفريق ومتابعتها.', 'https://script.google.com/macros/s/AKfycbwrTy4OENX_aNeyaWpMGR9H5BjEsQN8Zm0bWpDMqI53Mhsu06IIRB_F-EQpGqu3GNkV/exec'],
-  ['contracts', 'contracts', 'نظام عقود الانضمام', 'إعداد عقود مقدمي الخدمة واعتمادها.', ''],
+  ['contracts', 'contracts', 'نظام عقود الانضمام', 'إعداد عقود مقدمي الخدمة واعتمادها.', 'https://script.google.com/macros/s/AKfycbzteBXdCQTm7jGsJO8HwfXt3FDBOWmVmXN0wrNw5rgKl93dOMA3Q4yRgzlCyaQlNkDS/exec'],
   ['portal', 'portal', 'بوابة مقدمي الخدمة', 'إدخال الخدمات والمنتجات ومراجعتها ورفعها على المنصة.', ''],
-  ['meetings', 'meet', 'برنامج اجتماعات نبضي', 'جدولة الاجتماعات وملخصاتها.', '']
+  ['meetings', 'meet', 'برنامج اجتماعات نبضي', 'جدولة الاجتماعات وملخصاتها.', 'https://script.google.com/macros/s/AKfycbx7LbdNqiwMZ0PnWL7UxtlIpKqv93um8y-CXWjXjOOLg9gcNFBOADHGJUKDD1fH7BGBWQ/exec']
 ];
 const linkOf = a => LINKS[a[0]] || a[4];
 
