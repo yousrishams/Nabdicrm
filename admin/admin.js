@@ -39,7 +39,7 @@ const accId = emp => String(emp?.id || '').toLowerCase().replace(/[^a-z0-9_.-]/g
 const COMPANIES = [['nabdi', 'نبضي'], ['tech', 'نبضي تك'], ['fullix', 'فوليكس'], ['imp', 'شركة الاستيراد'], ['soie', 'سوا']];
 const LV = ['لا يرى', 'يرى فقط', 'يعدّل', 'يعتمد'];
 const ME = { mgr: false, emp: null, acc: null, name: '' };
-const CRM_PAGES = ['home', 'team', 'contracts', 'sales'];
+const CRM_PAGES = ['home', 'team', 'contracts', 'sales', 'settle', 'meetings'];
 function lv(k) {
   if (ME.mgr) return 3;
   if (k === 'perms' || k === 'next') return 0;
@@ -141,7 +141,7 @@ const APPS = [
 const linkOf = a => LINKS[a[0]] || a[4];
 
 // ---------------- الصفحات ----------------
-const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['g', 'الأنظمة'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
+const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['meetings', 'الاجتماعات', 'meet'], ['g', 'المالية'], ['settle', 'تسويات مقدمي الخدمة', 'money'], ['g', 'الأنظمة'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
 const V = {};
 const loadingCard = () => S.err ? `<div class="card empty">${esc(S.err)}</div>` : '<div class="card empty"><span class="spin"></span> جارٍ تحميل البيانات من نبضي CRM…</div>';
 
@@ -175,9 +175,11 @@ V.team = () => {
 };
 V.contracts = () => {
   if (!S.loaded) return head('متابعة العقود', '') + loadingCard();
+  svc('contractsAll');
   const fb = folderBuckets();
   return head('متابعة العقود', 'حالة ملفات العملاء: التوقيع من الطرفين، واستلام البيانات، والرفع على المنصة.') + `
   <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">${fb.map(b => `<div class="card kpi"><div class="l">${b[0]}</div><div class="v">${b[1].length}</div></div>`).join('')}</div>
+  ${ctrSection()}
   ${fb.slice(0, 4).map(b => b[1].length ? `<div class="card scroll" style="margin-top:16px"><h3>${b[0]} <span class="tag ${b[2]}">${b[1].length}</span></h3><table class="stack"><thead><tr><th>العميل</th><th>الموظف</th><th>رقم العقد</th><th>حالة العميل</th></tr></thead><tbody>${b[1].slice(0, 60).map(f => `<tr><td data-l="العميل"><b>${esc(f.centerName || f.clientName || '—')}</b></td><td data-l="الموظف">${esc(f.agent || '—')}</td><td data-l="رقم العقد">${esc(f.contractNo || '—')}</td><td data-l="حالة العميل" style="color:var(--mute)">${esc(f.clientStatus || '—')}</td></tr>`).join('')}</tbody></table>${b[1].length > 60 ? `<p style="color:var(--mute);font-size:13px">يُعرض أول 60 ملفًا من ${b[1].length}.</p>` : ''}</div>` : '').join('')}`;
 };
 V.sales = () => {
@@ -190,15 +192,15 @@ V.apps = () => head('جميع البرامج', 'كل أنظمة العمل في 
 V.next = () => head('المراحل القادمة', 'هذه هي المرحلة الأولى من المنصة الموحّدة، وتعمل للقراءة فقط دون أي تعديل على بيانات العمل الحالية.') + `
   <div class="card"><h3>خطة التنفيذ</h3>
   ${[['المرحلة الأولى — المدخل الإداري', 'لوحة قيادة حية، الفريق والحضور، متابعة العقود، مسار المبيعات، وروابط جميع البرامج.', 'ok', 'متاحة الآن'],
-     ['المرحلة الثانية — الصلاحيات', 'منح المحاسبين والمشرفين دخولًا للمدخل بحساباتهم في الـCRM، مع تحديد الشركات والأقسام ومستوى الصلاحية. تتطلب تحديث قواعد أمان قاعدة البيانات بعد موافقتك.', 'warn', 'التالية'],
-     ['المرحلة الثالثة — نقل الأقسام', 'الموافقات، والتسويات، والموظفين والرواتب، والمستندات الذكية داخل المنصة على البيانات الحقيقية.', '', 'لاحقًا'],
+     ['المرحلة الثانية — الصلاحيات', 'دخول المحاسبين والمشرفين بحساباتهم في الـCRM، مع تحديد الشركات والأقسام والصفحات، وسجل نشاط لا يُحذف.', 'ok', 'متاحة الآن'],
+     ['المرحلة الثالثة — نقل الأقسام', 'التسويات والاجتماعات ونظام العقود (متاحة الآن)، ثم الموافقات وطلبات الموظفين، والموظفين والرواتب، والمستندات الذكية.', 'warn', 'قيد التنفيذ'],
      ['المرحلة الرابعة — الربط المحكم', 'ربط العقود والبوابة وحسابات المراكز وسندات الصرف ووافق، ثم واتساب ومنصات التواصل.', '', 'لاحقًا']]
     .map(x => `<div style="display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line2)"><span class="tag ${x[2]}">${x[3]}</span><div><b>${x[0]}</b><div style="color:var(--mute);font-size:13.5px">${x[1]}</div></div></div>`).join('')}</div>`;
 
 
 // ---------------- الصلاحيات (للمدير العام) ----------------
 const P = { list: null, audit: null, sel: '', err: '' };
-const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['apps', 'جميع البرامج']];
+const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['apps', 'جميع البرامج']];
 async function loadPerms() {
   try {
     const [a, l] = await Promise.all([getDocs(col('adm_access')), getDocs(col('adm_audit')).catch(() => null)]);
@@ -215,7 +217,6 @@ V.perms = () => {
   const active = emps.filter(e => P.list[accId(e)] && P.list[accId(e)].active !== false);
   return head('الصلاحيات والسجل', 'امنح أي موظف من موظفي نبضي CRM دخولًا للمدخل الإداري، وحدّد الشركات والأقسام والصفحات التي يراها. يدخل الموظف باسمه ورمزه نفسيهما في الـCRM.') + `
   ${P.err ? `<div class="note">${esc(P.err)}</div>` : ''}
-  <div class="note"><b>قبل منح أول صلاحية:</b> يجب تحديث قواعد أمان قاعدة البيانات مرة واحدة حتى لا يستطيع أي موظف منح نفسه صلاحية. <a href="${RULES_URL}" target="_blank" rel="noopener">فتح صفحة قواعد الأمان في Firebase</a></div>
   <div class="grid two">
    <div class="card scroll"><h3>موظفو نبضي CRM <span class="tag ${active.length ? 'ok' : ''}">${active.length} لديهم دخول</span></h3>
     <table class="stack"><thead><tr><th>الموظف</th><th>القسم</th><th>الدخول</th><th></th></tr></thead><tbody>
@@ -251,6 +252,81 @@ async function savePerms(off) {
   } catch (err) { alertMsg('تعذّر الحفظ: ' + (err?.code || err?.message || '')); }
 }
 
+// ---------------- خدمات نبضي (العقود، الاجتماعات، الحسابات) ----------------
+const AI_URL = 'https://script.google.com/macros/s/AKfycbz9PeKsCkoi1Ep7s09Wj53R2eYDeyEowCZ_lvkIi1H6Y8G_ROLyR1k0dAL1w3XtAB1p/exec';
+const X = {};
+async function svc(action, extra = {}, key = action) {
+  if (X[key] && (X[key].loading || X[key].data)) return;
+  X[key] = { loading: true }; render();
+  try {
+    const idToken = await auth.currentUser.getIdToken();
+    const r = await Promise.race([fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, idToken, ...extra }) }).then(x => x.json()), new Promise((_, rej) => setTimeout(() => rej(new Error('تأخر الرد من الخدمة')), 45000))]);
+    X[key] = r.ok ? { data: r.result, at: Date.now() } : { err: r.error || 'تعذّر التحميل' };
+  } catch (e) { X[key] = { err: e.message || 'تعذّر الاتصال بالخدمة' }; }
+  render();
+}
+const svcBox = key => { const s = X[key]; if (!s || s.loading) return '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; if (s.err) return `<div class="card empty">${esc(s.err)} <button class="btn g" data-retry="${esc(key)}">إعادة المحاولة</button></div>`; return ''; };
+const sar = v => (Math.round((+v || 0) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const SET = { open: '', q: '' };
+
+V.settle = () => {
+  svc('financeAll');
+  const box = svcBox('financeAll'); if (box) return head('تسويات مقدمي الخدمة', 'من جدول «قيود نبضي المتكامل» مباشرة.') + box;
+  const d = X.financeAll.data, t = d.totals || {};
+  const list = (d.providers || []).filter(p => !SET.q || normName(p.prov).includes(normName(SET.q))).sort((a, b) => b.unpaid - a.unpaid);
+  const st = SET.open ? X['fin:' + SET.open] : null;
+  return head('تسويات مقدمي الخدمة', 'ملخص الحجوزات والعمولات والمستحقات لكل مقدم خدمة من جدول «قيود نبضي المتكامل». التسجيل والسداد يتمّان من الجدول وبرنامج سندات الصرف.') + `
+  <div class="grid k4">
+   <div class="card kpi hero"><div class="l">مستحق للمقدمين لم يُسدَّد</div><div class="v">${sar(t.unpaid)}</div><div class="d">ريال سعودي</div></div>
+   <div class="card kpi"><div class="l">إجمالي المبيعات</div><div class="v">${sar(t.sales)}</div><div class="d">${fmt(t.count)} حجزًا</div></div>
+   <div class="card kpi"><div class="l">عمولة نبضي</div><div class="v">${sar(t.commission)}</div><div class="d">شاملة الضريبة</div></div>
+   <div class="card kpi"><div class="l">عدد مقدمي الخدمة</div><div class="v">${fmt((d.providers || []).length)}</div><div class="d">لديهم حجوزات</div></div>
+  </div>
+  <div class="card scroll" style="margin-top:16px"><h3>المستحقات حسب مقدم الخدمة <input id="setQ" value="${esc(SET.q)}" placeholder="بحث باسم المقدم" style="border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:36px;font-size:14px;width:min(220px,100%)"></h3>
+   <table class="stack"><thead><tr><th>مقدم الخدمة</th><th>الحجوزات</th><th>المبيعات</th><th>العمولة</th><th>غير المسدَّد</th><th>آخر حجز</th><th></th></tr></thead><tbody>
+   ${list.map(p => `<tr><td data-l="مقدم الخدمة"><b>${esc(p.prov)}</b></td><td data-l="الحجوزات" class="num">${fmt(p.count)}</td><td data-l="المبيعات" class="num">${sar(p.sales)}</td><td data-l="العمولة" class="num">${sar(p.commission)}</td><td data-l="غير المسدَّد" class="num"><b>${sar(p.unpaid)}</b></td><td data-l="آخر حجز" class="num">${esc(p.last || '—')}</td><td><button class="btn g" data-stmt="${esc(p.prov)}" style="min-height:34px">الكشف</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">لا توجد نتائج.</td></tr>'}
+   </tbody></table></div>
+  <div id="stmt">${SET.open ? (st && st.data ? stmtHtml(SET.open, st.data) : svcBox('fin:' + SET.open)) : ''}</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><a class="btn g" target="_blank" rel="noopener" href="https://docs.google.com/spreadsheets/d/18vVSscT63hzKSEkQAjrc8Vq7ZN-1XkijRJnDiPjwdRI/edit">فتح جدول القيود</a><a class="btn g" target="_blank" rel="noopener" href="${esc(linkOf(APPS.find(a => a[0] === 'vouchers')))}">برنامج سندات الصرف</a></div>`;
+};
+function stmtHtml(n, f) {
+  if (!f.found) return `<div class="card empty" style="margin-top:16px">لا توجد حركة لـ${esc(n)}.</div>`;
+  const all = f.all || [], un = all.filter(x => !x.paid);
+  return `<div class="card scroll" style="margin-top:16px"><h3>كشف حساب: ${esc(f.prov || n)} <button class="btn g" data-stmt="" style="min-height:34px">إغلاق</button></h3>
+  <p style="margin-top:0;color:var(--mute)">من ${esc(f.first || '—')} إلى ${esc(f.last || '—')} — ${fmt(f.count)} حجزًا — المبيعات ${sar(f.sales)} — العمولة ${sar(f.commission)} — <b style="color:var(--ink)">غير المسدَّد ${sar(f.unpaid)} ر.س</b></p>
+  <table class="stack"><thead><tr><th>رقم الحجز</th><th>التاريخ</th><th>الخدمة</th><th>المحصَّل</th><th>العمولة</th><th>صافي المقدم</th><th>الحالة</th></tr></thead><tbody>
+  ${all.map(x => `<tr><td data-l="رقم الحجز">${esc(x.no)}</td><td data-l="التاريخ" class="num">${esc(x.date)}</td><td data-l="الخدمة">${esc(x.service || '—')}</td><td data-l="المحصَّل" class="num">${sar(x.total)}</td><td data-l="العمولة" class="num">${sar(x.comm)}</td><td data-l="صافي المقدم" class="num"><b>${sar(x.due)}</b></td><td data-l="الحالة"><span class="tag ${x.paid ? 'ok' : 'warn'}">${x.paid ? 'مسدَّد' : 'غير مسدَّد'}</span></td></tr>`).join('')}
+  </tbody></table>
+  ${(f.vouchers || []).length ? `<h3 style="margin-top:16px">سندات الصرف</h3><table><thead><tr><th>رقم السند</th><th>التاريخ</th><th>الصافي</th><th>الحالة</th></tr></thead><tbody>${f.vouchers.map(v => `<tr><td>${esc(v.no)}</td><td class="num">${esc(v.date)}</td><td class="num">${sar(v.net)}</td><td>${esc(v.status || '—')}</td></tr>`).join('')}</tbody></table>` : ''}
+  ${un.length ? `<p style="color:var(--mute);font-size:13px;margin-bottom:0">${un.length} حجوزات غير مسدَّدة بصافي ${sar(un.reduce((a, x) => a + x.due, 0))} ر.س.</p>` : ''}</div>`;
+}
+
+V.meetings = () => {
+  svc('meetingsAll');
+  const box = svcBox('meetingsAll'); if (box) return head('الاجتماعات', 'من برنامج اجتماعات نبضي.') + box;
+  const d = X.meetingsAll.data, today = cairoDate();
+  const mine = m => byScope(m.staff);
+  const up = (d.meetings || []).filter(m => m.date >= today && mine(m)).sort((a, b) => (a.date + a.timeEg).localeCompare(b.date + b.timeEg));
+  const past = (d.briefs || []).filter(b => mine(b)).sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 25);
+  return head('الاجتماعات', 'الاجتماعات القادمة وملخصات الاجتماعات السابقة من برنامج اجتماعات نبضي.') + `
+  <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+   <div class="card kpi hero"><div class="l">اجتماعات اليوم</div><div class="v">${up.filter(m => m.date === today).length}</div></div>
+   <div class="card kpi"><div class="l">الاجتماعات القادمة</div><div class="v">${up.length}</div></div>
+   <div class="card kpi"><div class="l">ملخصات مسجّلة</div><div class="v">${(d.briefs || []).filter(mine).length}</div></div>
+  </div>
+  <div class="card scroll" style="margin-top:16px"><h3>الاجتماعات القادمة</h3>${up.length ? `<table class="stack"><thead><tr><th>التاريخ</th><th>الوقت (مصر / الرياض)</th><th>الجهة</th><th>المدينة</th><th>الموظفة</th><th>الحالة</th><th></th></tr></thead><tbody>${up.map(m => `<tr><td data-l="التاريخ" class="num">${esc(m.date)}</td><td data-l="الوقت" class="num">${esc(m.timeEg || '—')} / ${esc(m.timeSa || '—')}</td><td data-l="الجهة"><b>${esc(m.org)}</b><br><small style="color:var(--mute)">${esc(m.contact || '')}</small></td><td data-l="المدينة">${esc(m.city || '—')}</td><td data-l="الموظفة">${esc(m.staff || '—')}</td><td data-l="الحالة"><span class="tag">${esc(m.status || '—')}</span></td><td>${/^https:\/\//.test(m.link || '') ? `<a class="btn g" style="min-height:34px" target="_blank" rel="noopener" href="${esc(m.link)}">الرابط</a>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد اجتماعات قادمة.</div>'}</div>
+  <div class="card" style="margin-top:16px"><h3>ملخصات الاجتماعات الأخيرة</h3>${past.length ? `<ul class="feed">${past.map(b => `<li><div><b>${esc(b.client || b.title || '—')}</b> — ${esc(b.staff || '')} <small>${esc(b.date || '')} ${esc(b.timeEg || '')}</small><div style="font-size:13.5px;margin-top:4px;white-space:pre-wrap">${esc(b.brief || '')}</div>${b.next ? `<div style="font-size:13px;margin-top:4px"><b>الخطوة التالية:</b> ${esc(b.next)}</div>` : ''}</div></li>`).join('')}</ul>` : '<div class="empty">لا توجد ملخصات.</div>'}</div>`;
+};
+
+function ctrSection() {
+  const box = svcBox('contractsAll'); if (box) return `<div style="margin-top:16px">${box}</div>`;
+  const cs = (X.contractsAll.data.contracts || []).filter(c => byScope(c.staff));
+  const groups = {}; cs.forEach(c => { const k = c.status || 'غير محدد'; (groups[k] = groups[k] || []).push(c); });
+  const pend = cs.filter(c => !/معتمد|اعتماد|مكتمل/.test(c.status || '') || /بانتظار|انتظار|مراجعة/.test(c.status || '')).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, 30);
+  return `<div class="card scroll" style="margin-top:16px"><h3>نظام عقود الانضمام <span class="tag">${cs.length} عقدًا</span></h3>
+  <div class="chips" style="margin-bottom:12px">${Object.entries(groups).sort((a, b) => b[1].length - a[1].length).map(([k, v]) => `<span class="tag">${esc(k)}: ${v.length}</span>`).join('')}</div>
+  ${pend.length ? `<table class="stack"><thead><tr><th>رقم العقد</th><th>المنشأة</th><th>الموظف</th><th>تاريخ الإنشاء</th><th>الحالة</th></tr></thead><tbody>${pend.map(c => `<tr><td data-l="رقم العقد">${esc(c.no)}</td><td data-l="المنشأة"><b>${esc(c.trade || c.name)}</b></td><td data-l="الموظف">${esc(c.staff || '—')}</td><td data-l="تاريخ الإنشاء" class="num">${esc(String(c.created).slice(0, 10))}</td><td data-l="الحالة"><span class="tag warn">${esc(c.status || '—')}</span></td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد عقود معلّقة.</div>'}</div>`;
+}
 function head(t, p) { return `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div></div>`; }
 function bar(label, n, mx) { return `<div class="bar"><span>${esc(label)}</span><div class="track"><i style="width:${mx ? n / mx * 100 : 0}%"></i></div><span class="num">${fmt(n)}</span></div>`; }
 
@@ -270,14 +346,17 @@ document.addEventListener('click', ev => {
   if (b.dataset.dep !== undefined) { S.dep = b.dataset.dep; render(); return; }
   if (b.dataset.save) { const v = String(document.querySelector(`[data-link="${b.dataset.save}"]`).value || '').trim(); if (!/^https:\/\//.test(v)) { alertMsg('يرجى لصق رابط يبدأ بـ https://'); return; } LINKS[b.dataset.save] = v; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.unlink) { delete LINKS[b.dataset.unlink]; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
+  if (b.dataset.stmt !== undefined) { SET.open = b.dataset.stmt; if (SET.open) svc('finance', { name: SET.open, full: true }, 'fin:' + SET.open); render(); if (SET.open) setTimeout(() => $('stmt') && $('stmt').scrollIntoView({ behavior: 'smooth' }), 50); return; }
+  if (b.dataset.retry) { const k = b.dataset.retry; delete X[k]; render(); return; }
   if (b.dataset.psel !== undefined) { P.sel = b.dataset.psel; render(); if (P.sel) $('pEdit').scrollIntoView({ behavior: 'smooth' }); return; }
   if (b.id === 'pSave') { savePerms(false); return; }
   if (b.id === 'pOff') { savePerms(true); return; }
-  if (b.id === 'refBtn') { loadAll(); if (ME.mgr) { P.list = null; P.audit = null; } return; }
+  if (b.id === 'refBtn') { loadAll(); Object.keys(X).forEach(k => delete X[k]); if (ME.mgr) { P.list = null; P.audit = null; } return; }
   if (b.id === 'menuBtn') { $('side').classList.toggle('open'); return; }
   if (b.id === 'outBtn') { signOut(auth).finally(() => location.reload()); return; }
 });
 function alertMsg(m, ok) { const s = $('sync'); s.innerHTML = `<span class="tag ${ok ? 'ok' : 'bad'}">${esc(m)}</span>`; setTimeout(setSync, 3500); }
+document.addEventListener('input', ev => { if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 window.addEventListener('hashchange', render);
 
 // ---------------- الدخول ----------------
