@@ -178,12 +178,12 @@ const loadingCard = () => S.err ? `<div class="card empty">${esc(S.err)}</div>` 
 V.home = () => {
   if (CO.cur === 'all') return groupHome();
   if (CO.cur !== 'nabdi') return coHome();
-  if (!S.loaded) return head('لوحة القيادة', 'نظرة اليوم على فريق نبضي والعملاء والعقود.') + loadingCard();
+  if (!S.loaded) return (canFin() ? `<div class="ttl"><div><h1>نبضي</h1></div></div>` + coFin('nabdi') : '') + loadingCard();
   const em = S.employees.filter(empInScope), present = em.filter(e => { const a = attOf(e); return a && (a.status === 'working' || a.status === 'break'); }).length;
   const fb = folderBuckets(), pend = fb.slice(0, 4).reduce((a, b) => a + b[1].length, 0);
   const absent = em.filter(e => !attOf(e) && shiftStarted(e));
   const topAgents = em.map(e => [e, tasksOf(e).length]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  return head('نبضي اليوم', `${fmt(S.tasks.filter(t => byScope(t.agent)).length)} إجراءً مسجّلًا اليوم، و${fmt(pend)} عقدًا تحتاج متابعة.`) + `
+  return `<div class="ttl"><div><h1>نبضي</h1><p>الأداء المالي ثم التشغيل اليومي.</p></div>${addBtn()}</div>` + (canFin() ? coFin('nabdi') : '') + `<h2 class="sec">التشغيل اليوم</h2><p style="color:var(--mute);margin:-6px 0 12px">${fmt(S.tasks.filter(t => byScope(t.agent)).length)} إجراءً مسجّلًا اليوم، و${fmt(pend)} عقدًا تحتاج متابعة.</p>` + finForm() + `
   <div class="grid k4">
    <div class="card kpi hero"><div class="l">الحاضرون الآن</div><div class="v">${present} / ${em.length}</div><div class="d">${em.length ? Math.round(present / em.length * 100) : 0}% من الفريق</div></div>
    <div class="card kpi"><div class="l">إجراءات اليوم</div><div class="v">${fmt(S.tasks.filter(t => byScope(t.agent)).length)}</div><div class="d">مكالمات ورسائل واجتماعات</div></div>
@@ -618,45 +618,162 @@ async function docDone(id, send) {
 
 const PST = {};
 async function loadPayStatus(m) { PST[m] = { loading: true }; try { const s = await getDoc(doc(col('adm_payroll'), m)); PST[m] = s.exists() ? s.data() : { status: 'none' }; } catch (e) { PST[m] = { status: 'err' }; } render(); }
-function groupHome() {
-  const m = cairoDate().slice(0, 7), mName = new Date(m + '-01T00:00:00').toLocaleDateString('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' });
-  const canDocs = lv('docs') > 0, canAp = lv('approvals') >= 3, canPay = lv('payroll') >= 3, canSet = lv('settle') > 0;
-  if (canDocs && !DC.list) loadDocs();
+// ---------------- اللوحة المالية التنفيذية ----------------
+const FX = { rate: +(localStorage.getItem('nabdiGwFx') || 13) || 13 };
+const toSar = (v, c) => { v = +v || 0; c = (c || 'SAR').toUpperCase(); return c === 'EGP' ? v / FX.rate : c === 'USD' ? v * 3.75 : v; };
+const lastMonths = (n = 6) => { const [y, mo] = cairoDate().slice(0, 7).split('-').map(Number); const a = []; for (let i = n - 1; i >= 0; i--) a.push(new Date(Date.UTC(y, mo - 1 - i, 1)).toISOString().slice(0, 7)); return a; };
+const mLabel = (m, long) => new Date(m + '-01T12:00:00').toLocaleDateString('ar-EG-u-nu-latn', long ? { month: 'long', year: 'numeric' } : { month: 'short' });
+const kfmt = v => { const a = Math.abs(v), s = v < 0 ? '-' : ''; return a >= 1e6 ? s + (a / 1e6).toFixed(2) + ' م' : a >= 1e4 ? s + (a / 1e3).toFixed(1) + ' ألف' : s + Math.round(a).toLocaleString('en-US'); };
+const canFin = () => lv('finance') > 0 || lv('settle') > 0 || lv('docs') > 0;
+function finLoad() {
+  if (!DC.list && (lv('docs') > 0 || lv('finance') > 0)) loadDocs();
+  if (allowedCos().includes('nabdi') && (lv('settle') > 0 || lv('finance') > 0)) svc('financeMonthly');
+}
+const finBusy = () => (!DC.list && (lv('docs') > 0 || lv('finance') > 0)) || (X.financeMonthly && X.financeMonthly.loading);
+function finSeries(co) {
+  const al = allowedCos(), nb = (X.financeMonthly && X.financeMonthly.data && X.financeMonthly.data.months) || [];
+  return lastMonths().map(m => {
+    let inc = 0, out = 0, cnt = 0;
+    (DC.list || []).forEach(d => {
+      if (co === 'all' ? !al.includes(d.company_id) : d.company_id !== co) return;
+      if (docMonth(d) !== m) return; const v = toSar(d.total, d.currency), k = dirOf(d);
+      if (k === 'in') inc += v; else if (k === 'out') out += v;
+    });
+    if (co === 'nabdi' || (co === 'all' && al.includes('nabdi'))) { const r = nb.find(x => x.month === m); if (r) { inc += r.commNet; cnt = r.count; } }
+    return { m, inc, out, net: inc - out, cnt };
+  });
+}
+const pct = (a, b) => b ? Math.round((a - b) / Math.abs(b) * 100) : null;
+const trend = (a, b, inv) => { const p = pct(a, b); if (p == null) return '<span class="tr0">لا مقارنة</span>'; const good = inv ? p <= 0 : p >= 0; return `<span class="${good ? 'tru' : 'trd'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p)}%</span>`; };
+function spark(vals, color) {
+  const W = 120, H = 34, mx = Math.max(...vals), mn = Math.min(...vals, 0), r = (mx - mn) || 1, n = vals.length;
+  const pts = vals.map((v, i) => [W - (i / (n - 1)) * W, H - 3 - ((v - mn) / r) * (H - 6)]);
+  return `<svg viewBox="0 0 ${W} ${H}" class="spk" preserveAspectRatio="none"><path d="M${pts.map(p => p.map(x => x.toFixed(1)).join(',')).join('L')}" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M${pts.map(p => p.map(x => x.toFixed(1)).join(',')).join('L')}L0,${H}L${W},${H}Z" fill="${color}" opacity=".08"/></svg>`;
+}
+function finChart(s) {
+  const W = 760, H = 280, T = 18, B = 40, R = 64, L = 12, pw = W - L - R, ph = H - T - B, n = s.length;
+  const mx = Math.max(1000, ...s.map(x => Math.max(x.inc, x.out))), mn = Math.min(0, ...s.map(x => x.net));
+  const y = v => T + ph - ((v - mn) / (mx - mn)) * ph, sw = pw / n, bw = Math.min(30, sw / 3.2);
+  const cx = i => L + pw - (i + .5) * sw; // الأقدم يمينًا
+  let g = '';
+  for (let k = 0; k <= 4; k++) { const v = mn + (mx - mn) * k / 4, yy = y(v); g += `<line x1="${L}" x2="${L + pw}" y1="${yy}" y2="${yy}" stroke="#efecf5"/><text x="${W - 4}" y="${yy + 4}" text-anchor="start" direction="rtl" class="ax">${kfmt(v)}</text>`; }
+  const z = y(0);
+  s.forEach((d, i) => {
+    const c = cx(i), cur = i === n - 1;
+    g += `<rect x="${c + 2}" y="${Math.min(y(d.inc), z)}" width="${bw}" height="${Math.max(1.5, Math.abs(z - y(d.inc)))}" rx="5" fill="#5A3A8A" opacity="${cur ? 1 : .78}"><title>الإيرادات ${mLabel(d.m, 1)}: ${sar(d.inc)} ر.س</title></rect>`;
+    g += `<rect x="${c - 2 - bw}" y="${Math.min(y(d.out), z)}" width="${bw}" height="${Math.max(1.5, Math.abs(z - y(d.out)))}" rx="5" fill="#C9A24A" opacity="${cur ? 1 : .78}"><title>المصروفات ${mLabel(d.m, 1)}: ${sar(d.out)} ر.س</title></rect>`;
+    g += `<text x="${c}" y="${H - 14}" text-anchor="middle" class="ax ${cur ? 'axc' : ''}">${mLabel(d.m)}</text>`;
+  });
+  const lp = s.map((d, i) => `${cx(i).toFixed(1)},${y(d.net).toFixed(1)}`);
+  g += `<polyline points="${lp.join(' ')}" fill="none" stroke="#1f7a4d" stroke-width="2.5" stroke-linejoin="round"/>` + s.map((d, i) => `<circle cx="${cx(i)}" cy="${y(d.net)}" r="${i === n - 1 ? 5 : 3.5}" fill="#fff" stroke="#1f7a4d" stroke-width="2.5"><title>الصافي ${mLabel(d.m, 1)}: ${sar(d.net)} ر.س</title></circle>`).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" class="fch" role="img" aria-label="الإيرادات والمصروفات لآخر ستة أشهر">${g}</svg>
+  <div class="lgd"><span><i style="background:#5A3A8A"></i>الإيرادات</span><span><i style="background:#C9A24A"></i>المصروفات</span><span><i style="background:#1f7a4d;height:3px"></i>صافي الربح</span></div>`;
+}
+const PAL = ['#5A3A8A', '#C9A24A', '#2f7fbf', '#1f7a4d', '#c0567a', '#7a6aa8'];
+function donut(parts) {
+  const tot = parts.reduce((a, p) => a + p[1], 0); if (!tot) return '<div class="empty" style="padding:40px 0">لا توجد إيرادات مسجّلة في الفترة.</div>';
+  let a0 = -Math.PI / 2, g = ''; const R = 70, r = 46, C = 90;
+  parts.forEach((p, i) => { if (!p[1]) return; const a1 = a0 + p[1] / tot * Math.PI * 2 - (p[1] === tot ? 0.0001 : 0), lg = a1 - a0 > Math.PI ? 1 : 0, P = (rr, a) => `${(C + rr * Math.cos(a)).toFixed(2)},${(C + rr * Math.sin(a)).toFixed(2)}`;
+    g += `<path d="M${P(R, a0)}A${R},${R} 0 ${lg} 1 ${P(R, a1)}L${P(r, a1)}A${r},${r} 0 ${lg} 0 ${P(r, a0)}Z" fill="${PAL[i % PAL.length]}"><title>${esc(p[0])}: ${Math.round(p[1] / tot * 100)}%</title></path>`; a0 = a1; });
+  return `<div class="dnw"><svg viewBox="0 0 180 180" class="dn">${g}<text x="90" y="86" text-anchor="middle" direction="rtl" class="dnv">${kfmt(tot)}</text><text x="90" y="106" text-anchor="middle" class="ax">ر.س</text></svg>
+  <div class="dnl">${parts.map((p, i) => `<div><i style="background:${PAL[i % PAL.length]}"></i><span>${esc(p[0])}</span><b class="num">${Math.round(p[1] / tot * 100)}%</b></div>`).join('')}</div></div>`;
+}
+function finHero(s, title, sub) {
+  const c = s[s.length - 1], p = s[s.length - 2], mg = c.inc ? Math.round(c.net / c.inc * 100) : 0;
+  return `<div class="xhero">
+   <div class="xh-main"><div class="xh-l">${esc(title)}</div><div class="xh-v num">${sar(c.net)} <small>ر.س</small></div><div class="xh-d">${trend(c.net, p.net)} <span>مقارنة بـ${mLabel(p.m, 1)}</span></div>${sub ? `<div class="xh-s">${sub}</div>` : ''}</div>
+   <div class="xh-k"><div class="xk"><span class="xk-l"><i style="background:#b9a3e3"></i>الإيرادات</span><b class="num">${sar(c.inc)}</b>${trend(c.inc, p.inc)}</div>
+   <div class="xk"><span class="xk-l"><i style="background:#e7c873"></i>المصروفات</span><b class="num">${sar(c.out)}</b>${trend(c.out, p.out, 1)}</div>
+   <div class="xk"><span class="xk-l"><i style="background:#8fe0b5"></i>هامش الربح</span><b class="num">${c.inc ? mg + '%' : '—'}</b><span class="tr0">من الإيرادات</span></div></div>
+  </div>`;
+}
+const FM = { form: null };
+function finForm() {
+  if (!FM.form) return '';
+  const f = FM.form, al = allowedCos();
+  return `<div class="mdl" data-fin-close="1"><div class="card mdc"><h3>تسجيل حركة مالية</h3>
+  <div class="seg">${[['in', 'إيراد'], ['out', 'مصروف']].map(o => `<button data-fin-dir="${o[0]}" class="${f.dir === o[0] ? 'on ' + o[0] : ''}">${o[1]}</button>`).join('')}</div>
+  <label>الشركة<select id="fCo" style="${inp}">${COMPANIES.filter(c => al.includes(c[0])).map(c => `<option value="${esc(c[0])}" ${f.co === c[0] ? 'selected' : ''}>${esc(c[1])}</option>`).join('')}</select></label>
+  <div style="display:grid;grid-template-columns:2fr 1fr;gap:10px"><label>المبلغ<input id="fAmt" type="number" min="0" step="0.01" inputmode="decimal" style="${inp}" placeholder="0.00"></label>
+  <label>العملة<select id="fCur" style="${inp}">${[['SAR', 'ريال سعودي'], ['EGP', 'جنيه مصري'], ['USD', 'دولار']].map(o => `<option value="${o[0]}">${o[1]}</option>`).join('')}</select></label></div>
+  <label>التاريخ<input id="fDate" type="date" value="${cairoDate()}" style="${inp}"></label>
+  <label>البيان<input id="fDesc" style="${inp}" placeholder="مثال: إيجار المكتب لشهر ديسمبر"></label>
+  <div style="display:flex;gap:8px;margin-top:6px"><button class="btn" data-fin-save="1">حفظ الحركة</button><button class="btn g" data-fin-close="1">إلغاء</button></div></div></div>`;
+}
+async function finSave() {
+  const amt = +$('fAmt').value, co = $('fCo').value, cur = $('fCur').value, date = $('fDate').value, desc = $('fDesc').value.trim();
+  if (!(amt > 0)) return alertMsg('أدخل مبلغًا صحيحًا'); if (!desc) return alertMsg('أدخل بيان الحركة'); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return alertMsg('أدخل تاريخًا صحيحًا');
+  const dir = FM.form.dir, type = dir === 'in' ? 'إيراد مسجّل يدويًا' : 'مصروف مسجّل يدويًا', id = 'mn_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  const rec = { id, file: 'قيد يدوي', at: Date.now(), by: ME.name, done: true, manual: true, type, dir, company_id: co, party: desc, total: amt, currency: cur, summary: desc, result: JSON.stringify({ type, date, company_id: co, total: amt, currency: cur, summary: desc }) };
+  try { await setDoc(doc(col('adm_docs'), id), rec); DC.list = [rec, ...(DC.list || [])]; FM.form = null; audit(`تسجيل ${type}: ${sar(amt)} ${cur} — ${coName(co)}`); alertMsg('سُجّلت الحركة', true); render(); }
+  catch (e) { alertMsg('تعذّر الحفظ: ' + (e?.code || '')); }
+}
+function movesList(co, m) {
+  const L = (DC.list || []).filter(d => (co === 'all' ? allowedCos().includes(d.company_id) : d.company_id === co) && docMonth(d) === m && dirOf(d) !== 'none').slice(0, 8);
+  const nr = (co === 'nabdi' || (co === 'all' && allowedCos().includes('nabdi'))) && X.financeMonthly && X.financeMonthly.data ? (X.financeMonthly.data.months || []).find(x => x.month === m) : null;
+  const top = nr ? `<div><span class="mvi in">+</span><div style="flex:1;min-width:0"><b>عمولات حجوزات نبضي (${fmt(nr.count)} حجزًا)</b><small>${co === 'all' ? 'نبضي — ' : ''}قبل الضريبة، من «قيود نبضي المتكامل»</small></div><b class="num in">${sar(nr.commNet)} <small>SAR</small></b></div>` : '';
+  return L.length || top ? `<div class="mv">${top}${L.map(d => { const k = dirOf(d); return `<div><span class="mvi ${k}">${k === 'in' ? '+' : '−'}</span><div style="flex:1;min-width:0"><b>${esc(d.party || d.type || 'حركة')}</b><small>${esc(co === 'all' ? coName(d.company_id) + ' — ' : '')}${esc(d.type || '')}</small></div><b class="num ${k}">${sar(d.total)} <small>${esc(d.currency || 'SAR')}</small></b></div>`; }).join('')}</div>` : '<div class="empty">لا توجد حركات مسجّلة هذا الشهر.</div>';
+}
+const addBtn = () => lv('docs') >= 2 ? `<button class="btn" data-fin-add="1">＋ تسجيل إيراد أو مصروف</button>` : '';
+function approvalsBlock() {
+  const m = cairoDate().slice(0, 7), canAp = lv('approvals') >= 3, canPay = lv('payroll') >= 3;
   if (lv('approvals') > 0 && !RQ.all) loadAllReq();
   if (canPay && !PST[m]) loadPayStatus(m);
-  if (canSet) svc('financeAll');
   if (canAp) svc('contractsAll');
   const pendReq = (RQ.all || []).filter(r => r.status === 'pending' && allowedCos().includes(r.co || 'nabdi'));
   const ctrWait = X.contractsAll && X.contractsAll.data ? (X.contractsAll.data.contracts || []).filter(c => /بانتظار|انتظار|مراجعة/.test(c.status || '')) : [];
   const pay = PST[m], payReady = canPay && pay && pay.status === 'draft' && pay.updatedAt;
-  const docs = (DC.list || []).filter(d => docMonth(d) === m), cu = 'SAR';
-  const net = docs.filter(d => (d.currency || 'SAR') === cu).reduce((s, d) => s + (dirOf(d) === 'in' ? 1 : dirOf(d) === 'out' ? -1 : 0) * (+d.total || 0), 0);
-  const unpaid = X.financeAll && X.financeAll.data ? (X.financeAll.data.totals || {}).unpaid : null;
-  const n = (canAp ? pendReq.length + ctrWait.length : 0) + (payReady ? 1 : 0);
   const loading = (lv('approvals') > 0 && !RQ.all) || (canAp && (!X.contractsAll || X.contractsAll.loading));
-  const row = (badge, title, sub, right, act) => `<div style="display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line2);flex-wrap:wrap"><span class="tag" style="flex:none">${badge}</span><div style="flex:1;min-width:200px"><b>${title}</b><div style="color:var(--mute);font-size:13px">${sub}</div></div>${right ? `<div class="num" style="font-weight:600">${right}</div>` : ''}<div style="display:flex;gap:6px">${act}</div></div>`;
-  const items = [];
-  if (canAp) pendReq.forEach(r => items.push(row(esc(r.type.startsWith('مستند مالي') ? 'مستند مالي' : 'طلب موظف'), esc(r.type) + ' — ' + esc(r.name), esc(coName(r.co || 'nabdi')) + ' — ' + esc(r.details || '') + (r.from ? ' — ' + esc(r.from) + (r.to ? ' ← ' + esc(r.to) : '') : ''), r.amount ? fmt(r.amount) : '', `<button class="btn" data-dec="${esc(r.id)}:approved" style="min-height:34px;background:var(--ok)">اعتماد</button><button class="btn g" data-dec="${esc(r.id)}:rejected" style="min-height:34px;color:var(--bad)">رفض</button>`)));
-  if (canAp) ctrWait.forEach(c => items.push(row('عقد انضمام', esc(c.trade || c.name) + ' — ' + esc(c.no), 'نبضي — أعدّه ' + esc(c.staff || '—') + ' — ' + esc(String(c.created || '').slice(0, 10)), '', `<a class="btn" style="min-height:34px" target="_blank" rel="noopener" href="${esc(linkOf(APPS.find(a => a[0] === 'contracts')))}">مراجعة واعتماد</a>`)));
-  if (payReady) items.push(row('الرواتب', 'مسير رواتب ' + esc(mName), 'أعدّه ' + esc(pay.updatedBy || '—'), '', '<a class="btn" style="min-height:34px" href="#payroll">مراجعة واعتماد</a>'));
-  const kp = [['بانتظار اعتمادك', loading ? '…' : String(n), true]];
-  if (canDocs) kp.push(['صافي ' + mName, sar(net) + ' ر.س', false]);
-  if (canSet) kp.push(['مستحقات المقدمين غير المسدّدة', unpaid == null ? '…' : sar(unpaid) + ' ر.س', false]);
-  return head('لوحة القيادة', 'ما ينتظر اعتمادك فقط، مع موجز إداري للمجموعة.') + `
-  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">${kp.map(k => `<div class="card kpi ${k[2] ? 'hero' : ''}"><div class="l">${esc(k[0])}</div><div class="v">${esc(k[1])}</div></div>`).join('')}</div>
-  <div class="card" style="margin-top:16px"><h3>بانتظار اعتمادك</h3>${loading && !items.length ? '<div class="empty"><span class="spin"></span> جارٍ التحميل…</div>' : items.length ? items.join('') : '<div class="empty">لا يوجد ما ينتظر اعتمادك الآن.</div>'}</div>`;
+  const it = [];
+  if (canAp) pendReq.forEach(r => it.push(`<div class="ap"><span class="apb">${r.type.startsWith('مستند مالي') ? 'مستند' : 'طلب'}</span><div style="flex:1;min-width:0"><b>${esc(r.type)} — ${esc(r.name)}</b><small>${esc(coName(r.co || 'nabdi'))}${r.amount ? ' — ' + sar(r.amount) : ''}${r.details ? ' — ' + esc(r.details) : ''}</small></div><button class="btn" data-dec="${esc(r.id)}:approved" style="min-height:34px;background:var(--ok)">اعتماد</button><button class="btn g" data-dec="${esc(r.id)}:rejected" style="min-height:34px;color:var(--bad)">رفض</button></div>`));
+  if (canAp) ctrWait.forEach(c => it.push(`<div class="ap"><span class="apb">عقد</span><div style="flex:1;min-width:0"><b>${esc(c.trade || c.name)}</b><small>عقد انضمام ${esc(c.no || '')} — أعدّه ${esc(c.staff || '—')}</small></div><a class="btn" style="min-height:34px" target="_blank" rel="noopener" href="${esc(linkOf(APPS.find(a => a[0] === 'contracts')))}">مراجعة</a></div>`));
+  if (payReady) it.push(`<div class="ap"><span class="apb">رواتب</span><div style="flex:1"><b>مسير رواتب ${esc(mLabel(m, 1))}</b><small>أعدّه ${esc(pay.updatedBy || '—')}</small></div><a class="btn" style="min-height:34px" href="#payroll">مراجعة</a></div>`);
+  if (!canAp && !canPay && lv('approvals') < 1) return '';
+  return `<div class="card"><h3>بانتظار اعتمادك <span class="tag ${it.length ? 'warn' : 'ok'}">${loading && !it.length ? '…' : it.length}</span></h3>${loading && !it.length ? '<div class="empty"><span class="spin"></span> جارٍ التحميل…</div>' : it.length ? `<div class="aps">${it.slice(0, 8).join('')}</div>${it.length > 8 ? `<a href="#approvals" class="more">عرض الكل (${it.length})</a>` : ''}` : '<div class="allok">✓ لا يوجد ما ينتظر اعتمادك</div>'}</div>`;
+}
+function groupHome() {
+  finLoad();
+  const s = finSeries('all'), al = allowedCos(), cos = COMPANIES.filter(c => al.includes(c[0])), m = s[s.length - 1].m;
+  const per = cos.map(c => [c, finSeries(c[0])]);
+  const share = per.map(([c, x]) => [c[1], x.reduce((a, d) => a + d.inc, 0)]);
+  const unpaid = X.financeAll && X.financeAll.data ? (X.financeAll.data.totals || {}).unpaid : null; if (lv('settle') > 0) svc('financeAll');
+  const tot6 = s.reduce((a, d) => ({ inc: a.inc + d.inc, out: a.out + d.out }), { inc: 0, out: 0 });
+  const busy = finBusy();
+  return `<div class="ttl"><div><h1>لوحة القيادة</h1><p>الأداء المالي للمجموعة — ${esc(mLabel(m, 1))}${busy ? ' <span class="spin"></span>' : ''}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap">${addBtn()}</div></div>
+  ${finHero(s, 'صافي ربح المجموعة هذا الشهر', `إيرادات آخر 6 أشهر ${kfmt(tot6.inc)} ر.س — مصروفات ${kfmt(tot6.out)} ر.س`)}
+  <div class="grid two" style="margin-top:16px">
+   <div class="card"><h3>الإيرادات والمصروفات — آخر 6 أشهر</h3>${finChart(s)}</div>
+   <div class="card"><h3>حصة كل شركة من الإيرادات</h3>${donut(share)}</div>
+  </div>
+  <h2 class="sec">الشركات</h2>
+  <div class="cog">${per.map(([c, x]) => { const a = x[x.length - 1], b = x[x.length - 2]; return `<button class="card coc" data-cosw="${esc(c[0])}">
+    <div class="coh"><b>${esc(c[1])}</b><span class="cop ${!a.inc && !a.out ? 'nil' : a.net >= 0 ? 'pos' : 'neg'}">${!a.inc && !a.out ? 'لا حركة' : a.net >= 0 ? 'ربح' : 'خسارة'}</span></div>
+    <div class="con num">${sar(a.net)} <small>ر.س</small></div><div class="cot">${trend(a.net, b.net)} <span>صافي الشهر</span></div>
+    ${spark(x.map(d => d.net), a.net >= 0 ? '#1f7a4d' : '#b3261e')}
+    <div class="cof"><div><span>الإيرادات</span><b class="num">${kfmt(a.inc)}</b></div><div><span>المصروفات</span><b class="num">${kfmt(a.out)}</b></div></div>
+    <span class="cogo">التفاصيل ←</span></button>`; }).join('')}</div>
+  <div class="grid two" style="margin-top:16px">
+   ${approvalsBlock() || '<div></div>'}
+   <div class="card"><h3>مؤشرات سريعة</h3><div class="qk">
+    <div><span>حجوزات نبضي هذا الشهر</span><b class="num">${al.includes('nabdi') && X.financeMonthly && X.financeMonthly.data ? fmt(s[s.length - 1].cnt) : '—'}</b></div>
+    <div><span>مستحقات مقدمي الخدمة غير المسدّدة</span><b class="num">${unpaid == null ? '—' : sar(unpaid) + ' ر.س'}</b></div>
+    <div><span>متوسط الإيراد الشهري</span><b class="num">${sar(tot6.inc / 6)} ر.س</b></div>
+    <div><span>أفضل شركة هذا الشهر</span><b>${per.length ? esc(per.slice().sort((p, q) => q[1][5].net - p[1][5].net)[0][0][1]) : '—'}</b></div>
+   </div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>أحدث الحركات المالية</h3>${movesList('all', m)}</div>
+  <p class="fxn">إيرادات نبضي = العمولة قبل الضريبة من «قيود نبضي المتكامل». بقية الأرقام من المستندات والحركات المسجّلة. المبالغ بالجنيه تُحوَّل بسعر ${FX.rate} ج.م للريال <button class="lnk" data-fxset="1">تعديل</button></p>${finForm()}`;
+}
+function coFin(co) {
+  finLoad(); const s = finSeries(co), m = s[s.length - 1].m;
+  return `${finHero(s, 'صافي ربح ' + mLabel(m, 1), '')}
+  <div class="grid two" style="margin-top:16px"><div class="card"><h3>الإيرادات والمصروفات — آخر 6 أشهر</h3>${finChart(s)}</div>
+  <div class="card"><h3>حركات الشهر</h3>${movesList(co, m)}</div></div>`;
 }
 function coHome() {
-  if (!DC.list && lv('docs') > 0) loadDocs();
   if (!HR.map && (ME.mgr || (ME.acc?.sal && lv('hr') > 0))) loadHr();
-  const m = cairoDate().slice(0, 7), docs = (DC.list || []).filter(d => d.company_id === CO.cur && docMonth(d) === m);
-  const ppl = HR.map ? people() : null, inc = docs.filter(d => dirOf(d) === 'in').reduce((s, d) => s + (+d.total || 0), 0), out = docs.filter(d => dirOf(d) === 'out').reduce((s, d) => s + (+d.total || 0), 0);
-  const c = COMPANIES.find(x => x[0] === CO.cur) || [CO.cur, CO.cur, []];
-  return head(esc(c[1]) + ' اليوم', 'ملخص الشركة من المستندات المرفوعة وملفات الموظفين. بيانات الـCRM خاصة بنبضي.') + `
-  <div class="grid k4"><div class="card kpi hero"><div class="l">صافي الشهر</div><div class="v">${sar(inc - out)}</div><div class="d">من المستندات المرفوعة</div></div>
-  <div class="card kpi"><div class="l">إيرادات الشهر</div><div class="v">${sar(inc)}</div></div><div class="card kpi"><div class="l">مصروفات الشهر</div><div class="v">${sar(out)}</div></div>
-  <div class="card kpi"><div class="l">الموظفون</div><div class="v">${ppl ? ppl.length : '—'}</div><div class="d">${(c[2] || []).length} أقسام</div></div></div>
-  <div class="card" style="margin-top:16px"><h3>آخر مستندات الشركة</h3>${docs.length ? `<ul class="feed">${docs.slice(0, 10).map(d => `<li><div><b>${esc(d.type || 'مستند')}</b> — ${esc(d.party || '')} — ${sar(d.total)} ${esc(d.currency || '')}<small>${esc(d.file)}</small></div></li>`).join('')}</ul>` : '<div class="empty">لا توجد مستندات لهذا الشهر. ارفعها من «المستندات الذكية».</div>'}</div>`;
+  const c = COMPANIES.find(x => x[0] === CO.cur) || [CO.cur, CO.cur, []], ppl = HR.map ? people() : null;
+  return `<div class="ttl"><div><h1>${esc(c[1])}</h1><p>${ppl ? ppl.length + ' موظفًا — ' : ''}${(c[2] || []).length} أقسام${finBusy() ? ' <span class="spin"></span>' : ''}</p></div>${addBtn()}</div>${coFin(CO.cur)}${finForm()}`;
 }
 function head(t, p) { return `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div></div>`; }
 function bar(label, n, mx) { return `<div class="bar"><span>${esc(label)}</span><div class="track"><i style="width:${mx ? n / mx * 100 : 0}%"></i></div><span class="num">${fmt(n)}</span></div>`; }
@@ -677,7 +794,12 @@ function render() {
   $('side').classList.remove('open');
 }
 document.addEventListener('click', ev => {
+  const mc = ev.target.closest('[data-fin-close]'); if (mc && (mc === ev.target || mc.tagName === 'BUTTON')) { FM.form = null; render(); return; }
   const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.finAdd) { FM.form = { dir: 'in', co: CO.cur !== 'all' ? CO.cur : (allowedCos()[0] || 'nabdi') }; render(); return; }
+  if (b.dataset.finDir) { const keep = { amt: $('fAmt')?.value, co: $('fCo')?.value, cur: $('fCur')?.value, date: $('fDate')?.value, desc: $('fDesc')?.value }; FM.form.dir = b.dataset.finDir; FM.form.co = keep.co || FM.form.co; render(); if ($('fAmt')) { $('fAmt').value = keep.amt || ''; $('fCur').value = keep.cur || 'SAR'; $('fDate').value = keep.date || cairoDate(); $('fDesc').value = keep.desc || ''; } return; }
+  if (b.dataset.finSave) { finSave(); return; }
+  if (b.dataset.fxset) { const v = +prompt('كم جنيهًا مصريًا يساوي ريالًا سعوديًا واحدًا؟', FX.rate); if (v > 0) { FX.rate = v; try { localStorage.setItem('nabdiGwFx', v); } catch (e) {} render(); } return; }
   if (b.dataset.dep !== undefined) { S.dep = b.dataset.dep; render(); return; }
   if (b.dataset.save) { const v = String(document.querySelector(`[data-link="${b.dataset.save}"]`).value || '').trim(); if (!/^https:\/\//.test(v)) { alertMsg('يرجى لصق رابط يبدأ بـ https://'); return; } LINKS[b.dataset.save] = v; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.unlink) { delete LINKS[b.dataset.unlink]; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }

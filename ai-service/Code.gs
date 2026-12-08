@@ -31,6 +31,7 @@ function doPost(e) {
     if (body.action === 'remind') return json({ ok: true, result: sendReminder_(body) });
     if (body.action === 'finance') return json({ ok: true, result: financeFor_(body) });
     if (body.action === 'financeAll') return json({ ok: true, result: financeAll_() });
+    if (body.action === 'financeMonthly') return json({ ok: true, result: financeMonthly_() });
     if (body.action === 'contractsAll') return json({ ok: true, result: contractsData_() });
     if (body.action === 'meetingsAll') return json({ ok: true, result: meetingsData_() });
     if (body.action === 'analyze') return json({ ok: true, result: analyzeDoc_(body, user) });
@@ -310,6 +311,14 @@ function financeAll_() {
   return { providers, totals };
 }
 
+/** إيرادات نبضي الشهرية: المبيعات والعمولة (قبل الضريبة) والمستحق غير المسدد */
+function financeMonthly_() {
+  const d = financeData_(), m = {};
+  d.bookings.forEach(x => { const k = String(x.date || '').slice(0, 7); if (!/^\d{4}-\d{2}$/.test(k)) return;
+    const r = m[k] || (m[k] = { month: k, count: 0, sales: 0, commission: 0, commNet: 0, unpaid: 0 });
+    r.count++; r.sales += x.total; r.commission += x.comm; r.commNet += x.comm / 1.15; if (!x.paid) r.unpaid += x.due; });
+  return { months: Object.keys(m).sort().map(k => { const r = m[k]; ['sales', 'commission', 'commNet', 'unpaid'].forEach(f => r[f] = Math.round(r[f] * 100) / 100); return r; }) };
+}
 
 // ================= (4) برنامج اجتماعات نبضي (قراءة فقط) =================
 const MEET_ID = '129DBI2nYlB8T5VfmCBhZ72W5RnrX4leJMFHQnevDcmw';
