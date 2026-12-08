@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>المدخل الإداري — نبضي</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:only light;--bg:#f7f6fb;--card:#fff;--ink:#1a1528;--mute:#6f6885;--line:#ebe7f3;--line2:#f3f0f8;--p:#5A3A8A;--pd:#1f1536;--gold:#C9A24A;--ok:#1f7a4d;--bad:#b3261e;--warn:#9a6700;--sh:0 1px 2px rgba(30,20,60,.05),0 1px 1px rgba(30,20,60,.03)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.6 "IBM Plex Sans Arabic",Tahoma,sans-serif;overflow-x:clip;font-feature-settings:"tnum"}
+h1,h2,h3{margin:0;line-height:1.25}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.hidden{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* login */
+.login{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(900px 500px at 80% -10%,#e9e1f7,transparent),var(--bg)}
+.lcard{width:min(420px,100%);background:var(--card);border:1px solid var(--line);border-radius:18px;padding:32px;box-shadow:0 20px 50px rgba(40,20,80,.10);text-align:center}
+.lcard .logo{margin:0 auto 14px;width:52px;height:52px;border-radius:14px}
+.lcard h1{font-size:22px;margin-bottom:6px}.lcard p{color:var(--mute);margin:0 0 22px}
+.gbtn{display:flex;gap:10px;align-items:center;justify-content:center;width:100%;min-height:46px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:600}
+.gbtn:hover{background:var(--line2)}
+.msg{margin-top:14px;font-size:13.5px;color:var(--bad);min-height:20px}
+/* shell */
+.app{display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh}
+.side{background:var(--pd);color:#fff;padding:16px 12px 12px;position:sticky;top:0;height:100vh;display:flex;flex-direction:column}
+.brand{display:flex;gap:10px;align-items:center;padding:6px 10px 16px}
+.brand b{display:block;font-size:16px}.brand small{font-size:11.5px;opacity:.65}
+.logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(140deg,#7a52b8,#5A3A8A);display:grid;place-items:center;flex:none}
+.nav{flex:1;overflow:auto}
+.nav .grp{font-size:11px;opacity:.45;padding:16px 12px 6px;font-weight:600}
+.nav a{display:flex;align-items:center;gap:12px;padding:9px 12px;min-height:40px;border-radius:9px;color:#d9d2ea;text-decoration:none;font-size:14px;position:relative;margin:1px 0}
+.nav a svg{width:18px;height:18px;flex:none;opacity:.8}
+.nav a:hover{background:#ffffff0d;color:#fff}
+.nav a.on{background:#ffffff14;color:#fff;font-weight:600}
+.nav a.on::before{content:"";position:absolute;inset-block:9px;right:-12px;width:3px;border-radius:3px;background:var(--gold)}
+.nav a.on svg{opacity:1;color:var(--gold)}
+.cnt{margin-inline-start:auto;background:#ffffff1f;color:#fff;border-radius:20px;font-size:11px;padding:1px 7px;font-weight:600}
+.me{display:flex;gap:10px;align-items:center;padding:12px 10px 4px;border-top:1px solid #ffffff14;margin-top:8px}
+.av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:700;background:#ffffff1a;flex:none}
+.me b{display:block;font-size:13.5px}.me small{font-size:11.5px;opacity:.6}
+.me button{margin-inline-start:auto;border:0;background:#ffffff14;color:#fff;border-radius:8px;padding:6px 10px;font-size:12px}
+.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:10px clamp(14px,2.4vw,28px);background:#ffffffe6;backdrop-filter:blur(10px);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;min-height:64px}
+.crumb{display:grid;line-height:1.25}.crumb small{color:var(--mute);font-size:12px}.crumb b{font-size:16px}
+.tr{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.sync{font-size:12.5px;color:var(--mute);display:flex;gap:6px;align-items:center}
+.menu{display:none;border:0;background:var(--p);color:#fff;border-radius:10px;width:42px;height:42px}
+main{padding:clamp(16px,2.4vw,28px);max-width:1440px}
+.ttl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:20px}
+.ttl h1{font-size:clamp(21px,2.2vw,26px)}.ttl p{margin:4px 0 0;color:var(--mute);max-width:760px}
+.grid{display:grid;gap:16px}
+.k4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.two{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+@media(max-width:1250px){.k4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1000px){.two{grid-template-columns:1fr}}
+@media(max-width:520px){.k4{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--sh);padding:18px 20px}
+.card>h3{font-size:15px;font-weight:600;padding-bottom:12px;margin:-2px 0 14px;border-bottom:1px solid var(--line2);display:flex;justify-content:space-between;align-items:center;gap:8px}
+.kpi .l{font-size:13px;color:var(--mute);font-weight:500}
+.kpi .v{font-size:clamp(22px,2.2vw,28px);font-weight:700;margin-top:6px}
+.kpi .d{display:inline-flex;margin-top:8px;font-size:12px;padding:2px 8px;border-radius:20px;background:var(--line2);color:var(--mute)}
+.hero{background:linear-gradient(150deg,#5A3A8A,#3b2569 70%,#2c1c52);color:#fff;border:0;box-shadow:0 8px 24px rgba(74,44,128,.25)}
+.hero .l{color:#ffffffb8}.hero .d{background:#ffffff1f;color:#fff}
+.bar{display:grid;grid-template-columns:170px minmax(0,1fr) 54px;gap:10px;align-items:center;margin:8px 0;font-size:13px}
+.track{background:var(--line2);border-radius:6px;height:10px;position:relative;overflow:hidden}
+.track i{position:absolute;inset-block:0;right:0;background:var(--p);border-radius:6px}
+.num{text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{font-size:12px;font-weight:600;color:var(--mute);background:var(--line2);padding:10px 12px;text-align:start;white-space:nowrap}
+td{padding:11px 12px;border-bottom:1px solid var(--line2);vertical-align:middle}
+tbody tr:hover td{background:#faf8fd}
+.scroll{overflow-x:auto}
+.tag{display:inline-flex;align-items:center;gap:6px;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:500;background:var(--line2);color:var(--mute);white-space:nowrap}
+.tag.ok{background:#e8f6ee;color:var(--ok);font-weight:600}.tag.bad{background:#fdeced;color:var(--bad);font-weight:600}.tag.warn{background:#fbf0d6;color:var(--warn);font-weight:600}
+.tag.ok::before,.tag.bad::before,.tag.warn::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.btn{border:0;border-radius:9px;padding:7px 14px;min-height:38px;background:var(--p);color:#fff;font-weight:600;font-size:13.5px;text-decoration:none;display:inline-flex;align-items:center;gap:6px}
+.btn.g{background:#fff;border:1px solid var(--line);color:var(--ink);box-shadow:var(--sh)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{border:1px solid var(--line);background:#fff;border-radius:20px;padding:4px 12px;min-height:34px;font-size:13px;color:var(--mute)}
+.chips button.on{background:var(--p);border-color:var(--p);color:#fff}
+.apps{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.appc{display:flex;flex-direction:column;gap:8px}
+.appc .ic{width:40px;height:40px;border-radius:11px;background:var(--line2);color:var(--p);display:grid;place-items:center}
+.appc .ic svg{width:20px;height:20px}
+.appc p{margin:0;color:var(--mute);font-size:13px;flex:1}
+.appc input{border:1px solid var(--line);border-radius:9px;padding:8px 10px;font-size:14px;min-height:40px;width:100%;direction:ltr;text-align:left}
+.empty{color:var(--mute);text-align:center;padding:26px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--p);border-radius:50%;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.note{background:#fffaf0;border:1px solid #f0dca8;border-radius:12px;padding:12px 16px;font-size:13.5px;margin-bottom:16px}
+@media(max-width:900px){.app{grid-template-columns:1fr}.side{position:fixed;inset:0 0 0 auto;width:270px;transform:translateX(110%);transition:transform .25s;z-index:20}.side.open{transform:none}.menu{display:inline-grid;place-items:center}.bar{grid-template-columns:120px minmax(0,1fr) 44px}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7.5em}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mute)}}
+</style>
+</head>
+<body>
+<div class="login" id="login">
+ <div class="lcard">
+  <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.6-9.3-9.4C1.4 8 3.6 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.7 1.2-1.6 2.8-2.7 4.8-2.7 3.6 0 5.8 3.5 4.5 7.1C19.5 16.4 12 21 12 21z" fill="#E4D9F5"/><path d="M4 12h4l2-3 3 6 2-3h5" stroke="#5A3A8A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <h1>المدخل الإداري لنبضي</h1>
+  <p>مدخل موحّد للإدارة إلى جميع أنظمة العمل. الدخول متاح حاليًا للمدير العام.</p>
+  <button class="gbtn" id="gBtn"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>الدخول بحساب Google</button>
+  <div class="msg" id="lMsg"></div>
+ </div>
+</div>
+
+<div class="app hidden" id="app">
+ <aside class="side" id="side">
+  <div class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.6-9.3-9.4C1.4 8 3.6 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.7 1.2-1.6 2.8-2.7 4.8-2.7 3.6 0 5.8 3.5 4.5 7.1C19.5 16.4 12 21 12 21z" fill="#E4D9F5"/><path d="M4 12h4l2-3 3 6 2-3h5" stroke="#5A3A8A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><b>المدخل الإداري</b><small>منصة نبضي الموحّدة</small></div></div>
+  <nav class="nav" id="nav"></nav>
+  <div class="me"><span class="av" id="meAv">ي</span><div><b id="meName"></b><small>المدير العام</small></div><button id="outBtn">خروج</button></div>
+ </aside>
+ <div>
+  <header class="top">
+   <div class="tr"><button class="menu" id="menuBtn" aria-label="القائمة"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="crumb"><small>نبضي</small><b id="crPg"></b></div></div>
+   <div class="tr"><span class="sync" id="sync"></span><button class="btn g" id="refBtn">تحديث البيانات</button></div>
+  </header>
+  <main id="view"></main>
+ </div>
+</div>
+<script type="module" src="./admin.js"></script>
+</body>
+</html>
