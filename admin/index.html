@@ -53,6 +53,7 @@ button{cursor:pointer}
 .crumb{display:grid;line-height:1.25}.crumb small{color:var(--mute);font-size:12px}.crumb b{font-size:16px}
 .tr{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .sync{font-size:12.5px;color:var(--mute);display:flex;gap:6px;align-items:center}
+.cosw{display:flex;flex-wrap:wrap;gap:2px;background:var(--line2);border:1px solid var(--line);border-radius:10px;padding:3px}.cosw button{border:0;background:transparent;border-radius:7px;padding:5px 12px;min-height:32px;font-size:13px;color:var(--mute)}.cosw button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:var(--sh)}.cosw:empty{display:none}
 .menu{display:none;border:0;background:var(--p);color:#fff;border-radius:10px;width:42px;height:42px}
 main{padding:clamp(16px,2.4vw,28px);max-width:1440px}
 .ttl{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:20px}
@@ -123,7 +124,7 @@ tbody tr:hover td{background:#faf8fd}
  <div>
   <header class="top">
    <div class="tr"><button class="menu" id="menuBtn" aria-label="القائمة"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button><div class="crumb"><small>نبضي</small><b id="crPg"></b></div></div>
-   <div class="tr"><span class="sync" id="sync"></span><button class="btn g" id="refBtn">تحديث البيانات</button></div>
+   <div class="tr"><div class="cosw" id="coSw"></div><span class="sync" id="sync"></span><button class="btn g" id="refBtn">تحديث البيانات</button></div>
   </header>
   <main id="view"></main>
  </div>
