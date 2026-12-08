@@ -36,13 +36,15 @@ const normName = v => String(v || '').normalize('NFKC').replace(/[أإآٱ]/g, '
 // ---------------- الصلاحيات ----------------
 const STAFF_DOMAIN = 'staff.nabdicrm.app';
 const accId = emp => String(emp?.id || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
-const COMPANIES = [['nabdi', 'نبضي'], ['tech', 'نبضي تك'], ['fullix', 'فوليكس'], ['imp', 'شركة الاستيراد'], ['soie', 'سوا']];
+const DEF_COS = [['nabdi', 'نبضي', ['خدمة العملاء', 'الدعم الفني', 'المبيعات الميدانية', 'الإدارة', 'الحسابات']], ['tech', 'نبضي تك', ['المبيعات', 'التقنية']], ['fullix', 'فوليكس', ['التشغيل', 'الحسابات']], ['imp', 'شركة الاستيراد', ['المشتريات والشحن', 'المبيعات والتوزيع']], ['soie', 'سوا', ['المتجر', 'التسويق']]];
+let COMPANIES = DEF_COS.map(c => [...c]);
+const CO = { loaded: false, cur: (() => { try { return localStorage.getItem('nabdiGwCo') || 'all'; } catch (e) { return 'all'; } })() };
 const LV = ['لا يرى', 'يرى فقط', 'يعدّل', 'يعتمد'];
 const ME = { mgr: false, emp: null, acc: null, name: '' };
 const CRM_PAGES = ['home', 'team', 'contracts', 'sales', 'settle', 'meetings'];
 function lv(k) {
   if (ME.mgr) return 3;
-  if (k === 'perms' || k === 'next') return 0;
+  if (k === 'perms' || k === 'next' || k === 'companies') return 0;
   if (k === 'myreq') return ME.emp ? 1 : 0;
   const a = ME.acc; if (!a || a.active === false) return 0;
   if ((k === 'hr' || k === 'payroll') && !a.sal) return 0;
@@ -55,6 +57,27 @@ const scopedNames = () => new Set(S.employees.filter(empInScope).map(e => normNa
 const byScope = name => !scopeDeps().length || scopedNames().has(normName(name));
 async function audit(what) {
   try { const id = 'a_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7); await setDoc(doc(col('adm_audit'), id), { id, at: Date.now(), who: ME.name || '', whoId: ME.mgr ? 'manager' : (ME.emp?.id || ''), what }); } catch (e) { /* السجل لا يوقف العمل */ }
+}
+
+// ---------------- الشركات ----------------
+const allowedCos = () => ME.mgr ? COMPANIES.map(c => c[0]) : (ME.acc?.cos || []).filter(id => COMPANIES.some(c => c[0] === id));
+async function loadCompanies() {
+  try {
+    const s = await getDocs(col('adm_companies')); const arr = []; s.forEach(d => arr.push(d.data()));
+    if (arr.length) COMPANIES = arr.filter(c => c.active !== false).sort((a, b) => (a.order || 0) - (b.order || 0)).map(c => [c.id, c.name, c.deps || []]);
+    else if (ME.mgr) { for (let i = 0; i < DEF_COS.length; i++) { const c = DEF_COS[i]; await setDoc(doc(col('adm_companies'), c[0]), { id: c[0], name: c[1], deps: c[2], order: i, active: true, createdAt: Date.now() }); } }
+  } catch (e) { /* تبقى القائمة الافتراضية */ }
+  CO.loaded = true; if (CO.cur !== 'all' && !allowedCos().includes(CO.cur)) CO.cur = 'all'; render();
+}
+const coOk = id => (CO.cur === 'all' || id === CO.cur) && allowedCos().includes(id || 'nabdi');
+const companiesView = () => head('الشركات والأقسام', 'أضف شركة أو قسمًا، فيظهر فورًا في اختيار الشركة أعلى الصفحات وفي الصلاحيات وملفات الموظفين والمالية.') + `
+  <div class="grid two"><div class="card"><h3>شركات المجموعة (${COMPANIES.length})</h3>${COMPANIES.map(c => `<div style="padding:10px 0;border-bottom:1px solid var(--line2)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${esc(c[1])}</b>${c[0] === 'nabdi' ? '<span class="tag">مرتبطة ببيانات الـCRM</span>' : `<button class="btn g" data-coarch="${esc(c[0])}" style="min-height:32px;color:var(--bad)">إخفاء</button>`}</div><div class="chips" style="margin-top:6px">${(c[2] || []).map(d => `<span class="tag">${esc(d)}</span>`).join('') || '<small style="color:var(--mute)">لا أقسام بعد</small>'}</div></div>`).join('')}</div>
+  <div class="grid" style="align-content:start"><div class="card"><h3>إضافة شركة</h3><form id="coAdd" style="display:grid;gap:10px"><input id="coN" required placeholder="اسم الشركة" style="${inp}"><input id="coD" placeholder="الأقسام، مفصولة بفاصلة (اختياري)" style="${inp}"><button class="btn" style="justify-content:center;min-height:44px">إضافة الشركة</button></form></div>
+  <div class="card"><h3>إضافة قسم</h3><form id="depAdd" style="display:grid;gap:10px"><select id="depC" style="${inp}">${COMPANIES.map(c => `<option value="${esc(c[0])}">${esc(c[1])}</option>`).join('')}</select><input id="depN" required placeholder="اسم القسم" style="${inp}"><button class="btn" style="justify-content:center;min-height:44px">إضافة القسم</button></form></div></div></div>`;
+async function saveCompany(id, patch, what) {
+  const c = COMPANIES.find(x => x[0] === id), idx = COMPANIES.findIndex(x => x[0] === id);
+  const rec = { id, name: c ? c[1] : patch.name, deps: c ? c[2] : [], order: idx < 0 ? COMPANIES.length : idx, active: true, ...patch, updatedAt: Date.now() };
+  try { await setDoc(doc(col('adm_companies'), id), rec); audit(what); await loadCompanies(); alertMsg('حُفظ', true); } catch (e) { alertMsg('تعذّر الحفظ: ' + (e?.code || '')); }
 }
 
 // ---------------- الأيقونات ----------------
@@ -147,11 +170,13 @@ const APPS = [
 const linkOf = a => LINKS[a[0]] || a[4];
 
 // ---------------- الصفحات ----------------
-const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['meetings', 'الاجتماعات', 'meet'], ['g', 'المالية'], ['settle', 'تسويات مقدمي الخدمة', 'money'], ['g', 'الموارد البشرية'], ['approvals', 'مركز الموافقات', 'inbox'], ['myreq', 'طلباتي', 'req'], ['hr', 'ملفات الموظفين', 'card'], ['payroll', 'الرواتب', 'pay'], ['g', 'الأنظمة'], ['docs', 'المستندات الذكية', 'spark'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
+const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['meetings', 'الاجتماعات', 'meet'], ['g', 'المالية'], ['finance', 'مالية الشركات', 'sales'], ['settle', 'تسويات مقدمي الخدمة', 'money'], ['g', 'الموارد البشرية'], ['approvals', 'مركز الموافقات', 'inbox'], ['myreq', 'طلباتي', 'req'], ['hr', 'ملفات الموظفين', 'card'], ['payroll', 'الرواتب', 'pay'], ['g', 'الأنظمة'], ['docs', 'المستندات الذكية', 'spark'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['companies', 'الشركات والأقسام', 'apps'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
 const V = {};
+V.companies = companiesView;
 const loadingCard = () => S.err ? `<div class="card empty">${esc(S.err)}</div>` : '<div class="card empty"><span class="spin"></span> جارٍ تحميل البيانات من نبضي CRM…</div>';
 
 V.home = () => {
+  if (CO.cur !== 'all' && CO.cur !== 'nabdi') return coHome();
   if (!S.loaded) return head('لوحة القيادة', 'نظرة اليوم على فريق نبضي والعملاء والعقود.') + loadingCard();
   const em = S.employees.filter(empInScope), present = em.filter(e => { const a = attOf(e); return a && (a.status === 'working' || a.status === 'break'); }).length;
   const fb = folderBuckets(), pend = fb.slice(0, 4).reduce((a, b) => a + b[1].length, 0);
@@ -206,7 +231,7 @@ V.next = () => head('المراحل القادمة', 'هذه هي المرحلة
 
 // ---------------- الصلاحيات (للمدير العام) ----------------
 const P = { list: null, audit: null, sel: '', err: '' };
-const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['docs', 'المستندات الذكية'], ['apps', 'جميع البرامج']];
+const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['docs', 'المستندات الذكية'], ['finance', 'مالية الشركات'], ['apps', 'جميع البرامج']];
 async function loadPerms() {
   try {
     const [a, l] = await Promise.all([getDocs(col('adm_access')), getDocs(col('adm_audit')).catch(() => null)]);
@@ -230,7 +255,7 @@ V.perms = () => {
     </tbody></table></div>
    <div class="card" id="pEdit">${sel ? `<h3>صلاحيات: ${esc(sel.name)}</h3>
     <fieldset class="cbx"><legend>نطاق الشركات (إلزامي)</legend>${COMPANIES.map(c => `<label><input type="checkbox" name="pCo" value="${c[0]}" ${(A.cos || []).includes(c[0]) ? 'checked' : ''}> ${c[1]}</label>`).join('')}</fieldset>
-    <fieldset class="cbx"><legend>الأقسام (اتركها فارغة لكل الأقسام)</legend>${[...new Set(emps.map(e => e.department || 'غير محدد'))].map(d => `<label><input type="checkbox" name="pDep" value="${esc(d)}" ${(A.deps || []).includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('')}</fieldset>
+    <fieldset class="cbx"><legend>الأقسام (اتركها فارغة لكل الأقسام)</legend>${[...new Set([...emps.map(e => e.department || 'غير محدد'), ...COMPANIES.flatMap(c => c[2] || [])])].map(d => `<label><input type="checkbox" name="pDep" value="${esc(d)}" ${(A.deps || []).includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('')}</fieldset>
     <label style="display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:14px"><input type="checkbox" id="pSal" ${A.sal ? 'checked' : ''} style="width:18px;height:18px"> يرى الرواتب وبيانات الموظفين المالية</label>
     <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${(['approvals', 'hr', 'payroll', 'docs'].includes(p[0]) ? LV : LV.slice(0, 2)).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
     <p style="color:var(--mute);font-size:12.5px">مركز الموافقات: «يعتمد» تتيح قبول الطلبات ورفضها. ملفات الموظفين والرواتب: لا تظهر إلا مع تفعيل «يرى الرواتب»، و«يعدّل» تتيح التعديل. صفحات الـCRM تتطلب وجود «نبضي» ضمن نطاق الشركات.</p>
@@ -355,7 +380,7 @@ V.myreq = () => {
 };
 V.approvals = () => {
   if (!RQ.all) { loadAllReq(); return head('مركز الموافقات', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
-  const can = lv('approvals') >= 3, list = RQ.all.filter(r => byScope(r.name)), pend = list.filter(r => r.status === 'pending'), done = list.filter(r => r.status !== 'pending').slice(0, 40);
+  const can = lv('approvals') >= 3, list = RQ.all.filter(r => byScope(r.name) && coOk(r.co || 'nabdi')), pend = list.filter(r => r.status === 'pending'), done = list.filter(r => r.status !== 'pending').slice(0, 40);
   if (!X.contractsAll && lv('contracts') > 0) svc('contractsAll');
   const ctr = X.contractsAll && X.contractsAll.data ? (X.contractsAll.data.contracts || []).filter(c => /بانتظار|انتظار|مراجعة/.test(c.status || '')) : [];
   return head('مركز الموافقات', 'طلبات الموظفين من إجازات وسلف وأذونات وغيرها، مع العقود التي تنتظر الاعتماد.') + `${RQ.err ? `<div class="note">${esc(RQ.err)}</div>` : ''}
@@ -368,7 +393,7 @@ async function submitReq() {
   const type = $('rqT').value, details = $('rqD').value.trim(); if (!details) { alertMsg('يرجى كتابة تفاصيل الطلب'); return; }
   const me = S.employees.find(e => e.id === ME.emp?.id) || loginEmps.find(e => e.id === ME.emp?.id) || {};
   const id = 'rq_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-  const rec = { id, acc: myAcc(), empId: ME.emp?.id || 'manager', name: ME.name, dept: me.department || '', type, details, from: $('rqFrom').value || '', to: $('rqTo').value || '', amount: +$('rqAmt').value || 0, status: 'pending', createdAt: Date.now() };
+  const rec = { id, acc: myAcc(), co: (HR.map && HR.map[myAcc()] && HR.map[myAcc()].co) || 'nabdi', empId: ME.emp?.id || 'manager', name: ME.name, dept: me.department || '', type, details, from: $('rqFrom').value || '', to: $('rqTo').value || '', amount: +$('rqAmt').value || 0, status: 'pending', createdAt: Date.now() };
   try { await setDoc(doc(col('adm_requests'), id), rec); RQ.mine = [rec, ...(RQ.mine || [])]; if (RQ.all) RQ.all = [rec, ...RQ.all]; audit(`طلب جديد من ${ME.name}: ${type}`); alertMsg('أُرسل الطلب', true); render(); }
   catch (e) { alertMsg('تعذّر إرسال الطلب: ' + (e?.code || '')); }
 }
@@ -381,22 +406,34 @@ async function decide(id, status) {
 }
 
 // ---------------- ملفات الموظفين والرواتب ----------------
-const HR = { map: null, pay: {}, att: {}, month: cairoDate().slice(0, 7), sel: '', err: '' };
-async function loadHr() { try { const s = await getDocs(col('adm_hr')); HR.map = {}; s.forEach(d => { HR.map[d.id] = d.data(); }); } catch (e) { HR.map = {}; HR.err = 'تعذّر تحميل ملفات الموظفين: ' + (e?.code || ''); } render(); }
+const HR = { map: null, pay: {}, att: {}, month: cairoDate().slice(0, 7), sel: '', err: '', add: false };
+const STF = { list: null };
+async function loadHr() {
+  try { const [s, t] = await Promise.all([getDocs(col('adm_hr')), getDocs(col('adm_staff'))]); HR.map = {}; s.forEach(d => { HR.map[d.id] = d.data(); }); STF.list = []; t.forEach(d => STF.list.push(d.data())); }
+  catch (e) { HR.map = HR.map || {}; STF.list = STF.list || []; HR.err = 'تعذّر تحميل ملفات الموظفين: ' + (e?.code || ''); }
+  render();
+}
 const daysLeft = d => d ? Math.round((new Date(d + 'T00:00:00') - new Date(cairoDate() + 'T00:00:00')) / 864e5) : null;
 const DOC_TYPES = ['الهوية / الإقامة', 'جواز السفر', 'عقد العمل', 'التأمين الطبي', 'التأمينات الاجتماعية'];
+function people() {
+  const a = S.employees.map(e => ({ key: accId(e), name: e.name, dep: e.department || 'غير محدد', co: (HR.map && HR.map[accId(e)] && HR.map[accId(e)].co) || 'nabdi', crm: true, e }));
+  const b = (STF.list || []).filter(x => x.active !== false).map(x => ({ key: 'x_' + x.id, name: x.name, dep: x.dep || 'غير محدد', co: x.co, crm: false, x }));
+  return [...a, ...b].filter(p => coOk(p.co) && (!scopeDeps().length || scopeDeps().includes(p.dep)));
+}
+const coSel = (id, v) => `<select id="${id}" style="${inp}">${COMPANIES.filter(c => allowedCos().includes(c[0])).map(c => `<option value="${esc(c[0])}" ${v === c[0] ? 'selected' : ''}>${esc(c[1])}</option>`).join('')}</select>`;
 V.hr = () => {
   if (!S.loaded) return head('ملفات الموظفين', '') + loadingCard();
   if (!HR.map) { loadHr(); return head('ملفات الموظفين', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
-  const em = S.employees.filter(empInScope), edit = lv('hr') >= 2, sel = em.find(e => accId(e) === HR.sel), R0 = sel ? (HR.map[accId(sel)] || {}) : null;
-  const alerts = []; em.forEach(e => { const r = HR.map[accId(e)] || {}; (r.docs || []).forEach(d => { const n = daysLeft(d.expiry); if (n !== null && n <= 60) alerts.push([e.name, d.type, d.expiry, n]); }); });
-  return head('ملفات الموظفين', 'البيانات الوظيفية والمالية لكل موظف، وتنبيهات انتهاء الوثائق. هذه البيانات لا تظهر إلا للمدير العام ومن منحه صلاحية رؤية الرواتب.') + `${HR.err ? `<div class="note">${esc(HR.err)}</div>` : ''}
-  ${alerts.length ? `<div class="card" style="margin-bottom:16px"><h3>وثائق تنتهي خلال 60 يومًا <span class="tag bad">${alerts.length}</span></h3><ul class="feed">${alerts.sort((a, b) => a[3] - b[3]).map(a => `<li><div><b>${esc(a[0])}</b> — ${esc(a[1])}<small>${a[3] < 0 ? 'منتهية منذ ' + (-a[3]) + ' يومًا' : 'تنتهي خلال ' + a[3] + ' يومًا'} (${esc(a[2])})</small></div></li>`).join('')}</ul></div>` : ''}
-  <div class="grid two"><div class="card scroll"><h3>الموظفون</h3><table class="stack"><thead><tr><th>الموظف</th><th>الدولة</th><th>الراتب الأساسي</th><th>تاريخ التعيين</th><th></th></tr></thead><tbody>
-  ${em.map(e => { const r = HR.map[accId(e)] || {}; return `<tr><td data-l="الموظف"><b>${esc(e.name)}</b><br><small style="color:var(--mute)">${esc(e.department || '')}</small></td><td data-l="الدولة">${r.country === 'SA' ? 'السعودية' : r.country === 'EG' ? 'مصر' : '—'}</td><td data-l="الراتب الأساسي" class="num">${r.salary ? fmt(r.salary) + ' ' + (r.cur === 'SAR' ? 'ر.س' : 'ج.م') : '—'}</td><td data-l="تاريخ التعيين" class="num">${esc(r.joinDate || '—')}</td><td><button class="btn g" data-hsel="${esc(accId(e))}" style="min-height:34px">${edit ? 'تعديل' : 'عرض'}</button></td></tr>`; }).join('')}
+  const em = people(), edit = lv('hr') >= 2, sel = em.find(p => p.key === HR.sel), R0 = sel ? (HR.map[sel.key] || {}) : null;
+  const alerts = []; em.forEach(p => { const r = HR.map[p.key] || {}; (r.docs || []).forEach(d => { const n = daysLeft(d.expiry); if (n !== null && n <= 60) alerts.push([p.name, d.type, d.expiry, n]); }); });
+  return head('ملفات الموظفين', 'موظفو جميع الشركات: موظفو نبضي من الـCRM، وموظفو بقية الشركات يُضافون هنا. هذه البيانات لا تظهر إلا للمدير العام ومن منحه صلاحية رؤية الرواتب.') + `${HR.err ? `<div class="note">${esc(HR.err)}</div>` : ''}
+  ${alerts.length ? `<div class="card" style="margin-bottom:16px"><h3>وثائق تنتهي خلال 60 يومًا <span class="tag bad">${alerts.length}</span></h3><ul class="feed">${alerts.sort((x, y) => x[3] - y[3]).map(x => `<li><div><b>${esc(x[0])}</b> — ${esc(x[1])}<small>${x[3] < 0 ? 'منتهية منذ ' + (-x[3]) + ' يومًا' : 'تنتهي خلال ' + x[3] + ' يومًا'} (${esc(x[2])})</small></div></li>`).join('')}</ul></div>` : ''}
+  <div class="grid two"><div class="card scroll"><h3>الموظفون (${em.length}) ${edit ? '<button class="btn g" id="stAddBtn" style="min-height:34px">+ موظف من خارج الـCRM</button>' : ''}</h3><table class="stack"><thead><tr><th>الموظف</th><th>الشركة</th><th>الدولة</th><th>الراتب الأساسي</th><th></th></tr></thead><tbody>
+  ${em.map(p => { const r = HR.map[p.key] || {}; return `<tr><td data-l="الموظف"><b>${esc(p.name)}</b><br><small style="color:var(--mute)">${esc(p.dep)}${p.crm ? '' : ' — من خارج الـCRM'}</small></td><td data-l="الشركة">${esc(coName(p.co))}</td><td data-l="الدولة">${r.country === 'SA' ? 'السعودية' : r.country === 'EG' ? 'مصر' : '—'}</td><td data-l="الراتب الأساسي" class="num">${r.salary ? fmt(r.salary) + ' ' + (r.cur === 'SAR' ? 'ر.س' : 'ج.م') : '—'}</td><td><button class="btn g" data-hsel="${esc(p.key)}" style="min-height:34px">${edit ? 'تعديل' : 'عرض'}</button></td></tr>`; }).join('') || '<tr><td colspan="5" class="empty">لا يوجد موظفون في هذه الشركة بعد.</td></tr>'}
   </tbody></table></div>
-  <div class="card" id="hEdit">${sel ? `<h3>${esc(sel.name)}</h3><form id="hF" style="display:grid;gap:10px">
+  <div class="card" id="hEdit">${HR.add && edit ? `<h3>موظف جديد من خارج الـCRM</h3><form id="stF" style="display:grid;gap:10px"><input id="stN" required placeholder="الاسم الكامل" style="${inp}">${coSel('stC', CO.cur !== 'all' ? CO.cur : '')}<input id="stD" placeholder="القسم" list="depList" style="${inp}"><datalist id="depList">${[...new Set(COMPANIES.flatMap(c => c[2] || []))].map(d => `<option>${esc(d)}</option>`).join('')}</datalist><button class="btn" style="justify-content:center;min-height:44px">إضافة</button><button class="btn g" type="button" id="stX">إلغاء</button></form>` : sel ? `<h3>${esc(sel.name)}</h3><form id="hF" style="display:grid;gap:10px">
    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+    <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">الشركة${coSel('hCo', sel.co)}</label>
     <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">الدولة<select id="hC" style="${inp}"><option value="EG" ${R0.country !== 'SA' ? 'selected' : ''}>مصر</option><option value="SA" ${R0.country === 'SA' ? 'selected' : ''}>السعودية</option></select></label>
     <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">العملة<select id="hCur" style="${inp}"><option value="EGP" ${R0.cur !== 'SAR' ? 'selected' : ''}>جنيه مصري</option><option value="SAR" ${R0.cur === 'SAR' ? 'selected' : ''}>ريال سعودي</option></select></label>
     <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">الراتب الأساسي<input id="hS" type="number" min="0" value="${esc(R0.salary || '')}" style="${inp}"></label>
@@ -405,14 +442,29 @@ V.hr = () => {
     <label style="display:grid;gap:4px;font-size:13px;color:var(--mute)">رصيد الإجازات (يوم)<input id="hL" type="number" min="0" value="${esc(R0.leave ?? '')}" style="${inp}"></label>
    </div>
    <fieldset class="cbx" style="display:grid;gap:8px"><legend>تواريخ انتهاء الوثائق</legend>${DOC_TYPES.map((t, i) => { const d = (R0.docs || []).find(x => x.type === t) || {}; return `<label style="display:grid;grid-template-columns:1fr 170px;gap:8px;align-items:center">${t}<input type="date" data-hdoc="${i}" value="${esc(d.expiry || '')}" style="${inp}"></label>`; }).join('')}</fieldset>
-   ${edit ? '<button class="btn" type="submit" style="justify-content:center;min-height:44px">حفظ</button>' : ''}</form>` : '<h3>بيانات الموظف</h3><div class="empty">اختر موظفًا لعرض بياناته.</div>'}</div></div>`;
+   ${edit ? '<button class="btn" type="submit" style="justify-content:center;min-height:44px">حفظ</button>' : ''}${edit && !sel.crm ? '<button class="btn g" type="button" id="stDel" style="color:var(--bad)">إيقاف ملف الموظف</button>' : ''}</form>` : '<h3>بيانات الموظف</h3><div class="empty">اختر موظفًا لعرض بياناته.</div>'}</div></div>`;
 };
 async function saveHr() {
-  const e = S.employees.find(x => accId(x) === HR.sel); if (!e) return;
+  const p = people().find(x => x.key === HR.sel) || (STF.list || []).map(x => ({ key: 'x_' + x.id, name: x.name, crm: false, x })).find(x => x.key === HR.sel); if (!p) return;
   const docs = DOC_TYPES.map((t, i) => ({ type: t, expiry: (document.querySelector(`[data-hdoc="${i}"]`) || {}).value || '' })).filter(d => d.expiry);
-  const rec = { acc: accId(e), empId: e.id, name: e.name, country: $('hC').value, cur: $('hCur').value, salary: +$('hS').value || 0, allow: +$('hA').value || 0, joinDate: $('hJ').value || '', leave: $('hL').value === '' ? null : +$('hL').value, docs, updatedAt: Date.now(), updatedBy: ME.name };
-  try { await setDoc(doc(col('adm_hr'), rec.acc), rec); HR.map[rec.acc] = rec; audit(`تحديث ملف الموظف ${e.name}`); alertMsg('حُفظت البيانات', true); render(); }
-  catch (err) { alertMsg('تعذّر الحفظ: ' + (err?.code || '')); }
+  const co = $('hCo') ? $('hCo').value : (p.co || 'nabdi');
+  const rec = { acc: p.key, empId: p.crm ? p.e.id : p.x.id, name: p.name, co, country: $('hC').value, cur: $('hCur').value, salary: +$('hS').value || 0, allow: +$('hA').value || 0, joinDate: $('hJ').value || '', leave: $('hL').value === '' ? null : +$('hL').value, docs, updatedAt: Date.now(), updatedBy: ME.name };
+  try {
+    await setDoc(doc(col('adm_hr'), rec.acc), rec); HR.map[rec.acc] = rec;
+    if (!p.crm && p.x.co !== co) { const nx = { ...p.x, co }; await setDoc(doc(col('adm_staff'), p.x.id), nx); Object.assign(p.x, nx); }
+    audit(`تحديث ملف الموظف ${p.name}`); alertMsg('حُفظت البيانات', true); render();
+  } catch (err) { alertMsg('تعذّر الحفظ: ' + (err?.code || '')); }
+}
+async function addStaff() {
+  const name = $('stN').value.trim(); if (!name) return;
+  const id = 's' + Date.now().toString(36), rec = { id, name, co: $('stC').value, dep: $('stD').value.trim(), active: true, createdAt: Date.now(), createdBy: ME.name };
+  try { await setDoc(doc(col('adm_staff'), id), rec); STF.list = [...(STF.list || []), rec]; HR.add = false; HR.sel = 'x_' + id; audit(`إضافة الموظف ${name} (${coName(rec.co)})`); alertMsg('أُضيف الموظف، أكمل بياناته', true); render(); }
+  catch (e) { alertMsg('تعذّر الإضافة: ' + (e?.code || '')); }
+}
+async function stopStaff() {
+  const p = (STF.list || []).find(x => 'x_' + x.id === HR.sel); if (!p) return;
+  try { const nx = { ...p, active: false, stoppedAt: Date.now() }; await setDoc(doc(col('adm_staff'), p.id), nx); Object.assign(p, nx); HR.sel = ''; audit(`إيقاف ملف الموظف ${p.name}`); alertMsg('أُوقف ملف الموظف', true); render(); }
+  catch (e) { alertMsg('تعذّر التنفيذ: ' + (e?.code || '')); }
 }
 async function loadMonth(m) {
   HR.att[m] = { loading: true };
@@ -425,13 +477,13 @@ async function loadMonth(m) {
 }
 function payRows(m) {
   const at = HR.att[m]?.rows || [], P0 = HR.pay[m] || { items: {} };
-  return S.employees.filter(empInScope).map(e => {
-    const r = HR.map[accId(e)] || {}, mine = at.filter(x => x.employeeId === e.id), days = mine.length;
+  return people().map(p => {
+    const r = HR.map[p.key] || {}, mine = p.crm ? at.filter(x => x.employeeId === p.e.id) : [], days = mine.length;
     const hours = mine.reduce((s, x) => s + hoursOf(x), 0), ot = mine.reduce((s, x) => s + Math.max(0, hoursOf(x) - 6), 0);
-    const it = (P0.items || {})[accId(e)] || {}, base = r.salary || 0, allow = r.allow || 0;
+    const it = (P0.items || {})[p.key] || {}, base = r.salary || 0, allow = r.allow || 0;
     const otPay = base ? base / 26 / 6 * ot * (P0.otRate || 1) : 0;
     const net = base + allow + otPay + (+it.bonus || 0) - (+it.ded || 0) - (+it.adv || 0);
-    return { e, r, days, hours, ot, otPay, it, base, allow, net };
+    return { p, r, days, hours, ot, otPay, it, base, allow, net };
   });
 }
 V.payroll = () => {
@@ -439,25 +491,53 @@ V.payroll = () => {
   if (!HR.map) { loadHr(); return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
   const m = HR.month; if (!HR.att[m]) { loadMonth(m); return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ حساب الشهر…</div>'; }
   if (HR.att[m].loading) return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ حساب الشهر…</div>';
-  const rows = payRows(m), P0 = HR.pay[m], edit = lv('payroll') >= 2 && P0.status !== 'approved', canAp = lv('payroll') >= 3;
+  const rows = payRows(m), P0 = HR.pay[m], edit = lv('payroll') >= 2 && P0.status !== 'approved', canAp = lv('payroll') >= 3 && CO.cur === 'all';
   const tot = c => rows.filter(x => (x.r.cur || 'EGP') === c).reduce((s, x) => s + x.net, 0);
   const missing = rows.filter(x => !x.base).length;
-  return head('الرواتب', 'تُحسب من الراتب الأساسي والبدلات في ملفات الموظفين، والساعات الإضافية من الحضور الفعلي في الـCRM (ما زاد على 6 ساعات يوميًا)، مع الحوافز والخصومات والسلف.') + `
+  const byCo = COMPANIES.filter(c => allowedCos().includes(c[0])).map(c => [c[1], rows.filter(x => x.p.co === c[0])]).filter(x => x[1].length);
+  return head('الرواتب', 'مسير شهري لموظفي جميع الشركات. موظفو نبضي تُحتسب ساعاتهم الإضافية من الحضور الفعلي في الـCRM (ما زاد على 6 ساعات يوميًا).') + `
   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><label style="font-size:14px">الشهر <input type="month" id="pM" value="${m}" style="border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:40px;font-size:15px"></label><span class="tag ${P0.status === 'approved' ? 'ok' : 'warn'}">${P0.status === 'approved' ? 'معتمد — ' + esc(P0.approvedBy || '') : 'مسودة'}</span>${missing ? `<span class="tag bad">${missing} موظفين بلا راتب أساسي في ملفاتهم</span>` : ''}</div>
-  <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="card kpi hero"><div class="l">صافي رواتب مصر</div><div class="v">${fmt(tot('EGP'))} ج.م</div></div><div class="card kpi"><div class="l">صافي رواتب السعودية</div><div class="v">${fmt(tot('SAR'))} ر.س</div></div><div class="card kpi"><div class="l">إجمالي الساعات الإضافية</div><div class="v">${rows.reduce((s, x) => s + x.ot, 0).toFixed(1)}</div></div></div>
-  <div class="card scroll" style="margin-top:16px"><table class="stack"><thead><tr><th>الموظف</th><th>أيام الحضور</th><th>الساعات</th><th>إضافي</th><th>الأساسي + البدلات</th><th>قيمة الإضافي</th><th>حافز</th><th>خصم</th><th>سلفة</th><th>الصافي</th></tr></thead><tbody>
-  ${rows.map(x => { const k = accId(x.e), cur = x.r.cur === 'SAR' ? 'ر.س' : 'ج.م', f = (n, v) => edit ? `<input type="number" min="0" data-pi="${esc(k)}:${n}" value="${esc(v || '')}" style="width:90px;border:1px solid var(--line);border-radius:7px;padding:5px 6px;font-size:14px">` : fmt(v); return `<tr><td data-l="الموظف"><b>${esc(x.e.name)}</b></td><td data-l="أيام الحضور" class="num">${x.days}</td><td data-l="الساعات" class="num">${x.hours.toFixed(1)}</td><td data-l="إضافي" class="num">${x.ot.toFixed(1)}</td><td data-l="الأساسي + البدلات" class="num">${x.base ? fmt(x.base + x.allow) : '—'}</td><td data-l="قيمة الإضافي" class="num">${fmt(x.otPay)}</td><td data-l="حافز">${f('bonus', x.it.bonus)}</td><td data-l="خصم">${f('ded', x.it.ded)}</td><td data-l="سلفة">${f('adv', x.it.adv)}</td><td data-l="الصافي" class="num"><b>${fmt(x.net)} ${cur}</b></td></tr>`; }).join('')}
+  <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="card kpi hero"><div class="l">صافي الرواتب بالجنيه</div><div class="v">${fmt(tot('EGP'))} ج.م</div></div><div class="card kpi"><div class="l">صافي الرواتب بالريال</div><div class="v">${fmt(tot('SAR'))} ر.س</div></div>${byCo.map(([n, l]) => `<div class="card kpi"><div class="l">${esc(n)}</div><div class="v">${l.length}</div><div class="d">موظفين</div></div>`).join('')}</div>
+  <div class="card scroll" style="margin-top:16px"><table class="stack"><thead><tr><th>الموظف</th><th>الشركة</th><th>أيام الحضور</th><th>إضافي (ساعة)</th><th>الأساسي + البدلات</th><th>قيمة الإضافي</th><th>حافز</th><th>خصم</th><th>سلفة</th><th>الصافي</th></tr></thead><tbody>
+  ${rows.map(x => { const k = x.p.key, cur = x.r.cur === 'SAR' ? 'ر.س' : 'ج.م', f = (n, v) => edit ? `<input type="number" min="0" data-pi="${esc(k)}:${n}" value="${esc(v || '')}" style="width:90px;border:1px solid var(--line);border-radius:7px;padding:5px 6px;font-size:14px">` : fmt(v); return `<tr><td data-l="الموظف"><b>${esc(x.p.name)}</b></td><td data-l="الشركة">${esc(coName(x.p.co))}</td><td data-l="أيام الحضور" class="num">${x.p.crm ? x.days : '—'}</td><td data-l="إضافي" class="num">${x.p.crm ? x.ot.toFixed(1) : '—'}</td><td data-l="الأساسي + البدلات" class="num">${x.base ? fmt(x.base + x.allow) : '—'}</td><td data-l="قيمة الإضافي" class="num">${fmt(x.otPay)}</td><td data-l="حافز">${f('bonus', x.it.bonus)}</td><td data-l="خصم">${f('ded', x.it.ded)}</td><td data-l="سلفة">${f('adv', x.it.adv)}</td><td data-l="الصافي" class="num"><b>${fmt(x.net)} ${cur}</b></td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">لا يوجد موظفون.</td></tr>'}
   </tbody></table>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${edit ? '<button class="btn g" id="pSaveM">حفظ المسودة</button>' : ''}${canAp && P0.status !== 'approved' ? '<button class="btn" id="pApprove">اعتماد مسير الشهر</button>' : ''}${canAp && P0.status === 'approved' ? '<button class="btn g" id="pReopen">إعادة فتح المسير</button>' : ''}</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${edit ? '<button class="btn g" id="pSaveM">حفظ المسودة</button>' : ''}${canAp && P0.status !== 'approved' ? '<button class="btn" id="pApprove">اعتماد مسير الشهر</button>' : ''}${canAp && P0.status === 'approved' ? '<button class="btn g" id="pReopen">إعادة فتح المسير</button>' : ''}${lv('payroll') >= 3 && CO.cur !== 'all' ? '<span style="color:var(--mute);font-size:13px">اعتماد المسير يتم من «كل الشركات».</span>' : ''}</div>
   <p style="color:var(--mute);font-size:12.5px;margin-bottom:0">قيمة ساعة الإضافي = الراتب الأساسي ÷ 26 يومًا ÷ 6 ساعات. التأمينات والضرائب لا تُحتسب هنا حتى تُعتمد نسبها لكل دولة.</p></div>`;
 };
 async function savePay(status) {
   const m = HR.month, P0 = HR.pay[m] || { items: {} }; const items = { ...(P0.items || {}) };
   document.querySelectorAll('[data-pi]').forEach(i => { const [k, n] = i.dataset.pi.split(':'); items[k] = { ...(items[k] || {}), [n]: +i.value || 0 }; });
-  const rec = { ...P0, month: m, items, status: status || P0.status || 'draft', updatedAt: Date.now(), updatedBy: ME.name, ...(status === 'approved' ? { approvedBy: ME.name, approvedAt: Date.now(), totals: { EGP: payRows(m).filter(x => (x.r.cur || 'EGP') === 'EGP').reduce((s, x) => s + x.net, 0), SAR: payRows(m).filter(x => x.r.cur === 'SAR').reduce((s, x) => s + x.net, 0) } } : {}) };
+  HR.pay[m] = { ...P0, items };
+  const rows = payRows(m);
+  const rec = { ...P0, month: m, items, status: status || P0.status || 'draft', updatedAt: Date.now(), updatedBy: ME.name, ...(status === 'approved' ? { approvedBy: ME.name, approvedAt: Date.now(), totals: { EGP: rows.filter(x => (x.r.cur || 'EGP') === 'EGP').reduce((s, x) => s + x.net, 0), SAR: rows.filter(x => x.r.cur === 'SAR').reduce((s, x) => s + x.net, 0) } } : {}) };
   HR.pay[m] = rec;
   try { await setDoc(doc(col('adm_payroll'), m), rec); audit(status === 'approved' ? `اعتماد مسير رواتب ${m}` : status === 'draft' ? `إعادة فتح مسير رواتب ${m}` : `حفظ مسودة رواتب ${m}`); alertMsg(status === 'approved' ? 'اعتُمد مسير الرواتب' : 'حُفظ', true); render(); }
   catch (e) { alertMsg('تعذّر الحفظ: ' + (e?.code || '')); }
+}
+
+// ---------------- مالية الشركات ----------------
+const FIN = { month: cairoDate().slice(0, 7) };
+const IN_TYPES = ['فاتورة مبيعات'], OUT_TYPES = ['فاتورة مشتريات', 'إيصال مصروف', 'فاتورة ضريبية', 'كشف رواتب', 'مستخلص أعمال'];
+const dirOf = d => d.dir || (IN_TYPES.includes(d.type) ? 'in' : OUT_TYPES.includes(d.type) ? 'out' : 'none');
+const docMonth = d => { let r = {}; try { r = JSON.parse(d.result || '{}'); } catch (e) {} return (/^\d{4}-\d{2}/.test(r.date || '') ? r.date : new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })).slice(0, 7); };
+V.finance = () => {
+  if (!DC.list) { loadDocs(); return head('مالية الشركات', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
+  const m = FIN.month, docs = DC.list.filter(d => docMonth(d) === m && coOk(d.company_id || ''));
+  const cos = COMPANIES.filter(c => coOk(c[0]));
+  const sum = (l, dir, cur) => l.filter(d => dirOf(d) === dir && (d.currency || 'SAR') === cur).reduce((s, d) => s + (+d.total || 0), 0);
+  const curs = [...new Set(docs.map(d => d.currency || 'SAR'))]; if (!curs.length) curs.push('SAR');
+  const unk = DC.list.filter(d => docMonth(d) === m && !d.company_id).length;
+  return head('مالية الشركات', 'إيرادات ومصروفات كل شركة من المستندات المرفوعة في «المستندات الذكية». يمكن تعديل الشركة ونوع الحركة لأي مستند من الأرشيف.') + `
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><label style="font-size:14px">الشهر <input type="month" id="fM" value="${m}" style="border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:40px;font-size:15px"></label>${unk ? `<span class="tag warn">${unk} مستندات بلا شركة محددة</span>` : ''}</div>
+  <div class="card scroll"><table class="stack"><thead><tr><th>الشركة</th>${curs.map(c => `<th>الإيرادات (${c})</th><th>المصروفات (${c})</th><th>الصافي (${c})</th>`).join('')}<th>المستندات</th></tr></thead><tbody>
+  ${cos.map(c => { const l = docs.filter(d => d.company_id === c[0]); return `<tr><td data-l="الشركة"><b>${esc(c[1])}</b></td>${curs.map(cu => { const i = sum(l, 'in', cu), o = sum(l, 'out', cu); return `<td data-l="الإيرادات" class="num">${sar(i)}</td><td data-l="المصروفات" class="num">${sar(o)}</td><td data-l="الصافي" class="num"><b class="${i - o >= 0 ? '' : ''}" style="color:${i - o < 0 ? 'var(--bad)' : 'var(--ok)'}">${sar(i - o)}</b></td>`; }).join('')}<td data-l="المستندات" class="num">${l.length}</td></tr>`; }).join('')}
+  <tr><td><b>الإجمالي</b></td>${curs.map(cu => { const i = sum(docs, 'in', cu), o = sum(docs, 'out', cu); return `<td class="num"><b>${sar(i)}</b></td><td class="num"><b>${sar(o)}</b></td><td class="num"><b>${sar(i - o)}</b></td>`; }).join('')}<td class="num"><b>${docs.length}</b></td></tr>
+  </tbody></table>
+  <p style="color:var(--mute);font-size:12.5px;margin-bottom:0">عمولات نبضي من الحجوزات تظهر في «تسويات مقدمي الخدمة». تُحتسب هنا المستندات المرفوعة فقط.</p></div>`;
+};
+async function setDocMeta(id, patch) {
+  const d = (DC.list || []).find(x => x.id === id); if (!d) return;
+  try { const up = { ...d, ...patch }; await setDoc(doc(col('adm_docs'), id), up); Object.assign(d, up); audit(`تعديل بيانات المستند ${d.file}`); alertMsg('حُفظ', true); render(); } catch (e) { alertMsg('تعذّر الحفظ: ' + (e?.code || '')); }
 }
 
 // ---------------- المستندات الذكية ----------------
@@ -505,6 +585,7 @@ function docCard(rec) {
   <p style="margin-top:0">${esc(r.summary || '')}</p>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:12px">${f.map(x => `<div><div style="color:var(--mute);font-size:12px">${x[0]}</div><b>${esc(x[1])}</b></div>`).join('')}</div>
   ${r.company_reason ? `<p style="color:var(--mute);font-size:13px">سبب ربطه بالشركة: ${esc(r.company_reason)}</p>` : ''}
+  ${can ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px"><label style="font-size:13px;color:var(--mute);display:grid;gap:4px">الشركة<select data-dco="${esc(rec.id)}" style="${inp};width:auto"><option value="">غير محددة</option>${COMPANIES.map(c => `<option value="${esc(c[0])}" ${rec.company_id === c[0] ? 'selected' : ''}>${esc(c[1])}</option>`).join('')}</select></label><label style="font-size:13px;color:var(--mute);display:grid;gap:4px">نوع الحركة<select data-ddir="${esc(rec.id)}" style="${inp};width:auto">${[['in', 'إيراد'], ['out', 'مصروف'], ['none', 'غير مالي']].map(o => `<option value="${o[0]}" ${dirOf(rec) === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}</select></label></div>` : ''}
   ${Array.isArray(r.lines) && r.lines.length ? `<div class="scroll"><table class="stack"><thead><tr><th>البند</th><th>الكمية</th><th>السعر</th><th>القيمة</th></tr></thead><tbody>${r.lines.slice(0, 40).map(l => `<tr><td data-l="البند">${esc(l.desc || '')}</td><td data-l="الكمية" class="num">${l.qty ? fmt(l.qty) : ''}</td><td data-l="السعر" class="num">${l.price ? sar(l.price) : ''}</td><td data-l="القيمة" class="num">${l.amount ? sar(l.amount) : ''}</td></tr>`).join('')}</tbody></table></div>` : ''}
   ${Array.isArray(r.journal) && r.journal.length ? `<h3 style="margin-top:14px">القيد المقترح</h3><table><thead><tr><th>الحساب</th><th>مدين</th><th>دائن</th></tr></thead><tbody>${r.journal.map(j => `<tr><td>${esc(j.account || '')}</td><td class="num">${n(j.debit) ? sar(j.debit) : ''}</td><td class="num">${n(j.credit) ? sar(j.credit) : ''}</td></tr>`).join('')}</tbody></table>` : ''}
   ${w.length ? `<ul class="feed" style="margin-top:10px">${w.map(x => `<li><div>⚠ ${esc(x)}</div></li>`).join('')}</ul>` : ''}
@@ -518,7 +599,7 @@ V.docs = () => {
   ${can ? `<label class="card" id="drop" style="display:block;text-align:center;border:2px dashed var(--line);padding:30px;cursor:pointer"><b style="display:block;font-size:16px;margin-bottom:4px">${DC.busy ? '<span class="spin"></span> ' + esc(DC.busy) : 'اسحب الملف هنا أو اضغط للاختيار'}</b><span style="color:var(--mute);font-size:13px">PDF، صور، Excel، CSV — حتى 10 ميجابايت</span><input type="file" id="dFile" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv" hidden ${DC.busy ? 'disabled' : ''}></label>
   <div style="margin-top:10px"><input id="dWish" placeholder="ماذا تريد من الملف؟ (اختياري) مثال: سجّلها على شركة الاستيراد واحسب الضريبة" style="${inp}"></div>` : ''}
   ${DC.cur ? docCard(DC.cur) : ''}
-  <div class="card scroll" style="margin-top:16px"><h3>أرشيف المستندات</h3>${DC.list.length ? `<table class="stack"><thead><tr><th>الملف</th><th>النوع</th><th>الشركة</th><th>الطرف</th><th>الإجمالي</th><th>التاريخ</th><th></th></tr></thead><tbody>${DC.list.map(d => `<tr><td data-l="الملف">${esc(d.file)}</td><td data-l="النوع">${esc(d.type || '—')}</td><td data-l="الشركة">${esc(coName(d.company_id))}</td><td data-l="الطرف">${esc(d.party || '—')}</td><td data-l="الإجمالي" class="num">${d.total ? sar(d.total) + ' ' + esc(d.currency || '') : '—'}</td><td data-l="التاريخ" class="num">${new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td><button class="btn g" data-dopen="${esc(d.id)}" style="min-height:34px">عرض</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">لم تُرفع مستندات بعد.</div>'}</div>`;
+  <div class="card scroll" style="margin-top:16px"><h3>أرشيف المستندات</h3>${DC.list.filter(d => CO.cur === 'all' || d.company_id === CO.cur).length ? `<table class="stack"><thead><tr><th>الملف</th><th>النوع</th><th>الشركة</th><th>الطرف</th><th>الإجمالي</th><th>التاريخ</th><th></th></tr></thead><tbody>${DC.list.filter(d => CO.cur === 'all' || d.company_id === CO.cur).map(d => `<tr><td data-l="الملف">${esc(d.file)}</td><td data-l="النوع">${esc(d.type || '—')}</td><td data-l="الشركة">${esc(coName(d.company_id))}</td><td data-l="الطرف">${esc(d.party || '—')}</td><td data-l="الإجمالي" class="num">${d.total ? sar(d.total) + ' ' + esc(d.currency || '') : '—'}</td><td data-l="التاريخ" class="num">${new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td><button class="btn g" data-dopen="${esc(d.id)}" style="min-height:34px">عرض</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">لم تُرفع مستندات بعد.</div>'}</div>`;
 };
 async function docDone(id, send) {
   const d = (DC.list || []).find(x => x.id === id); if (!d) return;
@@ -534,6 +615,18 @@ async function docDone(id, send) {
   } catch (e) { alertMsg('تعذّر التنفيذ: ' + (e?.code || '')); }
 }
 
+function coHome() {
+  if (!DC.list && lv('docs') > 0) loadDocs();
+  if (!HR.map && (ME.mgr || (ME.acc?.sal && lv('hr') > 0))) loadHr();
+  const m = cairoDate().slice(0, 7), docs = (DC.list || []).filter(d => d.company_id === CO.cur && docMonth(d) === m);
+  const ppl = HR.map ? people() : null, inc = docs.filter(d => dirOf(d) === 'in').reduce((s, d) => s + (+d.total || 0), 0), out = docs.filter(d => dirOf(d) === 'out').reduce((s, d) => s + (+d.total || 0), 0);
+  const c = COMPANIES.find(x => x[0] === CO.cur) || [CO.cur, CO.cur, []];
+  return head(esc(c[1]) + ' اليوم', 'ملخص الشركة من المستندات المرفوعة وملفات الموظفين. بيانات الـCRM خاصة بنبضي.') + `
+  <div class="grid k4"><div class="card kpi hero"><div class="l">صافي الشهر</div><div class="v">${sar(inc - out)}</div><div class="d">من المستندات المرفوعة</div></div>
+  <div class="card kpi"><div class="l">إيرادات الشهر</div><div class="v">${sar(inc)}</div></div><div class="card kpi"><div class="l">مصروفات الشهر</div><div class="v">${sar(out)}</div></div>
+  <div class="card kpi"><div class="l">الموظفون</div><div class="v">${ppl ? ppl.length : '—'}</div><div class="d">${(c[2] || []).length} أقسام</div></div></div>
+  <div class="card" style="margin-top:16px"><h3>آخر مستندات الشركة</h3>${docs.length ? `<ul class="feed">${docs.slice(0, 10).map(d => `<li><div><b>${esc(d.type || 'مستند')}</b> — ${esc(d.party || '')} — ${sar(d.total)} ${esc(d.currency || '')}<small>${esc(d.file)}</small></div></li>`).join('')}</ul>` : '<div class="empty">لا توجد مستندات لهذا الشهر. ارفعها من «المستندات الذكية».</div>'}</div>`;
+}
 function head(t, p) { return `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div></div>`; }
 function bar(label, n, mx) { return `<div class="bar"><span>${esc(label)}</span><div class="track"><i style="width:${mx ? n / mx * 100 : 0}%"></i></div><span class="num">${fmt(n)}</span></div>`; }
 
@@ -543,9 +636,12 @@ function render() {
   if (lv(k) < 1) { const f = PAGES.find(p => p[0] !== 'g' && lv(p[0]) > 0); k = f ? f[0] : ''; }
   const NV = []; PAGES.forEach((p, i) => { if (p[0] === 'g') { let j = i + 1, any = false; while (j < PAGES.length && PAGES[j][0] !== 'g') { if (lv(PAGES[j][0]) > 0) any = true; j++; } if (any) NV.push(p); } else if (lv(p[0]) > 0) NV.push(p); });
   if (!k) { $('nav').innerHTML = ''; $('view').innerHTML = '<div class="card empty">لم تُمنح أي صفحة لهذا الحساب بعد. يرجى التواصل مع المدير العام.</div>'; return; }
+  if (!CO.loaded) { CO.loaded = 'loading'; loadCompanies(); }
+  const al = allowedCos(); $('coSw').innerHTML = al.length > 1 ? [['all', ME.mgr ? 'كل الشركات' : 'كل شركاتي'], ...COMPANIES.filter(c => al.includes(c[0]))].map(c => `<button data-cosw="${esc(c[0])}" class="${CO.cur === c[0] ? 'on' : ''}">${esc(c[1])}</button>`).join('') : (al.length ? `<span class="tag">${esc(coName(al[0]))}</span>` : '');
   $('nav').innerHTML = NV.map(p => p[0] === 'g' ? `<div class="grp">${p[1]}</div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
   $('crPg').textContent = (PAGES.find(p => p[0] === k) || [])[1] || '';
-  $('view').innerHTML = V[k]();
+  document.querySelector('.crumb small').textContent = CO.cur === 'all' ? 'كل الشركات' : coName(CO.cur);
+  $('view').innerHTML = (['team', 'contracts', 'sales', 'meetings', 'settle'].includes(k) && CO.cur !== 'all' && CO.cur !== 'nabdi') ? head((PAGES.find(p => p[0] === k) || [])[1] || '', '') + `<div class="card empty">هذه الصفحة تعرض بيانات نبضي من الـCRM. اختر «نبضي» أو «كل الشركات» من الأعلى.</div>` : V[k]();
   $('side').classList.remove('open');
 }
 document.addEventListener('click', ev => {
@@ -554,11 +650,16 @@ document.addEventListener('click', ev => {
   if (b.dataset.save) { const v = String(document.querySelector(`[data-link="${b.dataset.save}"]`).value || '').trim(); if (!/^https:\/\//.test(v)) { alertMsg('يرجى لصق رابط يبدأ بـ https://'); return; } LINKS[b.dataset.save] = v; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.unlink) { delete LINKS[b.dataset.unlink]; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.stmt !== undefined) { SET.open = b.dataset.stmt; if (SET.open) svc('finance', { name: SET.open, full: true }, 'fin:' + SET.open); render(); if (SET.open) setTimeout(() => $('stmt') && $('stmt').scrollIntoView({ behavior: 'smooth' }), 50); return; }
+  if (b.dataset.cosw) { CO.cur = b.dataset.cosw; try { localStorage.setItem('nabdiGwCo', CO.cur); } catch (e) {} render(); return; }
+  if (b.dataset.coarch) { const c = COMPANIES.find(x => x[0] === b.dataset.coarch); if (c) saveCompany(c[0], { active: false }, `إخفاء الشركة ${c[1]}`); return; }
+  if (b.id === 'stAddBtn') { HR.add = true; HR.sel = ''; render(); return; }
+  if (b.id === 'stX') { HR.add = false; render(); return; }
+  if (b.id === 'stDel') { stopStaff(); return; }
   if (b.dataset.dopen) { DC.cur = (DC.list || []).find(x => x.id === b.dataset.dopen) || null; render(); setTimeout(() => $('dCur') && $('dCur').scrollIntoView({ behavior: 'smooth' }), 50); return; }
   if (b.dataset.dsend) { docDone(b.dataset.dsend, true); return; }
   if (b.dataset.ddone) { docDone(b.dataset.ddone, false); return; }
   if (b.dataset.dec) { const [id, st] = b.dataset.dec.split(':'); decide(id, st); return; }
-  if (b.dataset.hsel !== undefined) { HR.sel = b.dataset.hsel; render(); setTimeout(() => $('hEdit') && $('hEdit').scrollIntoView({ behavior: 'smooth' }), 50); return; }
+  if (b.dataset.hsel !== undefined) { HR.add = false; HR.sel = b.dataset.hsel; render(); setTimeout(() => $('hEdit') && $('hEdit').scrollIntoView({ behavior: 'smooth' }), 50); return; }
   if (b.id === 'pSaveM') { savePay(); return; }
   if (b.id === 'pApprove') { savePay('approved'); return; }
   if (b.id === 'pReopen') { savePay('draft'); return; }
@@ -571,11 +672,11 @@ document.addEventListener('click', ev => {
   if (b.id === 'outBtn') { signOut(auth).finally(() => location.reload()); return; }
 });
 function alertMsg(m, ok) { const s = $('sync'); s.innerHTML = `<span class="tag ${ok ? 'ok' : 'bad'}">${esc(m)}</span>`; setTimeout(setSync, 3500); }
-document.addEventListener('submit', ev => { if (ev.target.id === 'rqF') { ev.preventDefault(); submitReq(); } else if (ev.target.id === 'hF') { ev.preventDefault(); saveHr(); } });
+document.addEventListener('submit', ev => { const fid = ev.target.id; if (fid === 'coAdd') { ev.preventDefault(); const n = $('coN').value.trim(); if (!n) return; const id = 'c' + Date.now().toString(36); saveCompany(id, { name: n, deps: $('coD').value.split(/[,،]/).map(x => x.trim()).filter(Boolean) }, `إضافة الشركة ${n}`); return; } if (fid === 'depAdd') { ev.preventDefault(); const c = COMPANIES.find(x => x[0] === $('depC').value), n = $('depN').value.trim(); if (c && n && !(c[2] || []).includes(n)) saveCompany(c[0], { deps: [...(c[2] || []), n] }, `إضافة قسم ${n} إلى ${c[1]}`); return; } if (fid === 'stF') { ev.preventDefault(); addStaff(); return; } if (ev.target.id === 'rqF') { ev.preventDefault(); submitReq(); } else if (ev.target.id === 'hF') { ev.preventDefault(); saveHr(); } });
 document.addEventListener('change', ev => { if (ev.target.id === 'dFile' && ev.target.files[0]) analyzeFile(ev.target.files[0]); });
 document.addEventListener('dragover', ev => { if (ev.target.closest && ev.target.closest('#drop')) ev.preventDefault(); });
 document.addEventListener('drop', ev => { if (ev.target.closest && ev.target.closest('#drop')) { ev.preventDefault(); const f = ev.dataTransfer.files[0]; if (f && !DC.busy) analyzeFile(f); } });
-document.addEventListener('change', ev => { if (ev.target.id === 'pM' && ev.target.value) { HR.month = ev.target.value; render(); } });
+document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'pM' && t.value) { HR.month = t.value; render(); } else if (t.id === 'fM' && t.value) { FIN.month = t.value; render(); } else if (t.dataset.dco !== undefined) setDocMeta(t.dataset.dco, { company_id: t.value }); else if (t.dataset.ddir !== undefined) setDocMeta(t.dataset.ddir, { dir: t.value }); });
 document.addEventListener('input', ev => { if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 window.addEventListener('hashchange', render);
 

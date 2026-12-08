@@ -56,6 +56,18 @@ service cloud.firestore {
       allow write: if isMgrAcct() || admLevel(workspaceId, 'docs') >= 2;
     }
 
+    // المدخل الإداري: شركات المجموعة وأقسامها — يقرؤها أصحاب الحسابات، ولا يعدّلها إلا المدير العام
+    match /artifacts/{workspaceId}/public/data/adm_companies/{id} {
+      allow read: if staff();
+      allow write: if isMgrAcct();
+    }
+
+    // المدخل الإداري: موظفو الشركات من خارج الـCRM — بنفس حماية ملفات الموظفين
+    match /artifacts/{workspaceId}/public/data/adm_staff/{id} {
+      allow read: if isMgrAcct() || (admSal(workspaceId) && admLevel(workspaceId, 'hr') >= 1);
+      allow write: if isMgrAcct() || (admSal(workspaceId) && admLevel(workspaceId, 'hr') >= 2);
+    }
+
     match /artifacts/{workspaceId}/public/data/{coll}/{rest=**} {
       allow read, write: if staff() && coll != 'employees' && coll != 'supScope' && !coll.matches('adm_.*');
     }
