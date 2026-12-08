@@ -487,33 +487,129 @@ function payRows(m) {
     return { p, r, days, hours, ot, otPay, it, base, allow, net };
   });
 }
+// ---------------- الرواتب: إدخال في الجدول أو استيراد Excel ----------------
+const PY = { q: '', imp: null, dirty: false, chg: new Set() };
+const nm = s => String(s == null ? '' : s).trim().toLowerCase().replace(/[إأآا]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[ًٌٍَُِّْـ]/g, '').replace(/\s+/g, ' ');
+const pnum = v => { const n = Number(String(v == null ? '' : v).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/٫/g, '.').replace(/[,،\s]/g, '')); return isFinite(n) ? n : 0; };
+const curTxt = c => c === 'SAR' ? 'ر.س' : 'ج.م';
+const XLSX_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+const PHEAD = [['name', 'الموظف', ['الموظف', 'الاسم', 'اسم الموظف', 'employee', 'name']], ['co', 'الشركة', ['الشركه', 'شركه', 'company']], ['cur', 'العملة', ['العمله', 'currency']], ['salary', 'الراتب الأساسي', ['الراتب الاساسي', 'الراتب', 'الاساسي', 'اساسي', 'basic', 'salary']], ['allow', 'البدلات', ['البدلات', 'بدلات', 'allowance', 'allowances']], ['bonus', 'الحافز', ['الحافز', 'حافز', 'مكافاه', 'مكافات', 'حوافز', 'bonus']], ['ded', 'الخصم', ['الخصم', 'خصم', 'خصومات', 'deduction', 'deductions']], ['adv', 'السلفة', ['السلفه', 'سلفه', 'سلف', 'السلف', 'advance']]];
+const pcur = v => { const t = nm(v); if (!t) return ''; return /ريال|ر\.?س|sar|سعود/.test(t) ? 'SAR' : /جنيه|ج\.?م|egp|مصر/.test(t) ? 'EGP' : ''; };
+function pyIsEdit() { const P0 = HR.pay[HR.month] || {}; return lv('payroll') >= 2 && P0.status !== 'approved'; }
+function pySalEdit() { return pyIsEdit() && (ME.mgr || (ME.acc?.sal && lv('hr') >= 2)); }
+function pySync() {
+  const m = HR.month, P0 = HR.pay[m] || { items: {} }, items = { ...(P0.items || {}) }, chg = new Set();
+  document.querySelectorAll('[data-pf]').forEach(i => {
+    const [k, f] = i.dataset.pf.split(':'), v = i.tagName === 'SELECT' ? i.value : pnum(i.value);
+    if (f === 'salary' || f === 'allow' || f === 'cur') { const r = HR.map[k], old = r ? (r[f] || (f === 'cur' ? 'EGP' : 0)) : (f === 'cur' ? 'EGP' : 0); if (old !== v) { HR.map[k] = { ...(r || {}), [f]: v }; chg.add(k); } }
+    else items[k] = { ...(items[k] || {}), [f]: v };
+  });
+  HR.pay[m] = { ...P0, items }; return chg;
+}
+function payLive() {
+  const tot = { EGP: 0, SAR: 0 }; let miss = 0;
+  document.querySelectorAll('tr[data-pk]').forEach(tr => {
+    const g = f => pnum((tr.querySelector(`[data-f="${f}"]`) || {}).value), base = g('salary'), cur = (tr.querySelector('[data-f="cur"]') || {}).value || tr.dataset.cur || 'EGP';
+    const ot = base ? base / 26 / 6 * (+tr.dataset.ot || 0) * (+tr.dataset.rate || 1) : 0, net = base + g('allow') + ot + g('bonus') - g('ded') - g('adv');
+    const sIn = tr.querySelector('[data-f="salary"]'); if (sIn) sIn.classList.toggle('miss', !base);
+    tr.querySelector('.po').textContent = tr.dataset.crm === '1' ? fmt(ot) : '—'; tr.querySelector('.pn').textContent = fmt(net) + ' ' + curTxt(cur); tr.querySelector('.pn').classList.toggle('neg', net < 0);
+    if (!base) miss++; tot[cur === 'SAR' ? 'SAR' : 'EGP'] += net;
+  });
+  const set = (id, t) => { const e = $(id); if (e) e.textContent = t; };
+  set('pyTE', fmt(tot.EGP) + ' ج.م'); set('pyTS', fmt(tot.SAR) + ' ر.س'); set('pyMiss', miss ? miss + ' موظفين بلا راتب أساسي' : ''); const e = $('pyMiss'); if (e) e.style.display = miss ? '' : 'none';
+}
+function pyDirty() { PY.dirty = true; const e = $('pyDirty'); if (e) e.style.display = ''; }
 V.payroll = () => {
   if (!S.loaded) return head('الرواتب', '') + loadingCard();
   if (!HR.map) { loadHr(); return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
   const m = HR.month; if (!HR.att[m]) { loadMonth(m); return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ حساب الشهر…</div>'; }
   if (HR.att[m].loading) return head('الرواتب', '') + '<div class="card empty"><span class="spin"></span> جارٍ حساب الشهر…</div>';
-  const rows = payRows(m), P0 = HR.pay[m], edit = lv('payroll') >= 2 && P0.status !== 'approved', canAp = lv('payroll') >= 3 && CO.cur === 'all';
-  const tot = c => rows.filter(x => (x.r.cur || 'EGP') === c).reduce((s, x) => s + x.net, 0);
-  const missing = rows.filter(x => !x.base).length;
-  const byCo = COMPANIES.filter(c => allowedCos().includes(c[0])).map(c => [c[1], rows.filter(x => x.p.co === c[0])]).filter(x => x[1].length);
-  return head('الرواتب', 'مسير شهري لموظفي جميع الشركات. موظفو نبضي تُحتسب ساعاتهم الإضافية من الحضور الفعلي في الـCRM (ما زاد على 6 ساعات يوميًا).') + `
-  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px"><label style="font-size:14px">الشهر <input type="month" id="pM" value="${m}" style="border:1px solid var(--line);border-radius:9px;padding:6px 10px;min-height:40px;font-size:15px"></label><span class="tag ${P0.status === 'approved' ? 'ok' : 'warn'}">${P0.status === 'approved' ? 'معتمد — ' + esc(P0.approvedBy || '') : 'مسودة'}</span>${missing ? `<span class="tag bad">${missing} موظفين بلا راتب أساسي في ملفاتهم</span>` : ''}</div>
-  <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="card kpi hero"><div class="l">صافي الرواتب بالجنيه</div><div class="v">${fmt(tot('EGP'))} ج.م</div></div><div class="card kpi"><div class="l">صافي الرواتب بالريال</div><div class="v">${fmt(tot('SAR'))} ر.س</div></div>${byCo.map(([n, l]) => `<div class="card kpi"><div class="l">${esc(n)}</div><div class="v">${l.length}</div><div class="d">موظفين</div></div>`).join('')}</div>
-  <div class="card scroll" style="margin-top:16px"><table class="stack"><thead><tr><th>الموظف</th><th>الشركة</th><th>أيام الحضور</th><th>إضافي (ساعة)</th><th>الأساسي + البدلات</th><th>قيمة الإضافي</th><th>حافز</th><th>خصم</th><th>سلفة</th><th>الصافي</th></tr></thead><tbody>
-  ${rows.map(x => { const k = x.p.key, cur = x.r.cur === 'SAR' ? 'ر.س' : 'ج.م', f = (n, v) => edit ? `<input type="number" min="0" data-pi="${esc(k)}:${n}" value="${esc(v || '')}" style="width:90px;border:1px solid var(--line);border-radius:7px;padding:5px 6px;font-size:14px">` : fmt(v); return `<tr><td data-l="الموظف"><b>${esc(x.p.name)}</b></td><td data-l="الشركة">${esc(coName(x.p.co))}</td><td data-l="أيام الحضور" class="num">${x.p.crm ? x.days : '—'}</td><td data-l="إضافي" class="num">${x.p.crm ? x.ot.toFixed(1) : '—'}</td><td data-l="الأساسي + البدلات" class="num">${x.base ? fmt(x.base + x.allow) : '—'}</td><td data-l="قيمة الإضافي" class="num">${fmt(x.otPay)}</td><td data-l="حافز">${f('bonus', x.it.bonus)}</td><td data-l="خصم">${f('ded', x.it.ded)}</td><td data-l="سلفة">${f('adv', x.it.adv)}</td><td data-l="الصافي" class="num"><b>${fmt(x.net)} ${cur}</b></td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">لا يوجد موظفون.</td></tr>'}
-  </tbody></table>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px">${edit ? '<button class="btn g" id="pSaveM">حفظ المسودة</button>' : ''}${canAp && P0.status !== 'approved' ? '<button class="btn" id="pApprove">اعتماد مسير الشهر</button>' : ''}${canAp && P0.status === 'approved' ? '<button class="btn g" id="pReopen">إعادة فتح المسير</button>' : ''}${lv('payroll') >= 3 && CO.cur !== 'all' ? '<span style="color:var(--mute);font-size:13px">اعتماد المسير يتم من «كل الشركات».</span>' : ''}</div>
-  <p style="color:var(--mute);font-size:12.5px;margin-bottom:0">قيمة ساعة الإضافي = الراتب الأساسي ÷ 26 يومًا ÷ 6 ساعات. التأمينات والضرائب لا تُحتسب هنا حتى تُعتمد نسبها لكل دولة.</p></div>`;
+  const rows = payRows(m), P0 = HR.pay[m], edit = lv('payroll') >= 2 && P0.status !== 'approved', salEdit = pySalEdit(), canAp = lv('payroll') >= 3 && CO.cur === 'all';
+  const tot = c => rows.filter(x => (x.r.cur || 'EGP') === c).reduce((s, x) => s + x.net, 0), missing = rows.filter(x => !x.base).length, rate = P0.otRate || 1;
+  const inpS = 'pin';
+  const num = (k, f, v, ro, extra = '') => ro ? `<span class="num">${v ? fmt(v) : '—'}</span>` : `<input class="pin ${extra}" inputmode="decimal" autocomplete="off" data-pf="${esc(k)}:${f}" data-f="${f}" value="${v ? esc(Math.round(v * 100) / 100) : ''}" placeholder="0">`;
+  return `<div class="ttl"><div><h1>الرواتب</h1><p>مسير شهري لموظفي جميع الشركات. موظفو نبضي تُحتسب ساعاتهم الإضافية من الحضور الفعلي في الـCRM (ما زاد على 6 ساعات يوميًا).</p></div>
+   <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><select id="pM" title="اختر الشهر" style="${inp};width:auto;min-height:42px;font-weight:600">${lastMonths(24).reverse().map(x => `<option value="${x}" ${x === m ? 'selected' : ''}>${mLabel(x, 1)}</option>`).join('')}</select><span class="tag ${P0.status === 'approved' ? 'ok' : 'warn'}">${P0.status === 'approved' ? 'معتمد — ' + esc(P0.approvedBy || '') : 'مسودة'}</span></div></div>
+  <div class="pytb"><div class="pys"><input id="pyQ" placeholder="ابحث باسم الموظف…" value="${esc(PY.q)}" autocomplete="off"></div>
+   <div class="pyb">${edit ? `<button class="btn g" id="pyTpl">${ic('card')} تنزيل نموذج Excel</button><label class="btn g" style="cursor:pointer">${ic('req')} رفع ملف Excel<input type="file" id="pyFile" accept=".xlsx,.xls,.csv" hidden></label>` : ''}<button class="btn g" id="pyExp">${ic('pay')} تصدير المسير</button></div></div>
+  <div id="pyMiss" class="note" style="${missing ? '' : 'display:none;'}margin-bottom:14px">${missing ? missing + ' موظفين بلا راتب أساسي' : ''}</div>
+  <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))"><div class="card kpi hero"><div class="l">صافي الرواتب بالجنيه</div><div class="v" id="pyTE">${fmt(tot('EGP'))} ج.م</div></div><div class="card kpi"><div class="l">صافي الرواتب بالريال</div><div class="v" id="pyTS">${fmt(tot('SAR'))} ر.س</div></div><div class="card kpi"><div class="l">عدد الموظفين</div><div class="v">${rows.length}</div><div class="d">في هذا المسير</div></div></div>
+  <div class="card scroll" style="margin-top:16px;padding:0"><table class="stack pay"><thead><tr><th>الموظف</th><th>الحضور</th><th>الراتب الأساسي</th><th>البدلات</th><th>العملة</th><th>قيمة الإضافي</th><th>حافز</th><th>خصم</th><th>سلفة</th><th>الصافي</th></tr></thead><tbody>
+  ${rows.map(x => { const k = x.p.key, cur = x.r.cur || 'EGP', hide = PY.q && !nm(x.p.name).includes(nm(PY.q)); return `<tr data-pk="${esc(k)}" data-n="${esc(nm(x.p.name))}" data-ot="${x.ot}" data-rate="${rate}" data-crm="${x.p.crm ? 1 : 0}" data-cur="${cur}" ${hide ? 'style="display:none"' : ''}>
+   <td data-l="الموظف"><b>${esc(x.p.name)}</b><small class="sub">${esc(coName(x.p.co))} — ${esc(x.p.dep)}</small></td>
+   <td data-l="الحضور" class="num">${x.p.crm ? `${x.days} يومًا<small class="sub">إضافي ${x.ot.toFixed(1)} ساعة</small>` : '—'}</td>
+   <td data-l="الراتب الأساسي">${num(k, 'salary', x.base, !salEdit, x.base ? '' : 'miss')}</td>
+   <td data-l="البدلات">${num(k, 'allow', x.allow, !salEdit)}</td>
+   <td data-l="العملة">${salEdit ? `<select class="pin cs" data-pf="${esc(k)}:cur" data-f="cur"><option value="EGP" ${cur === 'EGP' ? 'selected' : ''}>جنيه</option><option value="SAR" ${cur === 'SAR' ? 'selected' : ''}>ريال</option></select>` : (cur === 'SAR' ? 'ريال' : 'جنيه')}</td>
+   <td data-l="قيمة الإضافي" class="num po">${x.p.crm ? fmt(x.otPay) : '—'}</td>
+   <td data-l="حافز">${num(k, 'bonus', x.it.bonus, !edit)}</td><td data-l="خصم">${num(k, 'ded', x.it.ded, !edit)}</td><td data-l="سلفة">${num(k, 'adv', x.it.adv, !edit)}</td>
+   <td data-l="الصافي" class="num pn ${x.net < 0 ? 'neg' : ''}">${fmt(x.net)} ${curTxt(cur)}</td></tr>`; }).join('') || '<tr><td colspan="10" class="empty">لا يوجد موظفون.</td></tr>'}
+  </tbody></table></div>
+  <div class="pybar"><span id="pyDirty" class="tag warn" style="${PY.dirty ? '' : 'display:none'}">تغييرات غير محفوظة</span><span style="flex:1"></span>${edit ? '<button class="btn g" id="pSaveM">حفظ المسودة</button>' : ''}${canAp && P0.status !== 'approved' ? '<button class="btn" id="pApprove">اعتماد مسير الشهر</button>' : ''}${canAp && P0.status === 'approved' ? '<button class="btn g" id="pReopen">إعادة فتح المسير</button>' : ''}${lv('payroll') >= 3 && CO.cur !== 'all' ? '<span style="color:var(--mute);font-size:13px">اعتماد المسير يتم من «كل الشركات».</span>' : ''}</div>
+  <p style="color:var(--mute);font-size:12.5px">قيمة ساعة الإضافي = الراتب الأساسي ÷ 26 يومًا ÷ 6 ساعات. التأمينات والضرائب لا تُحتسب هنا حتى تُعتمد نسبها لكل دولة. ${salEdit ? 'تعديل الراتب الأساسي والبدلات والعملة هنا يُحفظ في ملف الموظف.' : ''}</p>${PY.imp ? pyPreview() : ''}`;
 };
+function pyPreview() {
+  const I = PY.imp, ok = I.rows.filter(r => r.p), bad = I.rows.filter(r => !r.p);
+  const cell = (o, n, cur) => n === undefined ? '<span style="color:var(--mute)">—</span>' : (o !== n ? `<b>${cur ? n : fmt(n)}</b><small class="sub">كان ${cur ? (o || '—') : fmt(o)}</small>` : (cur ? n : fmt(n)));
+  return `<div class="mdl" data-pyclose="1"><div class="card mdc" style="width:min(900px,100%);max-height:88vh;overflow:auto"><h3>مراجعة الملف قبل التطبيق</h3>
+  <p style="margin:0;color:var(--mute);font-size:13.5px">الملف: ${esc(I.file)} — ${ok.length} موظفًا مطابقًا${bad.length ? ` و${bad.length} غير موجود` : ''}. لن يُحفظ شيء حتى تضغط «حفظ المسودة».${I.noSal ? ' <b>أعمدة الراتب والبدلات تُتجاهل لأنه لا تملك صلاحية تعديلها.</b>' : ''}</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>الموظف</th><th>الأساسي</th><th>البدلات</th><th>العملة</th><th>حافز</th><th>خصم</th><th>سلفة</th></tr></thead><tbody>
+  ${ok.map(r => { const o = r.old, v = r.v; return `<tr><td data-l="الموظف"><b>${esc(r.p.name)}</b></td><td data-l="الأساسي" class="num">${cell(o.salary, v.salary)}</td><td data-l="البدلات" class="num">${cell(o.allow, v.allow)}</td><td data-l="العملة">${v.cur === undefined ? '<span style="color:var(--mute)">—</span>' : cell(o.cur === 'SAR' ? 'ريال' : 'جنيه', v.cur === 'SAR' ? 'ريال' : 'جنيه', 1)}</td><td data-l="حافز" class="num">${cell(o.bonus, v.bonus)}</td><td data-l="خصم" class="num">${cell(o.ded, v.ded)}</td><td data-l="سلفة" class="num">${cell(o.adv, v.adv)}</td></tr>`; }).join('')}
+  ${bad.map(r => `<tr><td data-l="الموظف"><b>${esc(r.name)}</b></td><td colspan="6"><span class="tag bad">غير موجود في المنظومة — لن يُطبَّق</span></td></tr>`).join('')}</tbody></table></div>
+  <div style="display:flex;gap:8px"><button class="btn" data-pyapply="1" ${ok.length ? '' : 'disabled'}>تطبيق على المسودة</button><button class="btn g" data-pyclose="1">إلغاء</button></div></div></div>`;
+}
+async function pyTemplate() {
+  try {
+    pySync(); await loadJS(XLSX_URL); const m = HR.month, rows = payRows(m);
+    const head = PHEAD.map(h => h[1]), aoa = [head, ...rows.map(x => [x.p.name, coName(x.p.co), x.r.cur === 'SAR' ? 'ريال' : 'جنيه', x.base || '', x.allow || '', x.it.bonus || '', x.it.ded || '', x.it.adv || ''])];
+    const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 28 }, { wch: 18 }, { wch: 10 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];
+    const help = XLSX.utils.aoa_to_sheet([['تعليمات تعبئة مسير الرواتب'], [''], ['1. لا تغيّر أسماء الأعمدة ولا ترتيب اسم الموظف؛ فالمطابقة تتم بالاسم.'], ['2. الراتب الأساسي والبدلات: مبلغ شهري ثابت يُحفظ في ملف الموظف.'], ['3. الحافز والخصم والسلفة: مبالغ هذا الشهر فقط.'], ['4. العملة: «جنيه» أو «ريال».'], ['5. الخلية الفارغة تعني عدم التغيير، وللتصفير اكتب 0.'], ['6. بعد الرفع تظهر شاشة مراجعة قبل التطبيق، ولا يُحفظ شيء حتى تضغط «حفظ المسودة».']]);
+    help['!cols'] = [{ wch: 90 }]; const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, 'الرواتب'); XLSX.utils.book_append_sheet(wb, help, 'تعليمات');
+    XLSX.writeFile(wb, `نموذج-رواتب-${m}.xlsx`); alertMsg('نُزّل النموذج', true);
+  } catch (e) { alertMsg(e.message || 'تعذّر إنشاء الملف'); }
+}
+async function pyExport() {
+  try {
+    pySync(); await loadJS(XLSX_URL); const m = HR.month, rows = payRows(m);
+    const aoa = [['الموظف', 'الشركة', 'القسم', 'العملة', 'أيام الحضور', 'ساعات الإضافي', 'الراتب الأساسي', 'البدلات', 'قيمة الإضافي', 'حافز', 'خصم', 'سلفة', 'الصافي'], ...rows.map(x => [x.p.name, coName(x.p.co), x.p.dep, x.r.cur === 'SAR' ? 'ريال' : 'جنيه', x.p.crm ? x.days : '', x.p.crm ? Math.round(x.ot * 10) / 10 : '', x.base, x.allow, Math.round(x.otPay), +x.it.bonus || 0, +x.it.ded || 0, +x.it.adv || 0, Math.round(x.net)])];
+    const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 26 }, { wch: 16 }, { wch: 18 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 14 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 14 }];
+    const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, 'مسير ' + m); XLSX.writeFile(wb, `مسير-رواتب-${m}.xlsx`); audit('تصدير مسير رواتب ' + m);
+  } catch (e) { alertMsg(e.message || 'تعذّر التصدير'); }
+}
+async function pyRead(f) {
+  try {
+    await loadJS(XLSX_URL); const wb = XLSX.read(await f.arrayBuffer()), sn = wb.SheetNames.find(n => nm(n) !== nm('تعليمات')) || wb.SheetNames[0];
+    const aoa = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: true }); let hi = -1, idx = {};
+    for (let i = 0; i < Math.min(aoa.length, 15) && hi < 0; i++) { const t = {}; (aoa[i] || []).forEach((c, j) => { const n = nm(c); PHEAD.forEach(h => { if (t[h[0]] === undefined && h[2].some(a => nm(a) === n)) t[h[0]] = j; }); }); if (t.name !== undefined) { hi = i; idx = t; } }
+    if (hi < 0) return alertMsg('لم أجد عمود «الموظف» في الملف. استخدم النموذج المنزَّل من هنا.');
+    const people0 = people(), m = HR.month, items = (HR.pay[m] || {}).items || {}, salOk = pySalEdit(), rows = [];
+    for (const r of aoa.slice(hi + 1)) {
+      const name = String(r[idx.name] || '').trim(); if (!name) continue;
+      let cands = people0.filter(p => nm(p.name) === nm(name)); if (cands.length > 1 && idx.co !== undefined) { const c2 = cands.filter(p => nm(coName(p.co)) === nm(r[idx.co])); if (c2.length) cands = c2; }
+      const p = cands[0] || null, val = f2 => idx[f2] === undefined || String(r[idx[f2]]).trim() === '' ? undefined : pnum(r[idx[f2]]);
+      const v = { bonus: val('bonus'), ded: val('ded'), adv: val('adv') }; if (salOk) { v.salary = val('salary'); v.allow = val('allow'); v.cur = idx.cur !== undefined ? (pcur(r[idx.cur]) || undefined) : undefined; }
+      if (p) { const h = HR.map[p.key] || {}, it = items[p.key] || {}; rows.push({ p, v, old: { salary: h.salary || 0, allow: h.allow || 0, cur: h.cur || 'EGP', bonus: it.bonus || 0, ded: it.ded || 0, adv: it.adv || 0 } }); } else rows.push({ name, p: null });
+    }
+    if (!rows.length) return alertMsg('لا توجد صفوف موظفين في الملف');
+    PY.imp = { file: f.name, rows, noSal: !salOk && (idx.salary !== undefined || idx.allow !== undefined) }; render();
+  } catch (e) { alertMsg('تعذّرت قراءة الملف: ' + (e.message || '')); }
+}
+function pyApply() {
+  const m = HR.month, P0 = HR.pay[m] || { items: {} }, items = { ...(P0.items || {}) };
+  PY.imp.rows.filter(r => r.p).forEach(r => { const k = r.p.key, v = r.v;
+    ['bonus', 'ded', 'adv'].forEach(f => { if (v[f] !== undefined) items[k] = { ...(items[k] || {}), [f]: v[f] }; });
+    const h = { ...(HR.map[k] || {}) }; let c = false; ['salary', 'allow', 'cur'].forEach(f => { if (v[f] !== undefined && v[f] !== (h[f] ?? (f === 'cur' ? 'EGP' : 0))) { h[f] = v[f]; c = true; } }); if (c) { HR.map[k] = h; PY.chg.add(k); } });
+  HR.pay[m] = { ...P0, items }; PY.imp = null; PY.dirty = true; render(); alertMsg('طُبّق على المسودة — راجع الجدول ثم احفظ', true);
+}
 async function savePay(status) {
-  const m = HR.month, P0 = HR.pay[m] || { items: {} }; const items = { ...(P0.items || {}) };
-  document.querySelectorAll('[data-pi]').forEach(i => { const [k, n] = i.dataset.pi.split(':'); items[k] = { ...(items[k] || {}), [n]: +i.value || 0 }; });
-  HR.pay[m] = { ...P0, items };
-  const rows = payRows(m);
-  const rec = { ...P0, month: m, items, status: status || P0.status || 'draft', updatedAt: Date.now(), updatedBy: ME.name, ...(status === 'approved' ? { approvedBy: ME.name, approvedAt: Date.now(), totals: { EGP: rows.filter(x => (x.r.cur || 'EGP') === 'EGP').reduce((s, x) => s + x.net, 0), SAR: rows.filter(x => x.r.cur === 'SAR').reduce((s, x) => s + x.net, 0) } } : {}) };
-  HR.pay[m] = rec;
-  try { await setDoc(doc(col('adm_payroll'), m), rec); audit(status === 'approved' ? `اعتماد مسير رواتب ${m}` : status === 'draft' ? `إعادة فتح مسير رواتب ${m}` : `حفظ مسودة رواتب ${m}`); alertMsg(status === 'approved' ? 'اعتُمد مسير الرواتب' : 'حُفظ', true); render(); }
-  catch (e) { alertMsg('تعذّر الحفظ: ' + (e?.code || '')); }
+  const m = HR.month; const chg = pySync(); PY.chg.forEach(k => chg.add(k)); const P0 = HR.pay[m] || { items: {} }, items = P0.items;
+  try {
+    for (const k of chg) { const p = people().find(x => x.key === k), h = HR.map[k] || {}; if (!p) continue; const rec = { ...h, acc: k, empId: p.crm ? p.e.id : p.x.id, name: p.name, co: h.co || p.co, country: h.country || (h.cur === 'SAR' ? 'SA' : 'EG'), cur: h.cur || 'EGP', salary: +h.salary || 0, allow: +h.allow || 0, updatedAt: Date.now(), updatedBy: ME.name }; await setDoc(doc(col('adm_hr'), k), rec); HR.map[k] = rec; }
+    const rows = payRows(m);
+    const rec = { ...P0, month: m, items, status: status || P0.status || 'draft', updatedAt: Date.now(), updatedBy: ME.name, ...(status === 'approved' ? { approvedBy: ME.name, approvedAt: Date.now(), totals: { EGP: rows.filter(x => (x.r.cur || 'EGP') === 'EGP').reduce((s, x) => s + x.net, 0), SAR: rows.filter(x => x.r.cur === 'SAR').reduce((s, x) => s + x.net, 0) } } : {}) };
+    HR.pay[m] = rec; await setDoc(doc(col('adm_payroll'), m), rec); PY.chg = new Set(); PY.dirty = false;
+    audit((status === 'approved' ? `اعتماد مسير رواتب ${m}` : status === 'draft' ? `إعادة فتح مسير رواتب ${m}` : `حفظ مسودة رواتب ${m}`) + (chg.size ? ` — وتحديث رواتب ${chg.size} موظفين` : '')); alertMsg(status === 'approved' ? 'اعتُمد مسير الرواتب' : 'حُفظ', true); render();
+  } catch (e) { alertMsg('تعذّر الحفظ: ' + (e?.code || '')); }
 }
 
 // ---------------- مالية الشركات ----------------
@@ -799,6 +895,7 @@ function render() {
   $('side').classList.remove('open');
 }
 document.addEventListener('click', ev => {
+  const pc = ev.target.closest('[data-pyclose]'); if (pc && (pc === ev.target || pc.tagName === 'BUTTON')) { PY.imp = null; render(); return; }
   const mc = ev.target.closest('[data-fin-close]'); if (mc && (mc === ev.target || mc.tagName === 'BUTTON')) { FM.form = null; render(); return; }
   const b = ev.target.closest('button'); if (!b) return;
   if (b.dataset.finAdd) { FM.form = { dir: 'in', co: CO.cur !== 'all' ? CO.cur : (allowedCos()[0] || 'nabdi') }; render(); return; }
@@ -821,6 +918,9 @@ document.addEventListener('click', ev => {
   if (b.dataset.dec) { const [id, st] = b.dataset.dec.split(':'); decide(id, st); return; }
   if (b.dataset.hsel !== undefined) { HR.add = false; HR.sel = b.dataset.hsel; render(); setTimeout(() => $('hEdit') && $('hEdit').scrollIntoView({ behavior: 'smooth' }), 50); return; }
   if (b.id === 'pSaveM') { savePay(); return; }
+  if (b.id === 'pyTpl') { pyTemplate(); return; }
+  if (b.id === 'pyExp') { pyExport(); return; }
+  if (b.dataset.pyapply) { pyApply(); return; }
   if (b.id === 'pApprove') { savePay('approved'); return; }
   if (b.id === 'pReopen') { savePay('draft'); return; }
   if (b.dataset.retry) { const k = b.dataset.retry; delete X[k]; render(); return; }
@@ -836,7 +936,7 @@ document.addEventListener('submit', ev => { const fid = ev.target.id; if (fid ==
 document.addEventListener('change', ev => { if (ev.target.id === 'dFile' && ev.target.files[0]) analyzeFile(ev.target.files[0]); });
 document.addEventListener('dragover', ev => { if (ev.target.closest && ev.target.closest('#drop')) ev.preventDefault(); });
 document.addEventListener('drop', ev => { if (ev.target.closest && ev.target.closest('#drop')) { ev.preventDefault(); const f = ev.dataTransfer.files[0]; if (f && !DC.busy) analyzeFile(f); } });
-document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'pM' && t.value) { HR.month = t.value; render(); } else if (t.id === 'fM' && t.value) { FIN.month = t.value; render(); } else if (t.dataset.dco !== undefined) setDocMeta(t.dataset.dco, { company_id: t.value }); else if (t.dataset.ddir !== undefined) setDocMeta(t.dataset.ddir, { dir: t.value }); });
+document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'pyFile') { const f = t.files && t.files[0]; t.value = ''; if (f) pyRead(f); return; } if (t.dataset && t.dataset.pf) { payLive(); pyDirty(); return; } if (t.id === 'pM' && t.value) { HR.month = t.value; PY.dirty = false; PY.chg = new Set(); render(); } else if (t.id === 'fM' && t.value) { FIN.month = t.value; render(); } else if (t.dataset.dco !== undefined) setDocMeta(t.dataset.dco, { company_id: t.value }); else if (t.dataset.ddir !== undefined) setDocMeta(t.dataset.ddir, { dir: t.value }); });
 document.addEventListener('input', ev => { if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 window.addEventListener('hashchange', render);
 
@@ -894,3 +994,5 @@ onAuthStateChanged(auth, async user => {
   }
   await denied('هذا الحساب غير مصرّح له بدخول المدخل الإداري.');
 });
+
+document.addEventListener('input', ev => { const t = ev.target; if (t.dataset && t.dataset.pf) { payLive(); pyDirty(); } else if (t.id === 'pyQ') { PY.q = t.value; const q = nm(t.value); document.querySelectorAll('tr[data-pk]').forEach(tr => { tr.style.display = !q || tr.dataset.n.includes(q) ? '' : 'none'; }); } });
