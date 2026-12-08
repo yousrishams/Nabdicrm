@@ -381,20 +381,32 @@ function analyzeDoc_(b, user) {
     'طلب المستخدم: ' + (String(b.wish || '').slice(0, 500) || 'لا يوجد — افهم المطلوب من نوع المستند'),
     'اسم الملف: ' + String(b.fileName || '').slice(0, 200),
     'الحقول: {"type":"فاتورة مبيعات|فاتورة مشتريات|فاتورة ضريبية|مستخلص أعمال|إشعار دائن/مدين|كشف حساب بنكي|كشف رواتب|كشف حضور|قائمة عملاء|عقد|عرض سعر|إيصال مصروف|أخرى","company_id":"معرّف الشركة الأقرب أو null","company_reason":"","summary":"ملخص بجملتين بالفصحى","party":"المورد أو العميل","doc_no":"","date":"YYYY-MM-DD","currency":"SAR|EGP|USD|EUR","lines":[{"desc":"","qty":0,"price":0,"amount":0}],"subtotal":0,"vat_rate":0,"vat":0,"retention":0,"previous":0,"deductions":0,"total":0,"net_due":0,"journal":[{"account":"","debit":0,"credit":0}],"actions":[{"label":"وصف الإجراء بالفصحى","kind":"approval|task|archive|alert"}],"warnings":[""]}',
-    'قواعد: ضريبة القيمة المضافة 15% في السعودية و14% في مصر ما لم يذكر المستند غير ذلك. في المستخلص: قيمة الأعمال المنفذة − المستخلصات السابقة − ضمان الأعمال المحتجز − الخصومات + الضريبة = الصافي المستحق. القيد متوازن. لملفات الإكسل: صف محتواها في summary وضع الإجماليات المهمة واقترح الإجراءات. اكتب الأرقام أرقامًا. لا تكتب أرقام حسابات بنكية كاملة.',
+    'قواعد: ضريبة القيمة المضافة 15% في السعودية و14% في مصر ما لم يذكر المستند غير ذلك. في المستخلص: قيمة الأعمال المنفذة − المستخلصات السابقة − ضمان الأعمال المحتجز − الخصومات + الضريبة = الصافي المستحق. القيد متوازن. لملفات الإكسل: صف محتواها في summary وضع الإجماليات المهمة واقترح الإجراءات. اكتب الأرقام أرقامًا. لا تكتب أرقام حسابات بنكية كاملة. للكشوف الطويلة (رواتب، عملاء، حضور): اجعل lines أقل من 20 بندًا وأجمل الباقي في بند واحد، واكتب الملخص في جملتين، ولا تُكرّر بيانات كل موظف. لكشف الرواتب: total هو إجمالي الرواتب والحوافز للفترة، و date هو آخر يوم في الشهر، و party اسم الشركة.',
     b.text ? 'محتوى الملف:\n' + String(b.text).slice(0, 60000) : 'المستند مرفق.'
   ].join('\n');
   content.push({ type: 'text', text: prompt });
   const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: CFG.model, max_tokens: 3000, messages: [{ role: 'user', content }] })
+    payload: JSON.stringify({ model: CFG.model, max_tokens: 8000, messages: [{ role: 'user', content }] })
   });
   const out = JSON.parse(res.getContentText());
   if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
   const text = (out.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('تعذّر قراءة نتيجة التحليل');
-  const r = JSON.parse(m[0]); r.analyzedBy = user.email || '';
+  const r = parseLoose_(text);
+  if (!r) throw new Error(out.stop_reason === 'max_tokens' ? 'الملف كبير جدًا على التحليل دفعة واحدة؛ قسّمه إلى ملفين أو ارفع الورقة المطلوبة فقط' : 'تعذّر قراءة نتيجة التحليل، أعد المحاولة');
+  r.analyzedBy = user.email || '';
   return r;
+}
+/** استخراج JSON من رد النموذج حتى لو كان داخل أسوار ``` أو مقطوعًا في آخره */
+function parseLoose_(text) {
+  let t = String(text || '').replace(/```(?:json)?/gi, ''); const a = t.indexOf('{'); if (a < 0) return null; t = t.slice(a);
+  const b = t.lastIndexOf('}'); if (b > 0) { try { return JSON.parse(t.slice(0, b + 1)); } catch (e) {} }
+  const st = []; let inStr = false, esc = false, safe = -1, safeStack = [];
+  for (let i = 0; i < t.length; i++) { const c = t[i];
+    if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+    if (c === '"') inStr = true; else if (c === '{' || c === '[') st.push(c); else if (c === '}' || c === ']') { st.pop(); if (st.length) { safe = i + 1; safeStack = st.slice(); } else return JSON.parse(t.slice(0, i + 1)); }
+    else if (c === ',' && st.length) { safe = i; safeStack = st.slice(); } }
+  if (safe < 0) return null;
+  try { return JSON.parse(t.slice(0, safe).replace(/,\s*$/, '') + safeStack.reverse().map(x => x === '{' ? '}' : ']').join('')); } catch (e) { return null; }
 }
