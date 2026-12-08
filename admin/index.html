@@ -24,6 +24,11 @@ button{cursor:pointer}
 .lcard h1{font-size:22px;margin-bottom:6px}.lcard p{color:var(--mute);margin:0 0 22px}
 .gbtn{display:flex;gap:10px;align-items:center;justify-content:center;width:100%;min-height:46px;border-radius:10px;border:1px solid var(--line);background:#fff;font-weight:600}
 .gbtn:hover{background:var(--line2)}
+.or{display:flex;align-items:center;gap:10px;color:var(--mute);font-size:12.5px;margin:18px 0 12px}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.sform{display:grid;gap:10px}.sform select,.sform input{border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:46px;font-size:16px;background:#fff}.sform .btn{justify-content:center;min-height:46px}
+.pm{width:100%;border-collapse:collapse}.pm select{border:1px solid var(--line);border-radius:8px;padding:6px;min-height:38px;font-size:14px;background:#fff}
+.cbx{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:8px 16px;margin:0 0 12px}.cbx legend{font-size:13px;color:var(--mute);padding:0 6px}.cbx label{display:flex;align-items:center;gap:6px;font-size:14px;min-height:34px}.cbx input{width:18px;height:18px}
+.feed{list-style:none;margin:0;padding:0}.feed li{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--line2)}.feed small{display:block;color:var(--mute);font-size:12px}
 .msg{margin-top:14px;font-size:13.5px;color:var(--bad);min-height:20px}
 /* shell */
 .app{display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh}
@@ -101,8 +106,10 @@ tbody tr:hover td{background:#faf8fd}
  <div class="lcard">
   <div class="logo"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.6-9.3-9.4C1.4 8 3.6 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.7 1.2-1.6 2.8-2.7 4.8-2.7 3.6 0 5.8 3.5 4.5 7.1C19.5 16.4 12 21 12 21z" fill="#E4D9F5"/><path d="M4 12h4l2-3 3 6 2-3h5" stroke="#5A3A8A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
   <h1>المدخل الإداري لنبضي</h1>
-  <p>مدخل موحّد للإدارة إلى جميع أنظمة العمل. الدخول متاح حاليًا للمدير العام.</p>
+  <p>مدخل موحّد للإدارة إلى جميع أنظمة العمل. يدخله المدير العام ومن يمنحه صلاحية الدخول.</p>
   <button class="gbtn" id="gBtn"><svg width="18" height="18" viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.3 0-9.7-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>الدخول بحساب Google</button>
+  <div class="or"><span>أو بحساب نبضي CRM</span></div>
+  <form id="sForm" class="sform"><select id="lEmp" aria-label="الاسم"><option value="">— جارٍ تحميل الأسماء… —</option></select><input id="lPin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="رمز الدخول" aria-label="رمز الدخول"><button class="btn" type="submit" id="sBtn">دخول</button></form>
   <div class="msg" id="lMsg"></div>
  </div>
 </div>
@@ -111,7 +118,7 @@ tbody tr:hover td{background:#faf8fd}
  <aside class="side" id="side">
   <div class="brand"><div class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.6-9.3-9.4C1.4 8 3.6 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.7 1.2-1.6 2.8-2.7 4.8-2.7 3.6 0 5.8 3.5 4.5 7.1C19.5 16.4 12 21 12 21z" fill="#E4D9F5"/><path d="M4 12h4l2-3 3 6 2-3h5" stroke="#5A3A8A" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div><b>المدخل الإداري</b><small>منصة نبضي الموحّدة</small></div></div>
   <nav class="nav" id="nav"></nav>
-  <div class="me"><span class="av" id="meAv">ي</span><div><b id="meName"></b><small>المدير العام</small></div><button id="outBtn">خروج</button></div>
+  <div class="me"><span class="av" id="meAv">ي</span><div><b id="meName"></b><small id="meRole">المدير العام</small></div><button id="outBtn">خروج</button></div>
  </aside>
  <div>
   <header class="top">

@@ -2,8 +2,8 @@
 // يقرأ بيانات نبضي CRM للعرض فقط، ولا يكتب في أي مجموعة بيانات قائمة.
 // يعمل بتطبيق Firebase منفصل الاسم حتى لا يؤثر على جلسة الـCRM في المتصفح نفسه.
 import {
-  initializeApp, getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup,
-  initializeFirestore, collection, getDocs, query, where
+  initializeApp, getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInAnonymously, signInWithEmailAndPassword,
+  initializeFirestore, collection, getDocs, getDoc, setDoc, doc, query, where
 } from '../firebase-11.6.1-b3.bundle.js';
 
 const firebaseConfig = {
@@ -33,6 +33,28 @@ const yes = v => String(v || '').trim() === 'نعم';
 const $ = id => document.getElementById(id);
 const normName = v => String(v || '').normalize('NFKC').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim().toLowerCase();
 
+// ---------------- الصلاحيات ----------------
+const STAFF_DOMAIN = 'staff.nabdicrm.app';
+const accId = emp => String(emp?.id || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '_');
+const COMPANIES = [['nabdi', 'نبضي'], ['tech', 'نبضي تك'], ['fullix', 'فوليكس'], ['imp', 'شركة الاستيراد'], ['soie', 'سوا']];
+const LV = ['لا يرى', 'يرى فقط', 'يعدّل', 'يعتمد'];
+const ME = { mgr: false, emp: null, acc: null, name: '' };
+const CRM_PAGES = ['home', 'team', 'contracts', 'sales'];
+function lv(k) {
+  if (ME.mgr) return 3;
+  if (k === 'perms' || k === 'next') return 0;
+  const a = ME.acc; if (!a || a.active === false) return 0;
+  if (CRM_PAGES.includes(k) && !(a.cos || []).includes('nabdi')) return 0;
+  return +((a.perms || {})[k] || 0);
+}
+const scopeDeps = () => ME.mgr ? [] : (ME.acc?.deps || []);
+const empInScope = e => { const d = scopeDeps(); return !d.length || d.includes(e.department || 'غير محدد'); };
+const scopedNames = () => new Set(S.employees.filter(empInScope).map(e => normName(e.name)));
+const byScope = name => !scopeDeps().length || scopedNames().has(normName(name));
+async function audit(what) {
+  try { const id = 'a_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7); await setDoc(doc(col('adm_audit'), id), { id, at: Date.now(), who: ME.name || '', whoId: ME.mgr ? 'manager' : (ME.emp?.id || ''), what }); } catch (e) { /* السجل لا يوقف العمل */ }
+}
+
 // ---------------- الأيقونات ----------------
 const IC = {
   home: 'r:3,3,7,9|r:14,3,7,5|r:14,12,7,9|r:3,16,7,5',
@@ -47,7 +69,8 @@ const IC = {
   meet: 'r:3,4,18,18|M16 2v4|M8 2v4|M3 10h18',
   portal: 'c:12,12,9|M3 12h18|M12 3a14 14 0 0 1 0 18|M12 3a14 14 0 0 0 0 18',
   spark: 'M12 3l1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z',
-  next: 'M5 12h14|m12 5 7 7-7 7'
+  next: 'M5 12h14|m12 5 7 7-7 7',
+  perms: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z|m9 12 2 2 4-4'
 };
 const ic = k => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (IC[k] || '').split('|').map(s => s.startsWith('c:') ? (a => `<circle cx="${a[0]}" cy="${a[1]}" r="${a[2]}"/>`)(s.slice(2).split(',')) : s.startsWith('r:') ? (a => `<rect x="${a[0]}" y="${a[1]}" width="${a[2]}" height="${a[3]}" rx="2"/>`)(s.slice(2).split(',')) : `<path d="${s}"/>`).join('') + '</svg>';
 
@@ -77,8 +100,8 @@ async function loadAll() {
 function setSync() { $('sync').innerHTML = S.loading ? '<span class="spin"></span> جارٍ تحميل البيانات…' : S.err ? `<span class="tag bad">${esc(S.err)}</span>` : S.at ? `بيانات مباشرة من نبضي CRM — آخر تحديث ${tm(S.at.getTime())}` : ''; }
 
 // ---------------- الحسابات المشتقة ----------------
-const deps = () => [...new Set(S.employees.map(e => e.department || 'غير محدد'))];
-const inDep = e => !S.dep || (e.department || 'غير محدد') === S.dep;
+const deps = () => [...new Set(S.employees.filter(empInScope).map(e => e.department || 'غير محدد'))];
+const inDep = e => empInScope(e) && (!S.dep || (e.department || 'غير محدد') === S.dep);
 const cairoHour = () => +new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false }).format(new Date());
 const shiftStarted = e => !/مسائ/.test(String(e.shift || '')) || cairoHour() >= 15;
 function attOf(e) { return S.att.find(a => a.employeeId === e.id) || null; }
@@ -91,7 +114,7 @@ function hoursOf(a) {
 }
 const tasksOf = e => S.tasks.filter(t => (t.agentId && t.agentId === e.id) || normName(t.agent) === normName(e.name));
 function folderBuckets() {
-  const f = S.folders;
+  const f = S.folders.filter(x => byScope(x.agent));
   return [
     ['بانتظار توقيع العميل', f.filter(x => !yes(x.signClient)), 'warn'],
     ['بانتظار اعتماد نبضي', f.filter(x => yes(x.signClient) && !yes(x.signMgmt)), 'warn'],
@@ -118,25 +141,25 @@ const APPS = [
 const linkOf = a => LINKS[a[0]] || a[4];
 
 // ---------------- الصفحات ----------------
-const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['g', 'الأنظمة'], ['apps', 'جميع البرامج', 'apps'], ['g', 'التطوير'], ['next', 'المراحل القادمة', 'next']];
+const PAGES = [['g', 'اليومي'], ['home', 'لوحة القيادة', 'home'], ['team', 'الفريق والحضور', 'team'], ['contracts', 'متابعة العقود', 'contracts'], ['sales', 'مسار المبيعات', 'sales'], ['g', 'الأنظمة'], ['apps', 'جميع البرامج', 'apps'], ['g', 'الإدارة'], ['perms', 'الصلاحيات والسجل', 'perms'], ['next', 'المراحل القادمة', 'next']];
 const V = {};
 const loadingCard = () => S.err ? `<div class="card empty">${esc(S.err)}</div>` : '<div class="card empty"><span class="spin"></span> جارٍ تحميل البيانات من نبضي CRM…</div>';
 
 V.home = () => {
   if (!S.loaded) return head('لوحة القيادة', 'نظرة اليوم على فريق نبضي والعملاء والعقود.') + loadingCard();
-  const em = S.employees, present = em.filter(e => { const a = attOf(e); return a && (a.status === 'working' || a.status === 'break'); }).length;
+  const em = S.employees.filter(empInScope), present = em.filter(e => { const a = attOf(e); return a && (a.status === 'working' || a.status === 'break'); }).length;
   const fb = folderBuckets(), pend = fb.slice(0, 4).reduce((a, b) => a + b[1].length, 0);
   const absent = em.filter(e => !attOf(e) && shiftStarted(e));
   const topAgents = em.map(e => [e, tasksOf(e).length]).filter(x => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  return head('نبضي اليوم', `${fmt(S.tasks.length)} إجراءً مسجّلًا اليوم، و${fmt(pend)} عقدًا تحتاج متابعة.`) + `
+  return head('نبضي اليوم', `${fmt(S.tasks.filter(t => byScope(t.agent)).length)} إجراءً مسجّلًا اليوم، و${fmt(pend)} عقدًا تحتاج متابعة.`) + `
   <div class="grid k4">
    <div class="card kpi hero"><div class="l">الحاضرون الآن</div><div class="v">${present} / ${em.length}</div><div class="d">${em.length ? Math.round(present / em.length * 100) : 0}% من الفريق</div></div>
-   <div class="card kpi"><div class="l">إجراءات اليوم</div><div class="v">${fmt(S.tasks.length)}</div><div class="d">مكالمات ورسائل واجتماعات</div></div>
-   <div class="card kpi"><div class="l">عقود تحتاج متابعة</div><div class="v">${fmt(pend)}</div><div class="d">من أصل ${fmt(S.folders.length)} ملف عميل</div></div>
-   <div class="card kpi"><div class="l">إجمالي العملاء</div><div class="v">${fmt(S.clients.length)}</div><div class="d">في جميع مراحل البيع</div></div>
+   <div class="card kpi"><div class="l">إجراءات اليوم</div><div class="v">${fmt(S.tasks.filter(t => byScope(t.agent)).length)}</div><div class="d">مكالمات ورسائل واجتماعات</div></div>
+   <div class="card kpi"><div class="l">عقود تحتاج متابعة</div><div class="v">${fmt(pend)}</div><div class="d">من أصل ${fmt(S.folders.filter(x => byScope(x.agent)).length)} ملف عميل</div></div>
+   <div class="card kpi"><div class="l">إجمالي العملاء</div><div class="v">${fmt(S.clients.filter(c => byScope(c.addedBy)).length)}</div><div class="d">في جميع مراحل البيع</div></div>
   </div>
   <div class="grid two" style="margin-top:16px">
-   <div class="card"><h3>متابعة العقود <a class="tag" href="#contracts" style="text-decoration:none">التفاصيل</a></h3>${fb.map(b => bar(b[0], b[1].length, S.folders.length)).join('')}</div>
+   <div class="card"><h3>متابعة العقود <a class="tag" href="#contracts" style="text-decoration:none">التفاصيل</a></h3>${fb.map(b => bar(b[0], b[1].length, S.folders.filter(x => byScope(x.agent)).length)).join('')}</div>
    <div class="card"><h3>الأكثر إنجازًا اليوم</h3>${topAgents.length ? topAgents.map(([e, n]) => bar(e.name, n, topAgents[0][1])).join('') : '<div class="empty">لم تُسجَّل إجراءات اليوم بعد.</div>'}</div>
   </div>
   <div class="card" style="margin-top:16px"><h3>لم يسجّلوا حضورًا اليوم <span class="tag ${absent.length ? 'bad' : 'ok'}">${absent.length}</span></h3>${absent.length ? `<div class="chips">${absent.map(e => `<span class="tag">${esc(e.name)} — ${esc(e.shift || 'بدون وردية')}</span>`).join('')}</div>` : '<div class="empty">الجميع سجّلوا حضورهم.</div>'}</div>`;
@@ -159,7 +182,7 @@ V.contracts = () => {
 };
 V.sales = () => {
   if (!S.loaded) return head('مسار المبيعات', '') + loadingCard();
-  const cnt = STAGES.map(s => [s, S.clients.filter(c => normStage(c.stage) === s).length]); const mx = Math.max(1, ...cnt.map(x => x[1]));
+  const cl = S.clients.filter(c => byScope(c.addedBy)); const cnt = STAGES.map(s => [s, cl.filter(c => normStage(c.stage) === s).length]); const mx = Math.max(1, ...cnt.map(x => x[1]));
   return head('مسار المبيعات', 'توزيع جميع العملاء على مراحل البيع في نبضي CRM.') + `<div class="card">${cnt.map(([s, n]) => bar(s, n, mx)).join('')}</div>`;
 };
 V.apps = () => head('جميع البرامج', 'كل أنظمة العمل في مكان واحد. البرامج التي لا يظهر رابطها يمكنك إضافة رابطها مرة واحدة فيُحفظ على جهازك.') + `
@@ -172,13 +195,72 @@ V.next = () => head('المراحل القادمة', 'هذه هي المرحلة
      ['المرحلة الرابعة — الربط المحكم', 'ربط العقود والبوابة وحسابات المراكز وسندات الصرف ووافق، ثم واتساب ومنصات التواصل.', '', 'لاحقًا']]
     .map(x => `<div style="display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line2)"><span class="tag ${x[2]}">${x[3]}</span><div><b>${x[0]}</b><div style="color:var(--mute);font-size:13.5px">${x[1]}</div></div></div>`).join('')}</div>`;
 
+
+// ---------------- الصلاحيات (للمدير العام) ----------------
+const P = { list: null, audit: null, sel: '', err: '' };
+const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['apps', 'جميع البرامج']];
+async function loadPerms() {
+  try {
+    const [a, l] = await Promise.all([getDocs(col('adm_access')), getDocs(col('adm_audit')).catch(() => null)]);
+    P.list = {}; a.forEach(d => { P.list[d.id] = d.data(); });
+    P.audit = []; if (l) l.forEach(d => P.audit.push(d.data())); P.audit.sort((x, y) => (y.at || 0) - (x.at || 0)); P.audit = P.audit.slice(0, 80);
+  } catch (e) { P.err = 'تعذّر تحميل الصلاحيات: ' + (e?.code || e?.message || ''); }
+  if (location.hash.slice(1) === 'perms') render();
+}
+const RULES_URL = 'https://console.firebase.google.com/project/nabdi-crm/firestore/rules';
+V.perms = () => {
+  if (!ME.mgr) return head('الصلاحيات', '') + '<div class="card empty">هذه الصفحة للمدير العام فقط.</div>';
+  if (!P.list && !P.err) { loadPerms(); return head('الصلاحيات والسجل', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
+  const emps = S.employees, sel = emps.find(e => accId(e) === P.sel), A = sel ? (P.list[accId(sel)] || { perms: {}, cos: [], deps: [] }) : null;
+  const active = emps.filter(e => P.list[accId(e)] && P.list[accId(e)].active !== false);
+  return head('الصلاحيات والسجل', 'امنح أي موظف من موظفي نبضي CRM دخولًا للمدخل الإداري، وحدّد الشركات والأقسام والصفحات التي يراها. يدخل الموظف باسمه ورمزه نفسيهما في الـCRM.') + `
+  ${P.err ? `<div class="note">${esc(P.err)}</div>` : ''}
+  <div class="note"><b>قبل منح أول صلاحية:</b> يجب تحديث قواعد أمان قاعدة البيانات مرة واحدة حتى لا يستطيع أي موظف منح نفسه صلاحية. <a href="${RULES_URL}" target="_blank" rel="noopener">فتح صفحة قواعد الأمان في Firebase</a></div>
+  <div class="grid two">
+   <div class="card scroll"><h3>موظفو نبضي CRM <span class="tag ${active.length ? 'ok' : ''}">${active.length} لديهم دخول</span></h3>
+    <table class="stack"><thead><tr><th>الموظف</th><th>القسم</th><th>الدخول</th><th></th></tr></thead><tbody>
+    ${emps.map(e => { const a = P.list[accId(e)], on = a && a.active !== false; return `<tr><td data-l="الموظف"><b>${esc(e.name)}</b></td><td data-l="القسم">${esc(e.department || '—')}</td><td data-l="الدخول">${on ? `<span class="tag ok">مسموح — ${(a.cos || []).length ? (a.cos || []).map(c => esc((COMPANIES.find(x => x[0] === c) || [c, c])[1])).join('، ') : 'بلا شركات'}</span>` : '<span class="tag">لا يوجد</span>'}</td><td><button class="btn g" data-psel="${esc(accId(e))}" style="min-height:34px">${on ? 'تعديل' : 'منح دخول'}</button></td></tr>`; }).join('')}
+    </tbody></table></div>
+   <div class="card" id="pEdit">${sel ? `<h3>صلاحيات: ${esc(sel.name)}</h3>
+    <fieldset class="cbx"><legend>نطاق الشركات (إلزامي)</legend>${COMPANIES.map(c => `<label><input type="checkbox" name="pCo" value="${c[0]}" ${(A.cos || []).includes(c[0]) ? 'checked' : ''}> ${c[1]}</label>`).join('')}</fieldset>
+    <fieldset class="cbx"><legend>الأقسام (اتركها فارغة لكل الأقسام)</legend>${[...new Set(emps.map(e => e.department || 'غير محدد'))].map(d => `<label><input type="checkbox" name="pDep" value="${esc(d)}" ${(A.deps || []).includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('')}</fieldset>
+    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${LV.slice(0, 2).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
+    <p style="color:var(--mute);font-size:12.5px">صفحات المدخل الحالية للعرض فقط؛ مستويا «يعدّل» و«يعتمد» يُفعَّلان مع الأقسام التالية. صفحات الـCRM تتطلب وجود «نبضي» ضمن نطاق الشركات.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="pSave">حفظ الصلاحيات</button>${P.list[accId(sel)] && P.list[accId(sel)].active !== false ? '<button class="btn g" id="pOff" style="color:var(--bad)">إيقاف الدخول</button>' : ''}<button class="btn g" data-psel="">إغلاق</button></div>`
+    : '<h3>تعديل الصلاحيات</h3><div class="empty">اختر موظفًا من القائمة لمنحه دخولًا أو تعديل صلاحياته.</div>'}</div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>سجل النشاط <span class="tag">لا يُعدَّل ولا يُحذف</span></h3>${(P.audit || []).length ? `<ul class="feed">${P.audit.map(x => `<li><div>${esc(x.what)}<small>${esc(x.who || '')} — ${new Date(x.at).toLocaleString('ar-EG-u-nu-latn', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' })}</small></div></li>`).join('')}</ul>` : '<div class="empty">لا يوجد نشاط مسجّل بعد.</div>'}</div>`;
+};
+async function savePerms(off) {
+  const e = S.employees.find(x => accId(x) === P.sel); if (!e) return;
+  const id = accId(e), old = P.list[id] || {};
+  let rec;
+  if (off) rec = { ...old, active: false, updatedAt: Date.now(), updatedBy: ME.name };
+  else {
+    const cos = [...document.querySelectorAll('input[name=pCo]:checked')].map(x => x.value);
+    if (!cos.length) { alertMsg('حدّد شركة واحدة على الأقل في نطاق الموظف'); return; }
+    const deps = [...document.querySelectorAll('input[name=pDep]:checked')].map(x => x.value);
+    const perms = {}; document.querySelectorAll('select[name=pPerm]').forEach(s => { perms[s.dataset.k] = +s.value; });
+    rec = { empId: e.id, name: e.name, email: id + '@' + STAFF_DOMAIN, cos, deps, perms, active: true, updatedAt: Date.now(), updatedBy: ME.name };
+  }
+  try {
+    await setDoc(doc(col('adm_access'), id), rec);
+    P.list[id] = rec;
+    await audit(off ? `إيقاف دخول ${e.name} إلى المدخل الإداري` : `تحديث صلاحيات ${e.name}: الشركات (${rec.cos.map(c => (COMPANIES.find(x => x[0] === c) || [c, c])[1]).join('، ')})${rec.deps.length ? '، الأقسام (' + rec.deps.join('، ') + ')' : ''}، الصفحات (${PERM_PAGES.filter(p => rec.perms[p[0]]).map(p => p[1]).join('، ') || 'لا شيء'})`);
+    P.audit = null; P.list = null; await loadPerms(); alertMsg(off ? 'أُوقف الدخول' : 'حُفظت الصلاحيات', true);
+  } catch (err) { alertMsg('تعذّر الحفظ: ' + (err?.code || err?.message || '')); }
+}
+
 function head(t, p) { return `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div></div>`; }
 function bar(label, n, mx) { return `<div class="bar"><span>${esc(label)}</span><div class="track"><i style="width:${mx ? n / mx * 100 : 0}%"></i></div><span class="num">${fmt(n)}</span></div>`; }
 
 // ---------------- العرض ----------------
 function render() {
-  const k = V[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
-  $('nav').innerHTML = PAGES.map(p => p[0] === 'g' ? `<div class="grp">${p[1]}</div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
+  let k = V[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
+  if (lv(k) < 1) { const f = PAGES.find(p => p[0] !== 'g' && lv(p[0]) > 0); k = f ? f[0] : ''; }
+  const NV = []; PAGES.forEach((p, i) => { if (p[0] === 'g') { let j = i + 1, any = false; while (j < PAGES.length && PAGES[j][0] !== 'g') { if (lv(PAGES[j][0]) > 0) any = true; j++; } if (any) NV.push(p); } else if (lv(p[0]) > 0) NV.push(p); });
+  if (!k) { $('nav').innerHTML = ''; $('view').innerHTML = '<div class="card empty">لم تُمنح أي صفحة لهذا الحساب بعد. يرجى التواصل مع المدير العام.</div>'; return; }
+  $('nav').innerHTML = NV.map(p => p[0] === 'g' ? `<div class="grp">${p[1]}</div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
   $('crPg').textContent = (PAGES.find(p => p[0] === k) || [])[1] || '';
   $('view').innerHTML = V[k]();
   $('side').classList.remove('open');
@@ -188,28 +270,62 @@ document.addEventListener('click', ev => {
   if (b.dataset.dep !== undefined) { S.dep = b.dataset.dep; render(); return; }
   if (b.dataset.save) { const v = String(document.querySelector(`[data-link="${b.dataset.save}"]`).value || '').trim(); if (!/^https:\/\//.test(v)) { alertMsg('يرجى لصق رابط يبدأ بـ https://'); return; } LINKS[b.dataset.save] = v; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
   if (b.dataset.unlink) { delete LINKS[b.dataset.unlink]; try { localStorage.setItem(LINKS_KEY, JSON.stringify(LINKS)); } catch (e) {} render(); return; }
-  if (b.id === 'refBtn') { loadAll(); return; }
+  if (b.dataset.psel !== undefined) { P.sel = b.dataset.psel; render(); if (P.sel) $('pEdit').scrollIntoView({ behavior: 'smooth' }); return; }
+  if (b.id === 'pSave') { savePerms(false); return; }
+  if (b.id === 'pOff') { savePerms(true); return; }
+  if (b.id === 'refBtn') { loadAll(); if (ME.mgr) { P.list = null; P.audit = null; } return; }
   if (b.id === 'menuBtn') { $('side').classList.toggle('open'); return; }
   if (b.id === 'outBtn') { signOut(auth).finally(() => location.reload()); return; }
 });
-function alertMsg(m) { const s = $('sync'); s.innerHTML = `<span class="tag bad">${esc(m)}</span>`; setTimeout(setSync, 3500); }
+function alertMsg(m, ok) { const s = $('sync'); s.innerHTML = `<span class="tag ${ok ? 'ok' : 'bad'}">${esc(m)}</span>`; setTimeout(setSync, 3500); }
 window.addEventListener('hashchange', render);
 
 // ---------------- الدخول ----------------
+let loginEmps = [];
+async function loadLoginNames() {
+  try {
+    const snap = await getDocs(col('employees')); loginEmps = [];
+    snap.forEach(d => { const e = { ...d.data(), id: d.data().id || d.id }; if (!e.deletedAt && e.name && e.accessLevel !== 'gm') loginEmps.push(e); });
+    loginEmps.sort((x, y) => String(x.name).localeCompare(String(y.name), 'ar'));
+    $('lEmp').innerHTML = '<option value="">— اختر اسمك —</option>' + loginEmps.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('');
+  } catch (e) { $('lEmp').innerHTML = '<option value="">تعذّر تحميل الأسماء</option>'; }
+}
 $('gBtn').onclick = async () => {
   $('lMsg').textContent = '';
   try { await signInWithPopup(auth, new GoogleAuthProvider()); }
   catch (e) { $('lMsg').textContent = 'تعذّر الدخول بحساب Google: ' + (e.code || e.message); }
 };
+$('sForm').onsubmit = async ev => {
+  ev.preventDefault();
+  const emp = loginEmps.find(e => e.id === $('lEmp').value);
+  const pin = $('lPin').value.trim().replace(/^nb-/i, '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  if (!emp) { $('lMsg').textContent = 'يرجى اختيار الاسم أولًا'; return; }
+  if (!/^\d{4,12}$/.test(pin)) { $('lMsg').textContent = 'رمز الدخول أرقام فقط'; return; }
+  $('sBtn').disabled = true; $('lMsg').textContent = '';
+  try { await signInWithEmailAndPassword(auth, accId(emp) + '@' + STAFF_DOMAIN, 'nb-' + pin); $('lPin').value = ''; }
+  catch (e) { $('lMsg').textContent = e?.code === 'auth/too-many-requests' ? 'محاولات كثيرة غير صحيحة، يرجى المحاولة بعد قليل' : 'الاسم أو رمز الدخول غير صحيح'; }
+  $('sBtn').disabled = false;
+};
+function showLogin(msg) { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); if (msg) $('lMsg').textContent = msg; }
+async function denied(msg) { try { await signOut(auth); } catch (e) {} showLogin(msg); }
+function enter(name, role) {
+  ME.name = name; $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  $('meName').textContent = name; $('meRole').textContent = role; $('meAv').textContent = String(name || 'م').trim().slice(0, 1);
+  render(); loadAll();
+}
 onAuthStateChanged(auth, async user => {
-  if (!user) { $('login').classList.remove('hidden'); $('app').classList.add('hidden'); return; }
-  if (String(user.email || '').toLowerCase() !== MANAGER_EMAIL) {
-    await signOut(auth);
-    $('lMsg').textContent = 'هذا الحساب غير مصرّح له بدخول المدخل الإداري.';
+  if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
+  if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
+  const email = String(user.email || '').toLowerCase();
+  if (email === MANAGER_EMAIL) { ME.mgr = true; ME.acc = null; ME.emp = null; enter(user.displayName || 'المدير العام', 'المدير العام'); return; }
+  if (email.endsWith('@' + STAFF_DOMAIN)) {
+    const id = email.split('@')[0];
+    let acc = null; try { const s = await getDoc(doc(col('adm_access'), id)); acc = s.exists() ? s.data() : null; } catch (e) { acc = null; }
+    if (!acc || acc.active === false || !(acc.cos || []).length) { await denied('ليس لديك صلاحية دخول المدخل الإداري. يرجى التواصل مع المدير العام.'); return; }
+    ME.mgr = false; ME.acc = acc; ME.emp = { id: acc.empId, name: acc.name };
+    enter(acc.name || 'موظف', 'صلاحية ممنوحة');
+    audit(`دخول ${acc.name || ''} إلى المدخل الإداري`);
     return;
   }
-  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
-  $('meName').textContent = user.displayName || 'المدير العام';
-  $('meAv').textContent = String(user.displayName || 'م').trim().slice(0, 1);
-  render(); loadAll();
+  await denied('هذا الحساب غير مصرّح له بدخول المدخل الإداري.');
 });
