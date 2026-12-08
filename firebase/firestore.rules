@@ -5,6 +5,11 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function staff() { return signedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous'; }
     function isMgrAcct() { return signedIn() && request.auth.token.email == 'yousri.shams@gmail.com'; }
+    function accOf() { return request.auth.token.email.split('@')[0]; }
+    function admDoc(ws) { return /databases/$(database)/documents/artifacts/$(ws)/public/data/adm_access/$(accOf()); }
+    function admOk(ws) { return staff() && exists(admDoc(ws)) && get(admDoc(ws)).data.active == true; }
+    function admLevel(ws, k) { return admOk(ws) ? get(admDoc(ws)).data.perms.get(k, 0) : 0; }
+    function admSal(ws) { return admOk(ws) && get(admDoc(ws)).data.get('sal', false) == true; }
 
     match /artifacts/{workspaceId}/public/data/employees/{id} {
       allow read: if signedIn();
@@ -26,6 +31,23 @@ service cloud.firestore {
     match /artifacts/{workspaceId}/public/data/adm_audit/{id} {
       allow read: if isMgrAcct();
       allow create: if staff();
+    }
+
+    // المدخل الإداري: طلبات الموظفين — يقدّم كل موظف طلبه، ويراه هو ومن لديه صلاحية مركز الموافقات، ولا يعتمده إلا المدير أو من لديه صلاحية «يعتمد»
+    match /artifacts/{workspaceId}/public/data/adm_requests/{id} {
+      allow create: if staff() && (request.resource.data.acc == accOf() || (isMgrAcct() && request.resource.data.acc == 'manager')) && request.resource.data.status == 'pending';
+      allow read: if isMgrAcct() || (staff() && resource.data.acc == accOf()) || admLevel(workspaceId, 'approvals') >= 1;
+      allow update: if isMgrAcct() || admLevel(workspaceId, 'approvals') >= 3;
+    }
+
+    // المدخل الإداري: ملفات الموظفين ومسيرات الرواتب — للمدير ومن منحه صلاحية رؤية الرواتب فقط
+    match /artifacts/{workspaceId}/public/data/adm_hr/{id} {
+      allow read: if isMgrAcct() || (admSal(workspaceId) && admLevel(workspaceId, 'hr') >= 1);
+      allow write: if isMgrAcct() || (admSal(workspaceId) && admLevel(workspaceId, 'hr') >= 2);
+    }
+    match /artifacts/{workspaceId}/public/data/adm_payroll/{id} {
+      allow read: if isMgrAcct() || (admSal(workspaceId) && admLevel(workspaceId, 'payroll') >= 1);
+      allow write: if isMgrAcct() || (admSal(workspaceId) && admLevel(workspaceId, 'payroll') >= 2);
     }
 
     match /artifacts/{workspaceId}/public/data/{coll}/{rest=**} {
