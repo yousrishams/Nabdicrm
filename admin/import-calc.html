@@ -21,10 +21,14 @@ tr.h td{background:#f0f4f8;font-weight:700}tr.t td{font-weight:700;background:#f
 .note{font-size:12px;color:#5b6b7b;line-height:1.8}
 .sc{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.sc button{border:1px solid #12355b;background:#fff;color:#12355b;border-radius:8px;padding:6px 12px;cursor:pointer;font-family:inherit}
 .sc button.on{background:#12355b;color:#fff}
-@media print{.wrap{display:block}.sc{display:none}}
+#scb{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:10px 16px;background:#fff;border-bottom:1px solid #dde3ea}
+#scb .tab{border:1px solid #12355b;background:#fff;color:#12355b;border-radius:8px;padding:6px 12px;cursor:pointer;font-family:inherit;font-size:13px}
+#scb .tab.on{background:#12355b;color:#fff}#scb .act{border:1px dashed #12355b;background:#f4f8ff;color:#12355b;border-radius:8px;padding:6px 10px;cursor:pointer;font-family:inherit;font-size:12px}
+#scb .act.del{border-color:#b3261e;color:#b3261e;background:#fff}#scb input.nm{padding:6px;border:1px solid #b9c4d0;border-radius:6px;font-family:inherit;width:170px}
+@media print{#scb{display:none}.wrap{display:block}.sc{display:none}}
 </style></head><body>
 <header><h1>حاسبة قرار الاستيراد المباشر — شركة الاستيراد</h1><p>مبنية على «دراسة تكلفة الاستيراد المباشر»: غيّر الافتراضات على اليمين وتتحدّث النتائج فورًا. الخانات الصفراء هي مفاتيح القرار. كل المبالغ باليورو ما لم يُذكر غير ذلك.</p></header>
-<div class="wrap"><div id="side"></div><div id="main"></div></div>
+<div id="scb"></div><div class="wrap"><div id="side"></div><div id="main"></div></div>
 <script>
 const DEF={P:10,mmPrice:100000,mmMargin:30,eurUsd:1.08,usdSar:3.75,wpp:339.7595556,pw:25,pv:1.44,vk:167,cap:10,
 seaFr:2500,nlIn:350,ksaIn:1250,airKg:6,insR:0.5,insB:110,cust:5,vat:15,svc:0.15,svcMin:15,svcMax:500,
@@ -64,12 +68,26 @@ const GROUPS=[
 ['التأمين والجمارك',[['insR','نسبة التأمين %'],['cust','الجمارك %'],['vat','ضريبة القيمة المضافة %']]],
 ['رسوم أخرى',[['expClr','تخليص تصدير هولندا €'],['portSea','رسوم ميناء السعودية لكل كونتينر €'],['broker','أتعاب المخلّص €'],['whRate','إيجار المستودع ريال/م²/شهر'],['whMonths','مدة التخزين شهر']]],
 ['تكاليف إضافية (افتراضات مني، عدّلها)',[['setupCont','عدد الكونتينرات لتوزيع تأسيس الشركة'],['regCost','تسجيل المنتجات في الغذاء والدواء لكل شحنة €'],['over','رواتب ومصاريف تشغيل لكل شحنة €'],['fin','تكلفة تمويل سنوية %'],['days','أيام من الدفع حتى التحصيل'],['comm','عمولتي كوسيط %']]]];
-const A=Object.assign({},DEF);
+let SC;try{SC=JSON.parse(localStorage.getItem('imp_sc_v1')||'null')}catch(e){SC=null}
+if(!SC||!SC.list||!SC.list.length)SC={n:1,cur:0,list:[{name:'سيناريو 1',A:Object.assign({},DEF)}]};
+SC.list.forEach(x=>x.A=Object.assign({},DEF,x.A));if(SC.cur>=SC.list.length)SC.cur=0;
+let A=SC.list[SC.cur].A,delArm=false;
+const saveSC=()=>{try{localStorage.setItem('imp_sc_v1',JSON.stringify(SC))}catch(e){}};
 const side=document.getElementById('side');
 GROUPS.forEach(g=>{const d=document.createElement('div');d.className='card';d.innerHTML='<h2>'+g[0]+'</h2>'+g[1].map(f=>'<label class="in'+(f[2]?' key':'')+'"><span>'+f[1]+'</span><input type="number" step="any" data-k="'+f[0]+'" value="'+A[f[0]]+'"></label>').join('');side.appendChild(d)});
 side.insertAdjacentHTML('beforeend','<div class="card"><button id="rs" style="width:100%;padding:8px;font-family:inherit;cursor:pointer">رجوع لافتراضات الدراسة</button></div>');
-side.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){A[k]=parseFloat(e.target.value)||0;render()}});
-document.getElementById('rs').onclick=()=>{Object.assign(A,DEF);side.querySelectorAll('input').forEach(i=>i.value=A[i.dataset.k]);render()};
+side.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){A[k]=parseFloat(e.target.value)||0;saveSC();render()}});
+const syncIn=()=>side.querySelectorAll('input').forEach(i=>i.value=A[i.dataset.k]);
+document.getElementById('rs').onclick=()=>{Object.assign(A,DEF);saveSC();syncIn();render()};
+function bar(){const b=document.getElementById('scb');
+ b.innerHTML=SC.list.map((x,i)=>'<button class="tab'+(i===SC.cur?' on':'')+'" data-i="'+i+'">'+x.name.replace(/</g,'&lt;')+'</button>').join('')+
+ '<input class="nm" id="nm" value="'+SC.list[SC.cur].name.replace(/"/g,'&quot;')+'" title="اسم السيناريو"><button class="act" id="a_new">+ سيناريو جديد (افتراضات الدراسة)</button><button class="act" id="a_dup">نسخ الحالي</button><button class="act del" id="a_del">'+(delArm?'اضغط تاني للتأكيد':'حذف')+'</button>';
+ b.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{SC.cur=+t.dataset.i;A=SC.list[SC.cur].A;delArm=false;saveSC();syncIn();bar();render()});
+ document.getElementById('nm').oninput=e=>{SC.list[SC.cur].name=e.target.value||'بدون اسم';saveSC();b.querySelectorAll('.tab')[SC.cur].textContent=SC.list[SC.cur].name;render()};
+ document.getElementById('a_new').onclick=()=>{SC.n++;SC.list.push({name:'سيناريو '+SC.n,A:Object.assign({},DEF)});SC.cur=SC.list.length-1;A=SC.list[SC.cur].A;saveSC();syncIn();bar();render()};
+ document.getElementById('a_dup').onclick=()=>{SC.n++;SC.list.push({name:SC.list[SC.cur].name+' (نسخة)',A:Object.assign({},A)});SC.cur=SC.list.length-1;A=SC.list[SC.cur].A;saveSC();syncIn();bar();render()};
+ document.getElementById('a_del').onclick=()=>{if(SC.list.length<2){return}if(!delArm){delArm=true;bar();return}SC.list.splice(SC.cur,1);SC.cur=0;A=SC.list[0].A;delArm=false;saveSC();syncIn();bar();render()};}
+bar();
 const f0=x=>Math.round(x).toLocaleString('en-US'),f1=x=>(Math.round(x*10)/10).toLocaleString('en-US'),pc=x=>(x*100).toFixed(1)+'%';
 const cls=x=>x>=0?'pos':'neg';
 const NAMES={ds:'مباشر بحري',da:'مباشر جوي',ms:'عبر الوسيط بحري',ma:'عبر الوسيط جوي'};
@@ -111,7 +129,12 @@ function render(){
  const comm=R.ds.ex*A.comm/100;
  const cm='<div class="card"><h2>لو اشتغلت وسيطًا بعمولة بدل ما تشتري وتبيع</h2><p class="note">عمولة '+A.comm+'% على التكلفة بدون ضريبة (مباشر بحري) = <b>'+f0(comm)+' €</b> للشحنة بدون أي تمويل أو مخزون. مقابل ربح التاجر '+f0(dsP)+' € بمخاطرة ورأس مال '+f0(R.ds.cash)+' €. المقارنة المهمة: العمولة بدون رأس مال، والتجارة بعائد '+pc(R.ds.roi)+' على السيولة.</p></div>';
  const nt='<div class="card"><h2>تنبيهات من الدراسة</h2><p class="note">سعر المصنع الحقيقي غير معروف (محسوب من هامش افتراضي للوسيط). الجوي محسوب بالوزن. تسجيل الغذاء والدواء وخطابات التفويض من العلامات غير مسعّرة هنا (خانة التسجيل). الوضع الأمني الإقليمي قد يرفع الشحن والتأمين. الضريبة تُسترد لكن تحتاج تمويلًا. سعر البيع كنسبة من التجزئة الأوروبية افتراض عندي مبدئي (55%) ويجب مراجعته بأسعار السوق السعودي.</p></div>';
- document.getElementById('main').innerHTML=rec+kp+t+s1+s2+pl+cm+nt;
+ let cmp='';if(SC.list.length>1){cmp='<div class="card"><h2>مقارنة كل السيناريوهات (مباشر بحري ما لم يُذكر)</h2><table><tr><th>السيناريو</th><th>سعر البيع %</th><th>هامش الوسيط %</th><th>بالتات</th><th>التكلفة الفعلية</th><th>الربح</th><th>الهامش</th><th>السيولة</th><th>التعادل %</th><th>التوفير مقابل الوسيط</th><th>الأفضل</th></tr>';
+ const rs=SC.list.map(x=>{const d=calc(x.A,'d','s'),m=calc(x.A,'m','s');const all={ds:d,da:calc(x.A,'d','a'),ms:m,ma:calc(x.A,'m','a')};const bk=Object.keys(all).reduce((a,b)=>all[a].profit>all[b].profit?a:b);return {x,d,sv:m.total-d.total,bk}});
+ const mx=Math.max(...rs.map(r=>r.d.profit));
+ rs.forEach((r,i)=>{cmp+='<tr'+(r.d.profit===mx?' class="t"':'')+'><td>'+r.x.name.replace(/</g,'&lt;')+(i===SC.cur?' ◀':'')+'</td><td class="n">'+r.x.A.salePct+'</td><td class="n">'+r.x.A.mmMargin+'</td><td class="n">'+r.x.A.P+'</td><td class="n">'+f0(r.d.total)+'</td><td class="n '+cls(r.d.profit)+'">'+f0(r.d.profit)+'</td><td class="n">'+pc(r.d.margin)+'</td><td class="n">'+f0(r.d.cash)+'</td><td class="n">'+r.d.be.toFixed(1)+'</td><td class="n">'+f0(r.sv)+'</td><td>'+NAMES[r.bk]+'</td></tr>'});
+ cmp+='</table><p class="note">السيناريو الأعلى ربحًا مظلل. السيناريوهات محفوظة في المتصفح على هذا الجهاز.</p></div>'}
+ document.getElementById('main').innerHTML=rec+cmp+kp+t+s1+s2+pl+cm+nt;
 }
 render();
 </script></body></html>
