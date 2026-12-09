@@ -1,0 +1,117 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>حاسبة قرار الاستيراد المباشر</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:"Segoe UI",Tahoma,Arial,sans-serif;background:#f4f6f9;color:#1c2733;direction:rtl}
+header{background:#12355b;color:#fff;padding:18px 24px}header h1{margin:0;font-size:20px}header p{margin:4px 0 0;font-size:13px;opacity:.85}
+.wrap{display:grid;grid-template-columns:340px 1fr;gap:16px;padding:16px;max-width:1400px;margin:auto}
+@media(max-width:900px){.wrap{grid-template-columns:1fr}}
+.card{background:#fff;border:1px solid #dde3ea;border-radius:10px;padding:14px;margin-bottom:14px}
+.card h2{font-size:15px;margin:0 0 10px;color:#12355b;border-bottom:2px solid #e6ebf1;padding-bottom:6px}
+.in{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0;font-size:13px}
+.in input{width:96px;padding:5px;border:1px solid #b9c4d0;border-radius:6px;text-align:left;direction:ltr;background:#eef5ff}
+.in.key input{background:#fff6cc;border-color:#d9b600}
+.rec{background:#e8f6ec;border:1px solid #8cc9a0;border-radius:10px;padding:14px;margin-bottom:14px;line-height:1.9;font-size:14px}
+.rec b{color:#0b6b2d}.rec.bad{background:#fdeeee;border-color:#e0a0a0}.rec.bad b{color:#a11}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:7px 8px;border-bottom:1px solid #e6ebf1;text-align:right}
+th{background:#12355b;color:#fff;font-weight:600}td.n{direction:ltr;text-align:left;font-variant-numeric:tabular-nums}
+tr.h td{background:#f0f4f8;font-weight:700}tr.t td{font-weight:700;background:#fafcff}
+.pos{color:#0b7a33}.neg{color:#b3261e}.best{outline:2px solid #1a8f45;outline-offset:-2px}
+.kp{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:14px}
+.k{background:#fff;border:1px solid #dde3ea;border-radius:10px;padding:10px 12px}.k small{color:#5b6b7b;display:block;font-size:12px}.k b{font-size:19px;direction:ltr;display:inline-block}
+.note{font-size:12px;color:#5b6b7b;line-height:1.8}
+.sc{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}.sc button{border:1px solid #12355b;background:#fff;color:#12355b;border-radius:8px;padding:6px 12px;cursor:pointer;font-family:inherit}
+.sc button.on{background:#12355b;color:#fff}
+@media print{.wrap{display:block}.sc{display:none}}
+</style></head><body>
+<header><h1>حاسبة قرار الاستيراد المباشر — شركة الاستيراد</h1><p>مبنية على «دراسة تكلفة الاستيراد المباشر»: غيّر الافتراضات على اليمين وتتحدّث النتائج فورًا. الخانات الصفراء هي مفاتيح القرار. كل المبالغ باليورو ما لم يُذكر غير ذلك.</p></header>
+<div class="wrap"><div id="side"></div><div id="main"></div></div>
+<script>
+const DEF={P:10,mmPrice:100000,mmMargin:30,eurUsd:1.08,usdSar:3.75,wpp:339.7595556,pw:25,pv:1.44,vk:167,cap:10,
+seaFr:2500,nlIn:350,ksaIn:1250,airKg:6,insR:0.5,insB:110,cust:5,vat:15,svc:0.15,svcMin:15,svcMax:500,
+expClr:96.5,portSea:303.35,airKg2:0.116,broker:48.89,whArea:15,whRate:12.5,whMonths:2,cont:1,adv:20,
+salePct:55,retail:27960.3,units:1980.22,setupTotal:1951.9,setupCont:5,regCost:0,over:0,fin:8,days:120,comm:15};
+function calc(a,src,mode){
+ const eurSar=a.eurUsd*a.usdSar;
+ const mmGoods=a.mmPrice*a.P/a.cap, fact=mmGoods/(1+a.mmMargin/100);
+ const G=src==='d'?fact:mmGoods;
+ const pal=Math.ceil(Math.round(a.P*1e6)/1e6), net=a.wpp*a.P, gross=net+pal*a.pw, vol=pal*a.pv*a.vk, chg=Math.max(gross,vol);
+ const nc=Math.ceil(Math.round(pal/a.cap*1e6)/1e6);
+ const nl=mode==='s'?nc*a.nlIn:a.nlIn;
+ const fr=mode==='s'?nc*a.seaFr/a.eurUsd:chg*a.airKg/a.eurUsd;
+ const ins=a.insR/100*a.insB/100*(G+nl+fr);
+ const cif=G+nl+fr+ins, cu=a.cust/100*cif;
+ const svc=Math.min(Math.max(a.svc/100*cif*eurSar,a.svcMin),a.svcMax)/eurSar;
+ const ksa=nc*a.ksaIn/eurSar;
+ const gu=G*a.eurUsd, coc=(gu<=60000?300:gu<=200000?0.005*gu:1000+0.004*(gu-200000))/a.eurUsd;
+ const wh=a.whArea*a.whRate*a.whMonths/eurSar;
+ const port=mode==='s'?nc*a.portSea:chg*a.airKg2;
+ const other=port+a.expClr+a.broker+wh+coc+0.01*G;
+ const ex=cif+cu+svc+ksa+other, vat=a.vat/100*(cif+cu);
+ const setup=a.setupTotal/a.setupCont;
+ const rev=a.retail*a.P*a.salePct/100;
+ const fin=(ex+vat)*(a.fin/100)*(a.days/365);
+ const total=ex+setup+a.regCost+a.over+fin;
+ const profit=rev-total;
+ return {G,fact,nc,pal,chg,fr,nl,ins,cif,cu,svc,ksa,other,ex,vat,cash:ex+vat,setup,rev,fin,total,profit,
+  margin:rev?profit/rev:0,roi:(ex+vat)?profit/(ex+vat):0,mult:ex/G,units:a.units*a.P,
+  unit:total/(a.units*a.P),be:a.retail*a.P?total/(a.retail*a.P)*100:0};
+}
+
+const GROUPS=[
+['مفاتيح القرار',[['salePct','سعر بيعنا للصيدليات/الموزعين % من سعر تجزئة أوروبا',1],['mmMargin','هامش الوسيط داخل سعره % (سعر المصنع مجهول)',1],['mmPrice','سعر الوسيط للكونتينر بدون شحن €',1],['P','عدد البالتات في الشحنة',1]]],
+['العملات',[['eurUsd','اليورو بالدولار'],['usdSar','الدولار بالريال']]],
+['الشحن',[['seaFr','شحن بحري لكونتينر 20 قدم $'],['airKg','شحن جوي للكيلو $'],['nlIn','نقل داخلي هولندا €'],['ksaIn','نقل داخلي السعودية ريال']]],
+['التأمين والجمارك',[['insR','نسبة التأمين %'],['cust','الجمارك %'],['vat','ضريبة القيمة المضافة %']]],
+['رسوم أخرى',[['expClr','تخليص تصدير هولندا €'],['portSea','رسوم ميناء السعودية لكل كونتينر €'],['broker','أتعاب المخلّص €'],['whRate','إيجار المستودع ريال/م²/شهر'],['whMonths','مدة التخزين شهر']]],
+['تكاليف إضافية (افتراضات مني، عدّلها)',[['setupCont','عدد الكونتينرات لتوزيع تأسيس الشركة'],['regCost','تسجيل المنتجات في الغذاء والدواء لكل شحنة €'],['over','رواتب ومصاريف تشغيل لكل شحنة €'],['fin','تكلفة تمويل سنوية %'],['days','أيام من الدفع حتى التحصيل'],['comm','عمولتي كوسيط %']]]];
+const A=Object.assign({},DEF);
+const side=document.getElementById('side');
+GROUPS.forEach(g=>{const d=document.createElement('div');d.className='card';d.innerHTML='<h2>'+g[0]+'</h2>'+g[1].map(f=>'<label class="in'+(f[2]?' key':'')+'"><span>'+f[1]+'</span><input type="number" step="any" data-k="'+f[0]+'" value="'+A[f[0]]+'"></label>').join('');side.appendChild(d)});
+side.insertAdjacentHTML('beforeend','<div class="card"><button id="rs" style="width:100%;padding:8px;font-family:inherit;cursor:pointer">رجوع لافتراضات الدراسة</button></div>');
+side.addEventListener('input',e=>{const k=e.target.dataset.k;if(k){A[k]=parseFloat(e.target.value)||0;render()}});
+document.getElementById('rs').onclick=()=>{Object.assign(A,DEF);side.querySelectorAll('input').forEach(i=>i.value=A[i.dataset.k]);render()};
+const f0=x=>Math.round(x).toLocaleString('en-US'),f1=x=>(Math.round(x*10)/10).toLocaleString('en-US'),pc=x=>(x*100).toFixed(1)+'%';
+const cls=x=>x>=0?'pos':'neg';
+const NAMES={ds:'مباشر بحري',da:'مباشر جوي',ms:'عبر الوسيط بحري',ma:'عبر الوسيط جوي'};
+function render(){
+ const R={ds:calc(A,'d','s'),da:calc(A,'d','a'),ms:calc(A,'m','s'),ma:calc(A,'m','a')};
+ const keys=Object.keys(R),best=keys.reduce((a,b)=>R[a].profit>R[b].profit?a:b);
+ const sav=R.ms.total-R.ds.total, savAir=R.ma.total-R.da.total;
+ const dsP=R.ds.profit;
+ // sale% break-even
+ const be=R.ds.be;
+ // recommendation text
+ let rec='<div class="rec'+(dsP<0?' bad':'')+'">';
+ rec+='<b>الخلاصة:</b> أفضل سيناريو ربحًا: <b>'+NAMES[best]+'</b> بربح '+f0(R[best].profit)+' € للشحنة (هامش '+pc(R[best].margin)+').<br>';
+ rec+='الاستيراد المباشر بحرًا يوفّر <b>'+f0(sav)+' €</b> عن الشراء من الوسيط ('+pc(sav/R.ms.total)+' من تكلفته)، وجوًا يوفّر '+f0(savAir)+' €.<br>';
+ rec+='الشحن الجوي بدل البحري يرفع التكلفة <b>'+f0(R.da.total-R.ds.total)+' €</b> ('+pc((R.da.total-R.ds.total)/R.ds.total)+') — يستحق فقط لو البيع أسرع وعائده يغطي الفرق.<br>';
+ rec+='نقطة التعادل للمباشر بحري: لازم نبيع بسعر لا يقل عن <b>'+be.toFixed(1)+'%</b> من سعر تجزئة أوروبا. هامش الأمان عن افتراضك ('+A.salePct+'%): '+(A.salePct-be).toFixed(1)+' نقطة.<br>';
+ rec+='السيولة المطلوبة للشحنة (مباشر بحري) شاملة الضريبة: <b>'+f0(R.ds.cash)+' €</b> منها ضريبة '+f0(R.ds.vat)+' € تُسترد لكن لازم تتمول.</div>';
+ const rows=[['قيمة البضاعة','G'],['نقل هولندا','nl'],['الشحن الرئيسي','fr'],['التأمين','ins'],['قيمة CIF','cif',1],['الجمارك','cu'],['رسوم خدمات الجمارك','svc'],['نقل داخلي السعودية','ksa'],['ميناء/مطار/تخليص/مستودع/CoC/احتياطي','other'],['الإجمالي بدون ضريبة','ex',1],['ضريبة القيمة المضافة (تُسترد)','vat'],['السيولة الكلية شاملة الضريبة','cash',1],['حصة تأسيس الشركة','setup'],['تسجيل + تشغيل','_ro'],['تكلفة التمويل','fin'],['إجمالي التكلفة الفعلية','total',1],['إيراد البيع المتوقع','rev'],['صافي الربح للشحنة','profit',1],['هامش الربح','margin',2],['العائد على السيولة المدفوعة','roi',2],['التكلفة للوحدة الواحدة','unit',3],['مضاعف التكلفة (÷ البضاعة)','mult',4]];
+ let t='<div class="card"><h2>مقارنة السيناريوهات الأربعة (للشحنة الواحدة)</h2><table><tr><th>البند</th>'+keys.map(k=>'<th class="'+(k===best?'best':'')+'">'+NAMES[k]+'</th>').join('')+'</tr>';
+ rows.forEach(r=>{const tr=r[2]===1?'t':'';t+='<tr class="'+tr+'"><td>'+r[0]+'</td>'+keys.map(k=>{const o=R[k];let v=r[1]==='_ro'?o.regCostV:o[r[1]];if(r[1]==='_ro')v=A.regCost+A.over;let s;
+  if(r[2]===2)s=pc(v);else if(r[2]===3)s=v.toFixed(2)+' €';else if(r[2]===4)s=v.toFixed(3)+'×';else s=f0(v);
+  const c=(r[1]==='profit'||r[1]==='margin'||r[1]==='roi')?cls(v):'';return '<td class="n '+c+'">'+s+'</td>'}).join('')+'</tr>'});
+ t+='</table></div>';
+ // KPI
+ const kp='<div class="kp"><div class="k"><small>ربح الشحنة (مباشر بحري)</small><b class="'+cls(dsP)+'">'+f0(dsP)+' €</b></div><div class="k"><small>توفير مقابل الوسيط</small><b>'+f0(sav)+' €</b></div><div class="k"><small>نقطة التعادل (% من تجزئة أوروبا)</small><b>'+be.toFixed(1)+'%</b></div><div class="k"><small>السيولة المطلوبة</small><b>'+f0(R.ds.cash)+' €</b></div><div class="k"><small>التكلفة للوحدة</small><b>'+R.ds.unit.toFixed(2)+' €</b></div></div>';
+ // sensitivity: sale% x scenario profit
+ let s1='<div class="card"><h2>حساسية الربح لسعر البيع (ربح الشحنة €)</h2><table><tr><th>سعر البيع % من تجزئة أوروبا</th>'+keys.map(k=>'<th>'+NAMES[k]+'</th>').join('')+'</tr>';
+ [35,40,45,50,55,60,65,70].forEach(p=>{const B=Object.assign({},A,{salePct:p});s1+='<tr><td>'+p+'%</td>'+[['d','s'],['d','a'],['m','s'],['m','a']].map(x=>{const v=calc(B,x[0],x[1]).profit;return '<td class="n '+cls(v)+'">'+f0(v)+'</td>'}).join('')+'</tr>'});
+ s1+='</table></div>';
+ // sensitivity: middleman margin -> factory price & saving
+ let s2='<div class="card"><h2>لو هامش الوسيط الحقيقي مختلف؟ (سعر المصنع مجهول)</h2><table><tr><th>هامش الوسيط</th><th>سعر المصنع للكونتينر</th><th>التوفير (بحري) مقابل الوسيط</th><th>ربح مباشر بحري</th></tr>';
+ [10,15,20,25,30,40,50].forEach(m=>{const B=Object.assign({},A,{mmMargin:m});const d=calc(B,'d','s'),mm=calc(B,'m','s');s2+='<tr><td>'+m+'%</td><td class="n">'+f0(d.fact*A.cap/A.P)+'</td><td class="n">'+f0(mm.total-d.total)+'</td><td class="n '+cls(d.profit)+'">'+f0(d.profit)+'</td></tr>'});
+ s2+='</table><p class="note">لو المصنع نفسه أغلى مما تفترض، التوفير بيقل. اطلب عرض سعر رسمي من المصنع قبل أي دفعة.</p></div>';
+ // cash plan
+ let pl='<div class="card"><h2>خطة عدة كونتينرات</h2><table><tr><th>عدد الكونتينرات</th><th>السيولة (بحري مباشر)</th><th>منها ضريبة تُسترد</th><th>إجمالي الربح المتوقع</th><th>تغطية تأسيس الشركة</th></tr>';
+ [1,2,3,5,8,10].forEach(n=>{const r=R.ds;const setupAll=A.setupTotal;pl+='<tr><td>'+n+'</td><td class="n">'+f0(r.cash*n)+'</td><td class="n">'+f0(r.vat*n)+'</td><td class="n '+cls(r.profit*n)+'">'+f0((r.profit+r.setup)*n-setupAll)+'</td><td class="n">'+(n>=A.setupCont?'كاملة':f0(r.setup*n)+' €')+'</td></tr>'});
+ pl+='</table><p class="note">الربح في هذا الجدول يحسب التأسيس مرة واحدة فقط. الدفعة المقدمة '+A.adv+'% عند الطلب والباقي عند جاهزية البضاعة.</p></div>';
+ // commission
+ const comm=R.ds.ex*A.comm/100;
+ const cm='<div class="card"><h2>لو اشتغلت وسيطًا بعمولة بدل ما تشتري وتبيع</h2><p class="note">عمولة '+A.comm+'% على التكلفة بدون ضريبة (مباشر بحري) = <b>'+f0(comm)+' €</b> للشحنة بدون أي تمويل أو مخزون. مقابل ربح التاجر '+f0(dsP)+' € بمخاطرة ورأس مال '+f0(R.ds.cash)+' €. المقارنة المهمة: العمولة بدون رأس مال، والتجارة بعائد '+pc(R.ds.roi)+' على السيولة.</p></div>';
+ const nt='<div class="card"><h2>تنبيهات من الدراسة</h2><p class="note">سعر المصنع الحقيقي غير معروف (محسوب من هامش افتراضي للوسيط). الجوي محسوب بالوزن. تسجيل الغذاء والدواء وخطابات التفويض من العلامات غير مسعّرة هنا (خانة التسجيل). الوضع الأمني الإقليمي قد يرفع الشحن والتأمين. الضريبة تُسترد لكن تحتاج تمويلًا. سعر البيع كنسبة من التجزئة الأوروبية افتراض عندي مبدئي (55%) ويجب مراجعته بأسعار السوق السعودي.</p></div>';
+ document.getElementById('main').innerHTML=rec+kp+t+s1+s2+pl+cm+nt;
+}
+render();
+</script></body></html>
