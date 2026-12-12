@@ -944,15 +944,15 @@ function render() {
   if (NG.onBeforeRender) NG.onBeforeRender();
   let k = V[location.hash.slice(1)] ? location.hash.slice(1) : 'home';
   if (lv(k) < 1) { const f = PAGES.find(p => p[0] !== 'g' && lv(p[0]) > 0); k = f ? f[0] : ''; }
-  const NV = []; PAGES.forEach((p, i) => { if (p[0] === 'g') { let j = i + 1, any = false; while (j < PAGES.length && PAGES[j][0] !== 'g') { if (lv(PAGES[j][0]) > 0) any = true; j++; } if (any) NV.push(p); } else if (lv(p[0]) > 0) NV.push(p); });
+  const NV = []; PAGES.forEach((p, i) => { if (p[0] === 'g') { let j = i + 1, any = false; while (j < PAGES.length && PAGES[j][0] !== 'g') { if (lv(PAGES[j][0]) > 0) any = true; j++; } if (any) NV.push(p); } else if (p[0] === 'sub') { const nx = PAGES[i + 1]; if (nx && nx[0] !== 'g' && nx[0] !== 'sub' && lv(nx[0]) > 0) NV.push(p); } else if (lv(p[0]) > 0) NV.push(p); });
   if (!k) { $('nav').innerHTML = ''; $('view').innerHTML = '<div class="card empty">لم تُمنح أي صفحة لهذا الحساب بعد. يرجى التواصل مع المدير العام.</div>'; return; }
   if (!CO.loaded) { CO.loaded = 'loading'; loadCompanies(); }
   const al = allowedCos(); if (!$('coSw')) { const d = document.createElement('div'); d.id = 'coSw'; d.className = 'cosw'; const t = document.querySelectorAll('.top .tr'); (t[t.length - 1] || document.body).prepend(d); }
   $('coSw').innerHTML = al.length > 1 ? [['all', ME.mgr ? 'كل الشركات' : 'كل شركاتي'], ...COMPANIES.filter(c => al.includes(c[0]))].map(c => `<button data-cosw="${esc(c[0])}" class="${CO.cur === c[0] ? 'on' : ''}">${esc(c[1])}</button>`).join('') : (al.length ? `<span class="tag">${esc(coName(al[0]))}</span>` : '');
   let gname = '', actG = ''; NV.forEach(p => { if (p[0] === 'g') gname = p[1]; else if (p[0] === k) actG = gname; });
   const openG = NAVSEL && NV.some(p => p[0] === 'g' && p[1] === NAVSEL) ? NAVSEL : actG, NV2 = []; let curG = '';
-  NV.forEach((p, i) => { if (p[0] === 'g') { curG = p[1]; let n = 0; for (let j = i + 1; j < NV.length && NV[j][0] !== 'g'; j++) n++; NV2.push([p, curG === openG, n]); } else if (curG === openG) NV2.push([p, true]); });
-  $('nav').innerHTML = NV2.map(([p, o, n]) => p[0] === 'g' ? `<div class="grp" data-grp="${esc(p[1])}" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;${o ? 'opacity:1;color:#fff' : ''}">${p[1]}<span style="opacity:.7;font-size:10px">${o ? '▾' : '◂ ' + n}</span></div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
+  NV.forEach((p, i) => { if (p[0] === 'g') { curG = p[1]; let n = 0; for (let j = i + 1; j < NV.length && NV[j][0] !== 'g'; j++) if (NV[j][0] !== 'sub') n++; NV2.push([p, curG === openG, n]); } else if (curG === openG) NV2.push([p, true]); });
+  $('nav').innerHTML = NV2.map(([p, o, n]) => p[0] === 'g' ? `<div class="grp" data-grp="${esc(p[1])}" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;${o ? 'opacity:1;color:#fff' : ''}">${p[1]}<span style="opacity:.7;font-size:10px">${o ? '▾' : '◂ ' + n}</span></div>` : p[0] === 'sub' ? `<div style="font-size:10.5px;opacity:.5;padding:10px 14px 2px;font-weight:600">${p[1]}</div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
   $('crPg').textContent = (PAGES.find(p => p[0] === k) || [])[1] || '';
   document.querySelector('.crumb small').textContent = CO.cur === 'all' ? 'كل الشركات' : coName(CO.cur);
   $('view').innerHTML = (['team', 'contracts', 'sales', 'meetings', 'settle'].includes(k) && CO.cur !== 'all' && CO.cur !== 'nabdi') ? head((PAGES.find(p => p[0] === k) || [])[1] || '', '') + `<div class="card empty">هذه الصفحة تعرض بيانات نبضي من الـCRM. اختر «نبضي» أو «كل الشركات» من الأعلى.</div>` : V[k]();
@@ -1050,7 +1050,7 @@ const NG = { aiRead: aiReadFile,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, onBeforeRender: null
 };
-ERPM = await import('./erp.js?v=20261212e'); ERPM.init(NG);
+ERPM = await import('./erp.js?v=20261212f'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
