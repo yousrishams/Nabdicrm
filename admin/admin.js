@@ -208,7 +208,27 @@ V.team = () => {
   ${em.map(e => { const a = attOf(e), [st, k] = statusOf(a, e); return `<tr><td data-l="الموظف"><b>${esc(e.name)}</b>${e.accessLevel === 'supervisor' || e.isSupervisor ? ' <span class="tag">مشرف</span>' : ''}</td><td data-l="القسم">${esc(e.department || '—')}</td><td data-l="الوردية">${esc(e.shift || '—')}</td><td data-l="الحالة"><span class="tag ${k}">${st}</span></td><td data-l="الحضور" class="num">${a ? tm(a.checkInAt) : '—'}</td><td data-l="ساعات العمل" class="num">${a ? hoursOf(a).toFixed(1) : '—'}</td><td data-l="إجراءات اليوم" class="num">${tasksOf(e).length}</td></tr>`; }).join('') || '<tr><td colspan="7" class="empty">لا يوجد موظفون في هذا القسم.</td></tr>'}
   </tbody></table></div>`;
 };
-V.ctrapp = () => head('اعتماد العقود', 'راجع العقد ثم اضغط «اعتماد وختم». الدخول مرة واحدة برمز المدير ويتذكّره الجهاز.') + `<div class="card" style="padding:0;overflow:hidden"><iframe src="${esc(linkOf(APPS.find(a => a[0] === 'contracts')))}" title="اعتماد العقود" allow="clipboard-write" style="width:100%;height:calc(100vh - 190px);min-height:640px;border:0;display:block"></iframe></div><p class="muted" style="margin-top:8px"><a class="btn g" target="_blank" rel="noopener" href="${esc(linkOf(APPS.find(a => a[0] === 'contracts')))}">لو الشاشة مش بتفتح هنا، افتح نظام العقود في صفحة مستقلة</a></p>`;
+const CTA = { f: 'pend', q: '', open: false };
+V.ctrapp = () => {
+  const lk = esc(linkOf(APPS.find(a => a[0] === 'contracts')));
+  if (!X.contractsAll) svc('contractsAll');
+  const box = svcBox('contractsAll');
+  const clean = n => String(n || '').replace(/\s*Name\s*Taxpayer.*$/i, '').replace(/[:：]+\s*$/, '').replace(/^للمؤسسة\s*$/, '').trim();
+  let body;
+  if (box) body = `<div class="card">${box}</div>`;
+  else {
+    const all = (X.contractsAll.data.contracts || []).filter(c => byScope(c.staff)).sort((a, b) => String(b.created).localeCompare(String(a.created)));
+    const kind = c => /ملغ|مرفوض/.test(c.status || '') ? 'x' : /بانتظار|انتظار|مراجعة/.test(c.status || '') ? 'pend' : /معتمد|مكتمل/.test(c.status || '') ? 'ok' : 'other';
+    const cnt = { pend: 0, ok: 0, other: 0, x: 0 }; all.forEach(c => cnt[kind(c)]++);
+    const q = nm(CTA.q), list = all.filter(c => (CTA.f === 'all' || (CTA.f === 'pend' ? kind(c) === 'pend' : kind(c) === CTA.f)) && (!q || nm([c.no, c.trade, c.name, c.staff].join(' ')).includes(q))).slice(0, 80);
+    const tg = c => { const k = kind(c); return `<span class="tag ${k === 'ok' ? 'ok' : k === 'x' ? '' : 'warn'}" style="white-space:nowrap${k === 'x' ? ';background:#fee2e2;color:#991b1b' : ''}">${esc(c.status || '—')}</span>`; };
+    const fl = [['pend', 'تنتظر الاعتماد', cnt.pend], ['ok', 'معتمدة', cnt.ok], ['other', 'أخرى', cnt.other], ['x', 'ملغاة', cnt.x], ['all', 'الكل', all.length]];
+    body = `<div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))"><div class="card kpi hero"><div class="l">تنتظر اعتمادك</div><div class="v">${cnt.pend}</div></div><div class="card kpi"><div class="l">معتمدة</div><div class="v">${cnt.ok}</div></div><div class="card kpi"><div class="l">إجمالي العقود</div><div class="v">${all.length}</div></div></div>
+    <div class="card scroll" style="margin-top:16px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px">${fl.map(f => `<button class="btn ${CTA.f === f[0] ? '' : 'g'}" style="min-height:34px" data-ctaf="${f[0]}">${f[1]} (${f[2]})</button>`).join('')}<input id="ctaQ" placeholder="ابحث برقم العقد أو اسم المنشأة…" value="${esc(CTA.q)}" autocomplete="off" style="${inp};max-width:300px;min-height:36px;margin-inline-start:auto"></div>
+    ${list.length ? `<table class="stack"><thead><tr><th>رقم العقد</th><th>المنشأة</th><th>نوع العقد</th><th>الموظف</th><th>تاريخ الإنشاء</th><th>الحالة</th></tr></thead><tbody>${list.map(c => `<tr><td data-l="رقم العقد" style="white-space:nowrap">${esc(c.no)}</td><td data-l="المنشأة"><b>${esc(clean(c.trade || c.name) || '— الاسم ناقص')}</b></td><td data-l="النوع">${esc(c.type || '—')}</td><td data-l="الموظف">${esc(c.staff || '—')}</td><td data-l="التاريخ" class="num" style="white-space:nowrap">${esc(String(c.created).slice(0, 10))}</td><td data-l="الحالة">${tg(c)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد عقود في هذا التصنيف.</div>'}</div>`;
+  }
+  return head('اعتماد العقود', 'قائمة العقود وحالتها. للاعتماد والختم افتح نظام العقود ثم اضغط «اعتماد وختم» على العقد.') + body + `<div class="card" style="margin-top:16px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn" data-ctaopen="1">${CTA.open ? 'إخفاء نظام الاعتماد والختم' : 'فتح نظام الاعتماد والختم هنا'}</button><a class="btn g" target="_blank" rel="noopener" href="${lk}">فتحه في صفحة مستقلة</a></div>${CTA.open ? `<div style="margin-top:14px;border:1px solid var(--line);border-radius:12px;overflow:hidden"><iframe src="${lk}" title="اعتماد العقود" allow="clipboard-write" style="width:100%;height:calc(100vh - 160px);min-height:640px;border:0;display:block"></iframe></div>` : ''}</div>`;
+};
 V.contracts = () => {
   if (!S.loaded) return head('متابعة العقود', '') + loadingCard();
   svc('contractsAll');
@@ -969,6 +989,8 @@ document.addEventListener('click', ev => {
   const mc = ev.target.closest('[data-fin-close]'); if (mc && (mc === ev.target || mc.tagName === 'BUTTON')) { FM.form = null; render(); return; }
   const b = ev.target.closest('button'); if (!b) return;
   if (b.dataset.ctf !== undefined) { CTM.f = b.dataset.ctf; render(); return; }
+  if (b.dataset.ctaf) { CTA.f = b.dataset.ctaf; render(); return; }
+  if (b.dataset.ctaopen) { CTA.open = !CTA.open; render(); return; }
   if (b.dataset.ctm !== undefined) { CTM.m = b.dataset.ctm; render(); return; }
   if (b.dataset.finAdd) { FM.form = { dir: 'in', co: CO.cur !== 'all' ? CO.cur : (allowedCos()[0] || 'nabdi') }; render(); return; }
   if (b.dataset.finDir) { const keep = { amt: $('fAmt')?.value, co: $('fCo')?.value, cur: $('fCur')?.value, date: $('fDate')?.value, desc: $('fDesc')?.value }; FM.form.dir = b.dataset.finDir; FM.form.co = keep.co || FM.form.co; render(); if ($('fAmt')) { $('fAmt').value = keep.amt || ''; $('fCur').value = keep.cur || 'SAR'; $('fDate').value = keep.date || cairoDate(); $('fDesc').value = keep.desc || ''; } return; }
@@ -1011,7 +1033,7 @@ document.addEventListener('change', ev => { if (ev.target.id === 'dFile' && ev.t
 document.addEventListener('dragover', ev => { if (ev.target.closest && ev.target.closest('#drop')) ev.preventDefault(); });
 document.addEventListener('drop', ev => { if (ev.target.closest && ev.target.closest('#drop')) { ev.preventDefault(); const f = ev.dataTransfer.files[0]; if (f && !DC.busy) analyzeFile(f); } });
 document.addEventListener('change', ev => { const t = ev.target; if (t.dataset && t.dataset.pyot) { pySync(); const m0 = HR.month; HR.pay[m0] = { ...(HR.pay[m0] || { items: {} }), otOn: t.checked }; PY.dirty = true; render(); return; } if (t.dataset && t.dataset.pydef) { PY.imp.defCur = t.value; render(); return; } if (t.dataset && t.dataset.pymap !== undefined) { const r = PY.imp.rows[+t.dataset.pymap]; r.p = t.value ? people().find(p => p.key === t.value) || null : null; render(); return; } if (t.id === 'pyFile') { const f = t.files && t.files[0]; t.value = ''; if (f) pyRead(f); return; } if (t.dataset && t.dataset.pf) { payLive(); pyDirty(); return; } if (t.id === 'pM' && t.value) { HR.month = t.value; PY.dirty = false; PY.chg = new Set(); render(); } else if (t.id === 'fM' && t.value) { FIN.month = t.value; render(); } else if (t.dataset.dco !== undefined) setDocMeta(t.dataset.dco, { company_id: t.value }); else if (t.dataset.ddir !== undefined) setDocMeta(t.dataset.ddir, { dir: t.value }); });
-document.addEventListener('input', ev => { if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
+document.addEventListener('input', ev => { if (ev.target.id === 'ctaQ') { CTA.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('ctaQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } return; } if (ev.target.id === 'setQ') { SET.q = ev.target.value; const p = ev.target.selectionStart; render(); const n = $('setQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 window.addEventListener('hashchange', render);
 
 // ---------------- الدخول ----------------
@@ -1052,8 +1074,8 @@ const NG = { aiRead: aiReadFile,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
-HRSAM = await import('./hrsa.js?v=20261212h'); HRSAM.init(NG);
-ERPM = await import('./erp.js?v=20261212h'); ERPM.init(NG);
+HRSAM = await import('./hrsa.js?v=20261212i'); HRSAM.init(NG);
+ERPM = await import('./erp.js?v=20261212i'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
