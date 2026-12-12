@@ -898,8 +898,13 @@ function groupHome() {
   return `<div class="ttl"><div><h1>لوحة القيادة</h1><p>الأداء المالي للمجموعة — ${esc(mLabel(m, 1))}${busy ? ' <span class="spin"></span>' : ''}</p></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">${monthPick()}${addBtn()}</div></div>
   ${finHero(s, 'صافي ربح المجموعة — ' + mLabel(m, 1), `إيرادات آخر 6 أشهر ${kfmt(tot6.inc)} ر.س — مصروفات ${kfmt(tot6.out)} ر.س`)}
   <div class="grid two" style="margin-top:16px">
-   <div class="card"><h3>الإيرادات والمصروفات — آخر 6 أشهر</h3>${finChart(s)}</div>
-   <div class="card"><h3>حصة كل شركة من الإيرادات</h3>${donut(share)}</div>
+   ${approvalsBlock() || '<div></div>'}
+   <div class="card"><h3>مؤشرات سريعة</h3><div class="qk">
+    <div><span>حجوزات نبضي في الشهر</span><b class="num">${al.includes('nabdi') && X.financeMonthly && X.financeMonthly.data ? fmt(s[s.length - 1].cnt) : '—'}</b></div>
+    <div><span>مستحقات مقدمي الخدمة غير المسدّدة</span><b class="num">${unpaid == null ? '—' : sar(unpaid) + ' ر.س'}</b></div>
+    <div><span>متوسط الإيراد الشهري</span><b class="num">${sar(tot6.inc / 6)} ر.س</b></div>
+    <div><span>أفضل شركة في الشهر</span><b>${per.length ? esc(per.slice().sort((p, q) => q[1][5].net - p[1][5].net)[0][0][1]) : '—'}</b></div>
+   </div></div>
   </div>
   <h2 class="sec">الشركات</h2>
   <div class="cog">${per.map(([c, x]) => { const a = x[x.length - 1], b = x[x.length - 2]; return `<button class="card coc" data-cosw="${esc(c[0])}">
@@ -909,15 +914,10 @@ function groupHome() {
     <div class="cof"><div><span>الإيرادات</span><b class="num">${kfmt(a.inc)}</b></div><div><span>المصروفات</span><b class="num">${kfmt(a.out)}</b></div></div>
     <span class="cogo">التفاصيل ←</span></button>`; }).join('')}</div>
   <div class="grid two" style="margin-top:16px">
-   ${approvalsBlock() || '<div></div>'}
-   <div class="card"><h3>مؤشرات سريعة</h3><div class="qk">
-    <div><span>حجوزات نبضي في الشهر</span><b class="num">${al.includes('nabdi') && X.financeMonthly && X.financeMonthly.data ? fmt(s[s.length - 1].cnt) : '—'}</b></div>
-    <div><span>مستحقات مقدمي الخدمة غير المسدّدة</span><b class="num">${unpaid == null ? '—' : sar(unpaid) + ' ر.س'}</b></div>
-    <div><span>متوسط الإيراد الشهري</span><b class="num">${sar(tot6.inc / 6)} ر.س</b></div>
-    <div><span>أفضل شركة في الشهر</span><b>${per.length ? esc(per.slice().sort((p, q) => q[1][5].net - p[1][5].net)[0][0][1]) : '—'}</b></div>
-   </div></div>
+   <div class="card"><h3>الإيرادات والمصروفات — آخر 6 أشهر</h3>${finChart(s)}</div>
+   <div class="card"><h3>حصة كل شركة من الإيرادات</h3>${donut(share)}</div>
   </div>
-  <div class="card" style="margin-top:16px"><h3>أحدث الحركات المالية</h3>${movesList('all', m)}</div>
+  <p class="fxn" style="margin-top:12px">لمراجعة كل الحركات والقيود التفصيلية: <a href="#finance">لوحة المالية</a>.</p>
   <p class="fxn">إيرادات نبضي = العمولة قبل الضريبة من «قيود نبضي المتكامل». بقية الأرقام من المستندات والحركات المسجّلة. المبالغ بالجنيه تُحوَّل بسعر ${FX.rate} ج.م للريال <button class="lnk" data-fxset="1">تعديل</button></p>${finForm()}`;
 }
 function coHome() {
@@ -949,17 +949,19 @@ function render() {
   if (!CO.loaded) { CO.loaded = 'loading'; loadCompanies(); }
   const al = allowedCos(); if (!$('coSw')) { const d = document.createElement('div'); d.id = 'coSw'; d.className = 'cosw'; const t = document.querySelectorAll('.top .tr'); (t[t.length - 1] || document.body).prepend(d); }
   $('coSw').innerHTML = al.length > 1 ? [['all', ME.mgr ? 'كل الشركات' : 'كل شركاتي'], ...COMPANIES.filter(c => al.includes(c[0]))].map(c => `<button data-cosw="${esc(c[0])}" class="${CO.cur === c[0] ? 'on' : ''}">${esc(c[1])}</button>`).join('') : (al.length ? `<span class="tag">${esc(coName(al[0]))}</span>` : '');
-  const NC = (() => { try { const v = JSON.parse(localStorage.getItem('nabdiNavC') || 'null'); return v || {}; } catch (e) { return {}; } })();
-  let gcur = null, gopen = true; const NV2 = [];
-  NV.forEach((p, i) => { if (p[0] === 'g') { const items = []; for (let j = i + 1; j < NV.length && NV[j][0] !== 'g'; j++) items.push(NV[j][0]); const col = NC[p[1]] === undefined ? !!p[2] : NC[p[1]]; gopen = !col || items.includes(k); NV2.push([p, gopen, col, items.length]); } else if (gopen) NV2.push([p, true]); });
-  $('nav').innerHTML = NV2.map(([p, o, col, n]) => p[0] === 'g' ? `<div class="grp" data-grp="${esc(p[1])}" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center">${p[1]}<span style="opacity:.7;font-size:10px">${o ? '▾' : '◂ ' + n}</span></div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
+  let gname = '', actG = ''; NV.forEach(p => { if (p[0] === 'g') gname = p[1]; else if (p[0] === k) actG = gname; });
+  const openG = NAVSEL && NV.some(p => p[0] === 'g' && p[1] === NAVSEL) ? NAVSEL : actG, NV2 = []; let curG = '';
+  NV.forEach((p, i) => { if (p[0] === 'g') { curG = p[1]; let n = 0; for (let j = i + 1; j < NV.length && NV[j][0] !== 'g'; j++) n++; NV2.push([p, curG === openG, n]); } else if (curG === openG) NV2.push([p, true]); });
+  $('nav').innerHTML = NV2.map(([p, o, n]) => p[0] === 'g' ? `<div class="grp" data-grp="${esc(p[1])}" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;${o ? 'opacity:1;color:#fff' : ''}">${p[1]}<span style="opacity:.7;font-size:10px">${o ? '▾' : '◂ ' + n}</span></div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
   $('crPg').textContent = (PAGES.find(p => p[0] === k) || [])[1] || '';
   document.querySelector('.crumb small').textContent = CO.cur === 'all' ? 'كل الشركات' : coName(CO.cur);
   $('view').innerHTML = (['team', 'contracts', 'sales', 'meetings', 'settle'].includes(k) && CO.cur !== 'all' && CO.cur !== 'nabdi') ? head((PAGES.find(p => p[0] === k) || [])[1] || '', '') + `<div class="card empty">هذه الصفحة تعرض بيانات نبضي من الـCRM. اختر «نبضي» أو «كل الشركات» من الأعلى.</div>` : V[k]();
   $('side').classList.remove('open');
 }
+let NAVSEL = null;
+window.addEventListener('hashchange', () => { NAVSEL = null; });
 document.addEventListener('click', ev => {
-  const gh = ev.target.closest('[data-grp]'); if (gh) { const nm = gh.dataset.grp, d = (PAGES.find(x => x[0] === 'g' && x[1] === nm) || [])[2]; let v = {}; try { v = JSON.parse(localStorage.getItem('nabdiNavC') || '{}') || {}; } catch (e) { v = {}; } const cur = v[nm] === undefined ? !!d : v[nm]; v[nm] = !cur; try { localStorage.setItem('nabdiNavC', JSON.stringify(v)); } catch (e) {} render(); return; }
+  const gh = ev.target.closest('[data-grp]'); if (gh) { NAVSEL = NAVSEL === gh.dataset.grp ? '__none' : gh.dataset.grp; render(); return; }
   const op = ev.target.closest('[data-fopenpay]'); if (op) { HR.month = op.dataset.fopenpay; }
   const pc = ev.target.closest('[data-pyclose]'); if (pc && (pc === ev.target || pc.tagName === 'BUTTON')) { PY.imp = null; render(); return; }
   const mc = ev.target.closest('[data-fin-close]'); if (mc && (mc === ev.target || mc.tagName === 'BUTTON')) { FM.form = null; render(); return; }
@@ -1048,7 +1050,7 @@ const NG = { aiRead: aiReadFile,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, onBeforeRender: null
 };
-ERPM = await import('./erp.js?v=20261212d'); ERPM.init(NG);
+ERPM = await import('./erp.js?v=20261212e'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
