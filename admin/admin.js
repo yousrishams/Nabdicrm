@@ -45,6 +45,7 @@ const CRM_PAGES = ['home', 'team', 'contracts', 'sales', 'settle', 'meetings'];
 function lv(k) {
   if (ME.mgr) return 3;
   if (k.startsWith('f_')) k = 'finance';
+  if (k.startsWith('hr_')) k = 'hr';
   if (k === 'perms' || k === 'next' || k === 'companies') return 0;
   if (k === 'myreq') return ME.emp ? 1 : 0;
   const a = ME.acc; if (!a || a.active === false) return 0;
@@ -929,7 +930,7 @@ function coHome() {
 // ================= ربط النظام المالي المتكامل (erp.js) =================
 const canPayRead = () => ME.mgr || (ME.acc?.sal && lv('payroll') >= 1);
 async function loadPayAll() { if (HR.payAll || HR.payAllBusy) return; HR.payAllBusy = 1; try { const s = await getDocs(col('adm_payroll')); HR.payAll = {}; s.forEach(d => { HR.payAll[d.id] = d.data(); }); } catch (e) { HR.payAll = {}; } render(); }
-let ERPM = null;
+let ERPM = null, HRSAM = null;
 function fitems(co) { return ERPM ? ERPM.api.items(co) : []; }
 function finMonth(co, m) {
   const L = fitems(co).filter(x => x.m === m), inc = L.filter(x => x.dir === 'in').reduce((a, x) => a + x.amt, 0), out = L.filter(x => x.dir === 'out').reduce((a, x) => a + x.amt, 0), nbr = L.find(x => x.id === 'nb_' + m);
@@ -1048,9 +1049,10 @@ function enter(name, role) {
 const NG = { aiRead: aiReadFile,
   get ME() { return ME; }, get CO() { return CO; }, get FIN() { return FIN; }, get FX() { return FX; }, get HR() { return HR; }, get X() { return X; }, get DC() { return DC; }, get COMPANIES() { return COMPANIES; }, V, PAGES,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
-  setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, onBeforeRender: null
+  setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onBeforeRender: null
 };
-ERPM = await import('./erp.js?v=20261212f'); ERPM.init(NG);
+HRSAM = await import('./hrsa.js?v=20261212g'); HRSAM.init(NG);
+ERPM = await import('./erp.js?v=20261212g'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
