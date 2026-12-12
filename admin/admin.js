@@ -431,6 +431,7 @@ async function decide(id, status) {
   try { await setDoc(doc(col('adm_requests'), id), up); Object.assign(r, up); audit(`${status === 'approved' ? 'اعتماد' : 'رفض'} طلب ${r.type} لـ${r.name}`); let extra = '';
     if (r.docId) { try { if (!DC.list) await loadDocs(); const d = (DC.list || []).find(x => x.id === r.docId); if (d) { const u2 = { ...d, payStatus: status }; await setDoc(doc(col('adm_docs'), d.id), u2); Object.assign(d, u2);
       if (status === 'approved' && d.payroll) { if (!HR.map && (ME.mgr || ME.acc?.sal)) await loadHr(); const a = await applyPayDoc(d).catch(e => ({ ok: false, msg: 'تعذّر التطبيق: ' + (e?.code || e.message) })); extra = a.ok ? ' — وطُبّق على رواتب ' + a.m + ' (' + a.n + ' موظفًا)' : ' — وينتظر التطبيق من قسم الرواتب (' + a.msg + ')'; } } } catch (e) { extra = ' — تعذّر ربطه بالمستند'; } }
+    if (status === 'approved' && NG.onApproved) { try { const m = await NG.onApproved(r); if (m) extra += ' — ' + m; } catch (e) {} }
     alertMsg((status === 'approved' ? 'اعتُمد الطلب' : 'رُفض الطلب') + extra, true); render(); }
   catch (e) { alertMsg('تعذّر حفظ القرار: ' + (e?.code || '')); }
 }
@@ -1049,10 +1050,10 @@ function enter(name, role) {
 const NG = { aiRead: aiReadFile,
   get ME() { return ME; }, get CO() { return CO; }, get FIN() { return FIN; }, get FX() { return FX; }, get HR() { return HR; }, get X() { return X; }, get DC() { return DC; }, get COMPANIES() { return COMPANIES; }, V, PAGES,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
-  setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onBeforeRender: null
+  setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
-HRSAM = await import('./hrsa.js?v=20261212g'); HRSAM.init(NG);
-ERPM = await import('./erp.js?v=20261212g'); ERPM.init(NG);
+HRSAM = await import('./hrsa.js?v=20261212h'); HRSAM.init(NG);
+ERPM = await import('./erp.js?v=20261212h'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }

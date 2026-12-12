@@ -321,6 +321,18 @@ export function init(NG) {
   N = NG; ({ esc, fmt, inp, $ } = N);
   const P = N.PAGES; P.push(['hr_sa', 'لوحة الامتثال والسعودة', 'perms'], ['hr_file', 'ملفات الموظفين (السعودية)', 'team'], ['hr_leave', 'الإجازات النظامية', 'req'], ['hr_eos', 'نهاية الخدمة والتسوية', 'money'], ['hr_wps', 'مسير الرواتب وحماية الأجور', 'pay']);
   N.V.hr_sa = pageCompliance; N.V.hr_file = pageFiles; N.V.hr_leave = pageLeave; N.V.hr_eos = pageEos; N.V.hr_wps = pageWps;
+  N.onApproved = async r => {
+    const ty = { 'إجازة سنوية': 'annual', 'إجازة طارئة': 'annual', 'إجازة مرضية': 'sick' }[r.type];
+    if (!ty || !r.from || !r.to || r.to < r.from) return '';
+    if (!N.HR.map) await N.loadHr(); if (!HS.map) await load();
+    if ((N.HR.map[r.acc] || {}).country !== 'SA') return '';
+    const o = rec(r.acc), days = diffDays(r.from, r.to) + 1;
+    if ((o.leaves || []).some(x => x.reqId === r.id)) return '';
+    const bal = ty === 'annual' ? leaveCalc({ key: r.acc }).bal : null;
+    o.leaves = [...(o.leaves || []), { type: ty, from: r.from, to: r.to, days, note: 'من طلب معتمد', reqId: r.id }].sort((x, y) => x.from < y.from ? -1 : 1);
+    await saveRec(r.acc, o);
+    return 'وسُجّلت ' + days + ' يومًا في رصيد الإجازات' + (bal !== null && days > bal ? ' (تنبيه: تتجاوز الرصيد المتاح ' + bal.toFixed(1) + ')' : '');
+  };
   document.addEventListener('click', ev => { const b = ev.target.closest('[data-hs]'); if (b) act(b); });
   document.addEventListener('change', ev => {
     const t = ev.target;
