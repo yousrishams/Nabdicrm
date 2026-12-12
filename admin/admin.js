@@ -378,7 +378,7 @@ function ctrReport(cs) {
 }
 function ctrSection() {
   const box = svcBox('contractsAll'); if (box) return `<div style="margin-top:16px">${box}</div>`;
-  const cs = (X.contractsAll.data.contracts || []).filter(c => byScope(c.staff));
+  const cs = (X.contractsAll.data.contracts || []).filter(c => byScope(c.staff) && !/ملغ|مرفوض/.test(c.status || ''));
   const groups = {}; cs.forEach(c => { const k = c.status || 'غير محدد'; (groups[k] = groups[k] || []).push(c); });
   const pend = cs.filter(c => !/معتمد|اعتماد|مكتمل/.test(c.status || '') || /بانتظار|انتظار|مراجعة/.test(c.status || '')).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, 30);
   return ctrReport(cs) + `<div class="card scroll" style="margin-top:16px"><h3>نظام عقود الانضمام <span class="tag">${cs.length} عقدًا</span></h3>
