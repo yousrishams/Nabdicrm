@@ -354,12 +354,33 @@ V.meetings = () => {
   <div class="card" style="margin-top:16px"><h3>ملخصات الاجتماعات الأخيرة</h3>${past.length ? `<ul class="feed">${past.map(b => `<li><div><b>${esc(b.client || b.title || '—')}</b> — ${esc(b.staff || '')} <small>${esc(b.date || '')} ${esc(b.timeEg || '')}</small><div style="font-size:13.5px;margin-top:4px;white-space:pre-wrap">${esc(b.brief || '')}</div>${b.next ? `<div style="font-size:13px;margin-top:4px"><b>الخطوة التالية:</b> ${esc(b.next)}</div>` : ''}</div></li>`).join('')}</ul>` : '<div class="empty">لا توجد ملخصات.</div>'}</div>`;
 };
 
+const CTM = { m: '' };
+function ctrReport(cs) {
+  const cur = cairoDate().slice(0, 7), mon = CTM.m || cur, ym = c => String(c.created || '').slice(0, 7);
+  const clean = n => String(n || '').replace(/\s*Name\s*Taxpayer.*$/i, '').replace(/[:：]+\s*$/, '').replace(/^للمؤسسة\s*$/, '').trim();
+  const key = c => { const cr = String(c.crNo || '').replace(/\D/g, ''); return cr.length >= 6 ? 'cr' + cr : 'n' + clean(c.trade || c.name).replace(/\s+/g, ' '); };
+  const months = [...new Set(cs.map(ym).filter(Boolean))].sort().reverse();
+  const inM = mon === 'all' ? cs : cs.filter(c => ym(c) === mon);
+  const first = {}; cs.slice().sort((a, b) => String(a.created).localeCompare(String(b.created))).forEach(c => { const k = key(c); if (!first[k]) first[k] = c; });
+  const all = {}; cs.forEach(c => { (all[key(c)] = all[key(c)] || []).push(c); });
+  const groups = {}; inM.forEach(c => { (groups[key(c)] = groups[key(c)] || []).push(c); });
+  const gl = Object.entries(groups).map(([k, a]) => ({ k, a, all: all[k], isNew: mon === 'all' || ym(first[k]) === mon })).sort((x, y) => String(y.a[0].created).localeCompare(String(x.a[0].created)));
+  const dupExtra = inM.length - gl.length, newCnt = gl.filter(g => g.isNew).length;
+  const nm = g => clean(g.a[0].trade || g.a[0].name) || clean(g.a[0].name) || '— الاسم ناقص، راجع العقد ' + g.a[0].no;
+  const lbl = m => m === 'all' ? 'كل الفترات' : m;
+  const chips = ['all', ...months].map(m => `<button class="btn ${m === mon ? '' : 'g'}" style="min-height:32px" data-ctm="${esc(m)}">${esc(lbl(m))}</button>`).join(' ');
+  return `<div class="card scroll" style="margin-top:16px"><h3>تقرير العقود بدون تكرار <span class="tag">${esc(lbl(mon))}</span></h3>
+  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">${chips}</div>
+  <div class="grid k4" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin-bottom:12px"><div class="card kpi"><div class="l">إجمالي العقود</div><div class="v">${inM.length}</div></div><div class="card kpi"><div class="l">منشآت مختلفة (بدون تكرار)</div><div class="v">${gl.length}</div></div><div class="card kpi"><div class="l">عقود مكررة</div><div class="v">${dupExtra}</div></div><div class="card kpi"><div class="l">منشآت جديدة لأول مرة</div><div class="v">${newCnt}</div></div></div>
+  ${gl.length ? `<table class="stack"><thead><tr><th>المنشأة</th><th>السجل التجاري</th><th>عدد العقود</th><th>أنواع العقود</th><th>أرقام العقود</th><th>أول عقد</th><th>ملاحظة</th></tr></thead><tbody>${gl.map(g => { const n = g.all.length, types = [...new Set(g.all.map(c => c.type))].join(' + '); return `<tr><td data-l="المنشأة"><b>${esc(nm(g))}</b></td><td data-l="السجل التجاري" class="num">${esc(g.a[0].crNo || '—')}</td><td data-l="عدد العقود" class="num">${n}</td><td data-l="الأنواع">${esc(types)}</td><td data-l="الأرقام" class="num">${g.all.map(c => esc(String(c.no).replace('NB-2026-', ''))).join('، ')}</td><td data-l="أول عقد" class="num">${esc(String(g.all[0].created).slice(0, 10))}</td><td data-l="ملاحظة">${n > 1 ? '<span class="tag warn">مكرر ×' + n + '</span>' : g.isNew ? '<span class="tag">جديد</span>' : ''}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">لا عقود في هذه الفترة.</div>'}
+  <p class="muted" style="margin-top:8px">التكرار يُحسب بالسجل التجاري، وإن لم يوجد فبالاسم بعد تنظيفه. عدد العقود يشمل كل الفترات.</p></div>`;
+}
 function ctrSection() {
   const box = svcBox('contractsAll'); if (box) return `<div style="margin-top:16px">${box}</div>`;
   const cs = (X.contractsAll.data.contracts || []).filter(c => byScope(c.staff));
   const groups = {}; cs.forEach(c => { const k = c.status || 'غير محدد'; (groups[k] = groups[k] || []).push(c); });
   const pend = cs.filter(c => !/معتمد|اعتماد|مكتمل/.test(c.status || '') || /بانتظار|انتظار|مراجعة/.test(c.status || '')).sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, 30);
-  return `<div class="card scroll" style="margin-top:16px"><h3>نظام عقود الانضمام <span class="tag">${cs.length} عقدًا</span></h3>
+  return ctrReport(cs) + `<div class="card scroll" style="margin-top:16px"><h3>نظام عقود الانضمام <span class="tag">${cs.length} عقدًا</span></h3>
   <div class="chips" style="margin-bottom:12px">${Object.entries(groups).sort((a, b) => b[1].length - a[1].length).map(([k, v]) => `<span class="tag">${esc(k)}: ${v.length}</span>`).join('')}</div>
   ${pend.length ? `<table class="stack"><thead><tr><th>رقم العقد</th><th>المنشأة</th><th>الموظف</th><th>تاريخ الإنشاء</th><th>الحالة</th><th></th></tr></thead><tbody>${pend.map(c => `<tr><td data-l="رقم العقد">${esc(c.no)}</td><td data-l="المنشأة"><b>${esc(c.trade || c.name)}</b></td><td data-l="الموظف">${esc(c.staff || '—')}</td><td data-l="تاريخ الإنشاء" class="num">${esc(String(c.created).slice(0, 10))}</td><td data-l="الحالة"><span class="tag warn">${esc(c.status || '—')}</span></td><td>${/بانتظار الاعتماد/.test(c.status || '') ? `<a class="btn g" style="min-height:34px" href="#ctrapp">مراجعة واعتماد</a>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد عقود معلّقة.</div>'}</div>`;
 }
@@ -938,6 +959,7 @@ document.addEventListener('click', ev => {
   const pc = ev.target.closest('[data-pyclose]'); if (pc && (pc === ev.target || pc.tagName === 'BUTTON')) { PY.imp = null; render(); return; }
   const mc = ev.target.closest('[data-fin-close]'); if (mc && (mc === ev.target || mc.tagName === 'BUTTON')) { FM.form = null; render(); return; }
   const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.ctm !== undefined) { CTM.m = b.dataset.ctm; render(); return; }
   if (b.dataset.finAdd) { FM.form = { dir: 'in', co: CO.cur !== 'all' ? CO.cur : (allowedCos()[0] || 'nabdi') }; render(); return; }
   if (b.dataset.finDir) { const keep = { amt: $('fAmt')?.value, co: $('fCo')?.value, cur: $('fCur')?.value, date: $('fDate')?.value, desc: $('fDesc')?.value }; FM.form.dir = b.dataset.finDir; FM.form.co = keep.co || FM.form.co; render(); if ($('fAmt')) { $('fAmt').value = keep.amt || ''; $('fCur').value = keep.cur || 'SAR'; $('fDate').value = keep.date || cairoDate(); $('fDesc').value = keep.desc || ''; } return; }
   if (b.dataset.finSave) { finSave(); return; }
