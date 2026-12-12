@@ -949,13 +949,17 @@ function render() {
   if (!CO.loaded) { CO.loaded = 'loading'; loadCompanies(); }
   const al = allowedCos(); if (!$('coSw')) { const d = document.createElement('div'); d.id = 'coSw'; d.className = 'cosw'; const t = document.querySelectorAll('.top .tr'); (t[t.length - 1] || document.body).prepend(d); }
   $('coSw').innerHTML = al.length > 1 ? [['all', ME.mgr ? 'كل الشركات' : 'كل شركاتي'], ...COMPANIES.filter(c => al.includes(c[0]))].map(c => `<button data-cosw="${esc(c[0])}" class="${CO.cur === c[0] ? 'on' : ''}">${esc(c[1])}</button>`).join('') : (al.length ? `<span class="tag">${esc(coName(al[0]))}</span>` : '');
-  $('nav').innerHTML = NV.map(p => p[0] === 'g' ? `<div class="grp">${p[1]}</div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
+  const NC = (() => { try { const v = JSON.parse(localStorage.getItem('nabdiNavC') || 'null'); return v || {}; } catch (e) { return {}; } })();
+  let gcur = null, gopen = true; const NV2 = [];
+  NV.forEach((p, i) => { if (p[0] === 'g') { const items = []; for (let j = i + 1; j < NV.length && NV[j][0] !== 'g'; j++) items.push(NV[j][0]); const col = NC[p[1]] === undefined ? !!p[2] : NC[p[1]]; gopen = !col || items.includes(k); NV2.push([p, gopen, col, items.length]); } else if (gopen) NV2.push([p, true]); });
+  $('nav').innerHTML = NV2.map(([p, o, col, n]) => p[0] === 'g' ? `<div class="grp" data-grp="${esc(p[1])}" style="cursor:pointer;display:flex;justify-content:space-between;align-items:center">${p[1]}<span style="opacity:.7;font-size:10px">${o ? '▾' : '◂ ' + n}</span></div>` : `<a href="#${p[0]}" class="${p[0] === k ? 'on' : ''}">${ic(p[2])}<span>${p[1]}</span>${p[0] === 'contracts' && S.loaded ? `<span class="cnt">${folderBuckets().slice(0, 4).reduce((a, b) => a + b[1].length, 0)}</span>` : ''}</a>`).join('');
   $('crPg').textContent = (PAGES.find(p => p[0] === k) || [])[1] || '';
   document.querySelector('.crumb small').textContent = CO.cur === 'all' ? 'كل الشركات' : coName(CO.cur);
   $('view').innerHTML = (['team', 'contracts', 'sales', 'meetings', 'settle'].includes(k) && CO.cur !== 'all' && CO.cur !== 'nabdi') ? head((PAGES.find(p => p[0] === k) || [])[1] || '', '') + `<div class="card empty">هذه الصفحة تعرض بيانات نبضي من الـCRM. اختر «نبضي» أو «كل الشركات» من الأعلى.</div>` : V[k]();
   $('side').classList.remove('open');
 }
 document.addEventListener('click', ev => {
+  const gh = ev.target.closest('[data-grp]'); if (gh) { const nm = gh.dataset.grp, d = (PAGES.find(x => x[0] === 'g' && x[1] === nm) || [])[2]; let v = {}; try { v = JSON.parse(localStorage.getItem('nabdiNavC') || '{}') || {}; } catch (e) { v = {}; } const cur = v[nm] === undefined ? !!d : v[nm]; v[nm] = !cur; try { localStorage.setItem('nabdiNavC', JSON.stringify(v)); } catch (e) {} render(); return; }
   const op = ev.target.closest('[data-fopenpay]'); if (op) { HR.month = op.dataset.fopenpay; }
   const pc = ev.target.closest('[data-pyclose]'); if (pc && (pc === ev.target || pc.tagName === 'BUTTON')) { PY.imp = null; render(); return; }
   const mc = ev.target.closest('[data-fin-close]'); if (mc && (mc === ev.target || mc.tagName === 'BUTTON')) { FM.form = null; render(); return; }
@@ -1044,7 +1048,7 @@ const NG = { aiRead: aiReadFile,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, onBeforeRender: null
 };
-ERPM = await import('./erp.js?v=20261209a'); ERPM.init(NG);
+ERPM = await import('./erp.js?v=20261212d'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
