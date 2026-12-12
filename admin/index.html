@@ -61,6 +61,7 @@ main{padding:clamp(16px,2.4vw,28px);max-width:1440px}
 .grid{display:grid;gap:16px}
 .k4{grid-template-columns:repeat(4,minmax(0,1fr))}
 .two{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+@media(min-width:1251px){.fk>.hero{grid-column:span 2}}
 @media(max-width:1250px){.k4{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1000px){.two{grid-template-columns:1fr}}
 @media(max-width:520px){.k4{grid-template-columns:1fr}}
@@ -190,6 +191,6 @@ table.rep td,table.rep th{padding:9px 12px}table.rep tr.sec2 td{background:#f6f3
   <main id="view"></main>
  </div>
 </div>
-<script type="module" src="./admin.js?v=20261212d"></script>
+<script type="module" src="./admin.js?v=20261212f"></script>
 </body>
 </html>
