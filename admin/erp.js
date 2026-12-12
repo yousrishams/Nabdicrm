@@ -535,7 +535,7 @@ export function init(NG) {
   P.splice(i, 1, ...FP);
   // ترتيب القائمة الجانبية: أقسام واضحة، والمتقدم مطوي افتراضيًا
   { const by = {}; P.forEach(x => { if (x[0] !== 'g') by[x[0]] = x.slice(); }); if (by.f_sales) by.f_sales[1] = 'فواتير المبيعات'; if (by.f_buy) by.f_buy[1] = 'فواتير المشتريات';
-    const G = [['الرئيسية', ['home']], ['العملاء والعقود', ['sales', 'contracts', 'ctrapp', 'meetings']], ['المالية', [['s', 'الحركة اليومية'], 'finance', 'f_inbox', 'f_sales', 'f_buy', 'f_exp', 'f_bank', ['s', 'الدفاتر والمحاسبة'], 'f_gl', 'f_recon', 'f_assets', 'f_cc', ['s', 'التحليل والتخطيط'], 'f_rep', 'f_bud']], ['نبضي والاستيراد', ['settle', 'f_nabdi', 'f_mkt', 'f_imp']], ['الموارد البشرية', ['team', 'approvals', 'myreq', 'hr', 'payroll']], ['الإدارة', ['docs', 'apps', 'companies', 'perms', 'next']]];
+    const G = [['الرئيسية', ['home']], ['العملاء والعقود', ['sales', 'contracts', 'ctrapp', 'meetings']], ['المالية', [['s', 'الحركة اليومية'], 'finance', 'f_inbox', 'f_sales', 'f_buy', 'f_exp', 'f_bank', ['s', 'الدفاتر والمحاسبة'], 'f_gl', 'f_recon', 'f_assets', 'f_cc', ['s', 'التحليل والتخطيط'], 'f_rep', 'f_bud']], ['نبضي والاستيراد', ['settle', 'f_nabdi', 'f_mkt', 'f_imp']], ['الموارد البشرية', ['team', 'approvals', 'myreq', 'hr', 'payroll', ['s', 'المملكة العربية السعودية'], 'hr_sa', 'hr_file', 'hr_leave', 'hr_eos', 'hr_wps']], ['الإدارة', ['docs', 'apps', 'companies', 'perms', 'next']]];
     const out = []; const used = new Set(); G.forEach(g => { out.push(['g', g[0], g[2] || 0]); g[1].forEach(k => { if (Array.isArray(k)) out.push(['sub', k[1]]); else if (by[k]) { out.push(by[k]); used.add(k); } }); });
     Object.keys(by).filter(k => !used.has(k)).forEach(k => out.push(by[k]));
     P.splice(0, P.length, ...out); }
