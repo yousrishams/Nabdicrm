@@ -358,7 +358,9 @@ function stmtHtml(n, f) {
   ${un.length ? `<p style="color:var(--mute);font-size:13px;margin-bottom:0">${un.length} حجوزات غير مسدَّدة بصافي ${sar(un.reduce((a, x) => a + x.due, 0))} ر.س.</p>` : ''}</div>`;
 }
 
-V.meetings = () => {
+const MTG = { open: false };
+const meetTools = () => { const lk = esc(linkOf(APPS.find(a => a[0] === 'meetings'))); return `<div class="card" style="margin-bottom:16px"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><button class="btn" data-mtgopen="1">${MTG.open ? 'إخفاء برنامج الاجتماعات' : '+ إضافة اجتماع جديد / إنشاء رابط'}</button><a class="btn g" target="_blank" rel="noopener" href="${lk}">فتح برنامج الاجتماعات في صفحة مستقلة</a></div>${MTG.open ? `<div style="margin-top:14px;border:1px solid var(--line);border-radius:12px;overflow:hidden"><iframe src="${lk}" title="برنامج اجتماعات نبضي" allow="clipboard-write" style="width:100%;height:calc(100vh - 160px);min-height:640px;border:0;display:block"></iframe></div>` : ''}</div>`; };
+const V_meetings = () => {
   svc('meetingsAll');
   const box = svcBox('meetingsAll'); if (box) return head('الاجتماعات', 'من برنامج اجتماعات نبضي.') + box;
   const d = X.meetingsAll.data, today = cairoDate();
@@ -375,6 +377,7 @@ V.meetings = () => {
   <div class="card" style="margin-top:16px"><h3>ملخصات الاجتماعات الأخيرة</h3>${past.length ? `<ul class="feed">${past.map(b => `<li><div><b>${esc(b.client || b.title || '—')}</b> — ${esc(b.staff || '')} <small>${esc(b.date || '')} ${esc(b.timeEg || '')}</small><div style="font-size:13.5px;margin-top:4px;white-space:pre-wrap">${esc(b.brief || '')}</div>${b.next ? `<div style="font-size:13px;margin-top:4px"><b>الخطوة التالية:</b> ${esc(b.next)}</div>` : ''}</div></li>`).join('')}</ul>` : '<div class="empty">لا توجد ملخصات.</div>'}</div>`;
 };
 
+V.meetings = () => { const h = V_meetings(); const i = h.indexOf('</div></div>') + 12; return h.slice(0, i) + meetTools() + h.slice(i); };
 const CTM = { m: '', f: 'all' };
 function ctrReport(cs) {
   const cur = cairoDate().slice(0, 7), mon = CTM.m || cur, ym = c => String(c.created || '').slice(0, 7);
@@ -990,6 +993,7 @@ document.addEventListener('click', ev => {
   const b = ev.target.closest('button'); if (!b) return;
   if (b.dataset.ctf !== undefined) { CTM.f = b.dataset.ctf; render(); return; }
   if (b.dataset.ctaf) { CTA.f = b.dataset.ctaf; render(); return; }
+  if (b.dataset.mtgopen) { MTG.open = !MTG.open; render(); return; }
   if (b.dataset.ctaopen) { CTA.open = !CTA.open; render(); return; }
   if (b.dataset.ctm !== undefined) { CTM.m = b.dataset.ctm; render(); return; }
   if (b.dataset.finAdd) { FM.form = { dir: 'in', co: CO.cur !== 'all' ? CO.cur : (allowedCos()[0] || 'nabdi') }; render(); return; }
@@ -1074,8 +1078,8 @@ const NG = { aiRead: aiReadFile,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
-HRSAM = await import('./hrsa.js?v=20261212i'); HRSAM.init(NG);
-ERPM = await import('./erp.js?v=20261212i'); ERPM.init(NG);
+HRSAM = await import('./hrsa.js?v=20261212j'); HRSAM.init(NG);
+ERPM = await import('./erp.js?v=20261212j'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
