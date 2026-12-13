@@ -326,6 +326,23 @@ function sugAcc(kind, party, text) {
   if (kind === 'sale') return /عمولة|عمولات/.test(text) ? '4110' : /اشتراك|خدمات|استشار/.test(text) ? '4120' : '4100';
   for (const [re, c] of KW) if (re.test(text) && accOf(c)[4].active) return c; return kind === 'buy' ? '5450' : '5900';
 }
+const LKW = [[/رواتب|أجور|راتب/, '5100'], [/تسويق|حملة|حملات|إعلان|اعلان/, '5300'], [/بيفاتيل|اشتراك|نظام|البرنامج|الرقم الموحد|الربط|OTP|رسائل|اتصال|إنترنت/, '5500'], [/إيجار|ايجار/, '5200'], [/رسوم|ضريبة|زكاة/, '5600'], [/ريموت|تشغيل|صيانة|مستلزمات/, '5400']];
+const ledgerAcc = t => { const h = LKW.find(k => k[0].test(t)); return h ? h[1] : '5900'; };
+const isoOf = v => { if (v instanceof Date && !isNaN(v)) return v.getFullYear() + '-' + String(v.getMonth() + 1).padStart(2, '0') + '-' + String(v.getDate()).padStart(2, '0'); const s = String(v == null ? '' : v).trim(); let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0'); m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/); if (m) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0'); return ''; };
+// سجل مدفوعات بجدول (Excel/CSV): يُقرأ محليًا سطرًا سطرًا، والأصول لا تُستورد كمصروف
+async function ledgerParse(f) {
+  await N.loadJS(N.XLSX_URL); const wb = XLSX.read(await f.arrayBuffer(), { cellDates: true }); const out = { rows: [], assets: [], bad: [] };
+  for (const sn of wb.SheetNames) {
+    const A = XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: '' }); const hi = A.findIndex(r => r.some(c => /البيان/.test(c)) && r.some(c => /المبلغ/.test(c))); if (hi < 0) continue;
+    const H = A[hi].map(c => String(c)), ix = re => H.findIndex(c => re.test(c)), cD = ix(/التاريخ/), cB = ix(/البيان/), cC = ix(/التصنيف|النوع/), cM = ix(/المبلغ/), cK = ix(/الشركة/);
+    A.slice(hi + 1).forEach((r, i) => { const amt = +String(r[cM]).replace(/[,\s]/g, ''), desc = String(r[cB] || '').trim(); if (!desc && !amt) return; const date = isoOf(r[cD]), n = hi + i + 2;
+      if (!desc || !(amt > 0)) { out.bad.push('سطر ' + n + ': بيان أو مبلغ غير صحيح'); return; }
+      if (cC >= 0 && /أصل/.test(String(r[cC]))) { out.assets.push({ desc, amt, date }); return; }
+      if (!date) { out.bad.push('سطر ' + n + ' «' + desc + '»: تاريخ غير صحيح'); return; }
+      out.rows.push({ desc, amt, date, co: cK >= 0 ? String(r[cK] || '').trim() : '', n }); });
+  }
+  return out;
+}
 function draftFrom(res, f, hint) {
   const ty = String(res.type || ''), warn = (res.warnings || []).slice(); let k = hint && hint !== 'auto' ? hint : /مبيعات/.test(ty) ? 'sale' : /إيصال/.test(ty) ? 'exp' : 'buy';
   if (!/فاتورة|إيصال/.test(ty)) warn.unshift('نوع المستند «' + (ty || 'غير معروف') + '» وليس فاتورة — راجعه قبل الاعتماد');
@@ -353,6 +370,11 @@ function inboxPage() {
 async function smRead(files) {
   const sm = ERP.S.sm; sm.errs = []; const arr = [...files]; let i = 0;
   for (const f of arr) { i++; sm.busy = `جارٍ قراءة ${i} من ${arr.length}: ${f.name}`; N.render();
+    if (/\.(xlsx|xls|csv)$/i.test(f.name)) { try { const L2 = await ledgerParse(f); if (L2.rows.length || L2.assets.length) {
+        const cs = cos(), coId = t => (cs.find(c => c[0] === t || c[1] === t) || [])[0] || (N.CO.cur !== 'all' ? N.CO.cur : (cs[0] || [])[0]);
+        for (const r of L2.rows) { const x = { k: 'exp', co: coId(r.co), party: r.desc, no: '', date: r.date, cur: 'SAR', net: d2(r.amt), vatRate: 0, desc: r.desc, acc: ledgerAcc(r.desc), file: f.name + ' · سطر ' + r.n, aiType: 'سجل مدفوعات', warn: [] }; await saveRec('draft', 'مسودة', x.co, x); }
+        if (L2.assets.length) sm.errs.push('«' + f.name + '»: ' + L2.assets.length + ' بنود أصول بإجمالي ' + sar(L2.assets.reduce((a, b) => a + b.amt, 0)) + ' ر.س لم تُستورد كمصروفات — سجّلها من «الأصول الثابتة»: ' + L2.assets.map(a => a.desc).join('، '));
+        L2.bad.forEach(b => sm.errs.push('«' + f.name + '» ' + b)); N.audit('استيراد سجل مدفوعات: ' + f.name + ' (' + L2.rows.length + ' سطرًا)'); continue; } } catch (e) { sm.errs.push(f.name + ': ' + (e.message || 'تعذّرت القراءة')); continue; } }
     try { const res = await N.aiRead(f, sm.hint === 'sale' ? 'فاتورة مبيعات' : sm.hint === 'buy' ? 'فاتورة مشتريات' : sm.hint === 'exp' ? 'إيصال مصروف' : ''); const x = draftFrom(res, f, sm.hint); await saveRec('draft', 'مسودة', x.co, x); N.audit('قراءة ذكية: ' + f.name); }
     catch (e) { sm.errs.push(f.name + ': ' + (e.message || 'تعذّرت القراءة')); } }
   sm.busy = ''; N.render();
