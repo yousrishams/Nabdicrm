@@ -802,7 +802,7 @@ V.docs = () => {
   ${can ? `<label class="card" id="drop" style="display:block;text-align:center;border:2px dashed var(--line);padding:30px;cursor:pointer"><b style="display:block;font-size:16px;margin-bottom:4px">${DC.busy ? '<span class="spin"></span> ' + esc(DC.busy) : 'اسحب الملف هنا أو اضغط للاختيار'}</b><span style="color:var(--mute);font-size:13px">PDF، صور، Excel، CSV — حتى 10 ميجابايت</span><input type="file" id="dFile" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv" hidden ${DC.busy ? 'disabled' : ''}></label>
   <div style="margin-top:10px"><input id="dWish" placeholder="ماذا تريد من الملف؟ (اختياري) مثال: سجّلها على شركة الاستيراد واحسب الضريبة" style="${inp}"></div>` : ''}
   ${DC.cur ? docCard(DC.cur) : ''}
-  <div class="card scroll" style="margin-top:16px"><h3>أرشيف المستندات</h3>${DC.list.filter(d => !d.plan && (CO.cur === 'all' || d.company_id === CO.cur)).length ? `<table class="stack"><thead><tr><th>الملف</th><th>النوع</th><th>الشركة</th><th>الطرف</th><th>الإجمالي</th><th>التاريخ</th><th></th></tr></thead><tbody>${DC.list.filter(d => !d.plan && (CO.cur === 'all' || d.company_id === CO.cur)).map(d => `<tr><td data-l="الملف">${esc(d.file)}</td><td data-l="النوع">${esc(d.type || '—')}</td><td data-l="الشركة">${esc(coName(d.company_id))}</td><td data-l="الطرف">${esc(d.party || '—')}</td><td data-l="الإجمالي" class="num">${d.total ? sar(d.total) + ' ' + esc(d.currency || '') : '—'}</td><td data-l="التاريخ" class="num">${new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td><button class="btn g" data-dopen="${esc(d.id)}" style="min-height:34px">عرض</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">لم تُرفع مستندات بعد.</div>'}</div>`;
+  <div class="card scroll" style="margin-top:16px"><h3>أرشيف المستندات</h3>${DC.list.filter(d => !d.plan && !d.void && (CO.cur === 'all' || d.company_id === CO.cur)).length ? `<table class="stack"><thead><tr><th>الملف</th><th>النوع</th><th>الشركة</th><th>الطرف</th><th>الإجمالي</th><th>التاريخ</th><th></th></tr></thead><tbody>${DC.list.filter(d => !d.plan && !d.void && (CO.cur === 'all' || d.company_id === CO.cur)).map(d => `<tr><td data-l="الملف">${esc(d.file)}</td><td data-l="النوع">${esc(d.type || '—')}</td><td data-l="الشركة">${esc(coName(d.company_id))}</td><td data-l="الطرف">${esc(d.party || '—')}</td><td data-l="الإجمالي" class="num">${d.total ? sar(d.total) + ' ' + esc(d.currency || '') : '—'}</td><td data-l="التاريخ" class="num">${new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td><button class="btn g" data-dopen="${esc(d.id)}" style="min-height:34px">عرض</button>${ME.mgr ? ` <button class="btn g" data-ddel="${esc(d.id)}" style="min-height:34px;color:#b42318">إلغاء</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لم تُرفع مستندات بعد.</div>'}</div>`;
 };
 async function docDone(id, send) {
   const d = (DC.list || []).find(x => x.id === id); if (!d) return;
@@ -1014,6 +1014,7 @@ document.addEventListener('click', ev => {
   if (b.id === 'stAddBtn') { HR.add = true; HR.sel = ''; render(); return; }
   if (b.id === 'stX') { HR.add = false; render(); return; }
   if (b.id === 'stDel') { stopStaff(); return; }
+  if (b.dataset.ddel) { const d = (DC.list || []).find(x => x.id === b.dataset.ddel); if (!d || !ME.mgr) return; if (!confirm('إلغاء هذا المستند؟ سيُخفى من الأرشيف ومن الأرقام المالية.')) return; (async () => { try { const up = { ...d, void: true, voidBy: ME.name, voidAt: Date.now() }; await setDoc(doc(col('adm_docs'), d.id), up); Object.assign(d, up); if (DC.cur && DC.cur.id === d.id) DC.cur = null; audit('إلغاء مستند ' + (d.file || d.id)); alertMsg('أُلغي المستند', true); render(); } catch (e) { alertMsg('تعذّر الإلغاء: ' + (e?.code || '')); } })(); return; }
   if (b.dataset.dopen) { DC.cur = (DC.list || []).find(x => x.id === b.dataset.dopen) || null; render(); setTimeout(() => $('dCur') && $('dCur').scrollIntoView({ behavior: 'smooth' }), 50); return; }
   if (b.dataset.papply) { const d = (DC.list || []).find(x => x.id === b.dataset.papply); if (d) applyPayDoc(d).then(a => { alertMsg(a.ok ? 'طُبّق الملف على مسودة ' + a.m : a.msg, a.ok); render(); }).catch(e => alertMsg('تعذّر التطبيق: ' + (e?.code || e.message))); return; }
   if (b.dataset.pgo) { HR.month = b.dataset.pgo; render(); return; }
@@ -1082,8 +1083,8 @@ const NG = { aiRead: aiReadFile,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
-HRSAM = await import('./hrsa.js?v=20261214d'); HRSAM.init(NG);
-ERPM = await import('./erp.js?v=20261214d'); ERPM.init(NG);
+HRSAM = await import('./hrsa.js?v=20261214e'); HRSAM.init(NG);
+ERPM = await import('./erp.js?v=20261214e'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
