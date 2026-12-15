@@ -447,7 +447,7 @@ async function ledgerParse(f) {
     const H = A[hi].map(c => String(c)), ix = re => H.findIndex(c => re.test(c)), cD = ix(/التاريخ/), cB = ix(/البيان/), cC = ix(/التصنيف|النوع/), cM = ix(/المبلغ/), cK = ix(/الشركة/), cP = ix(/المورد|الطرف/);
     A.slice(hi + 1).forEach((r, i) => { const amt = +String(r[cM]).replace(/[,\s]/g, ''), desc = String(r[cB] || '').trim(); if (!desc && !amt) return; const date = isoOf(r[cD]), n = hi + i + 2;
       if (!desc || !(amt > 0)) { out.bad.push('سطر ' + n + ': بيان أو مبلغ غير صحيح'); return; }
-      if (cC >= 0 && /أصل/.test(String(r[cC]))) { out.assets.push({ desc, amt, date }); return; }
+      if (cC >= 0 && /أصل/.test(String(r[cC]))) { out.assets.push({ desc, amt, date: date || today(), co: cK >= 0 ? String(r[cK] || '').trim() : '' }); return; }
       if (!date) { out.bad.push('سطر ' + n + ' «' + desc + '»: تاريخ غير صحيح'); return; }
       out.rows.push({ desc, amt, date, co: cK >= 0 ? String(r[cK] || '').trim() : '', party: cP >= 0 ? String(r[cP] || '').trim() : '', n }); });
   }
@@ -495,7 +495,7 @@ async function smRead(files) {
     if (/\.(xlsx|xls|csv)$/i.test(f.name)) { try { const L2 = await ledgerParse(f); if (L2.rows.length || L2.assets.length) {
         const cs = cos(), coId = t => (cs.find(c => c[0] === t || c[1] === t) || [])[0] || (N.CO.cur !== 'all' ? N.CO.cur : (cs[0] || [])[0]);
         for (const r of L2.rows) { const hit = matchParty((r.party || '') + ' ' + (r.desc || '')), pn = hit ? hit.x.name : (r.party || ''), wn = hit ? ['🔗 مطابق لحساب «' + pn + '» — راجعه ثم اعتمده، وبعدها وجّهه للمورد من كشف الحساب'] : (r.party ? ['مورد جديد «' + r.party + '» — سيُنشأ له حساب عند الاعتماد'] : []); const x = { k: pn ? 'buy' : 'exp', paid: '1', co: coId(r.co), party: pn, no: '', date: r.date, cur: 'SAR', net: d2(r.amt), vatRate: 0, desc: r.desc, acc: ledgerAcc(r.desc), file: f.name + ' · سطر ' + r.n, aiType: 'سجل مدفوعات', warn: wn }; await saveRec('draft', 'مسودة', x.co, x); }
-        if (L2.assets.length) sm.errs.push('«' + f.name + '»: ' + L2.assets.length + ' بنود أصول بإجمالي ' + sar(L2.assets.reduce((a, b) => a + b.amt, 0)) + ' ر.س لم تُستورد كمصروفات — سجّلها من «الأصول الثابتة»: ' + L2.assets.map(a => a.desc).join('، '));
+        if (L2.assets.length) { for (const a of L2.assets) await saveRec('asset', 'أصل ثابت', coId(a.co), { name: a.desc, cls: '1520', date: a.date, cost: d2(a.amt), vat: 0, cur: 'SAR', life: 5, salvage: 0, payAcc: '1110' }); sm.errs.push('✓ سُجّل ' + L2.assets.length + ' أصل ثابت من «' + f.name + '» بإجمالي ' + sar(L2.assets.reduce((a, b) => a + b.amt, 0)) + ' ر.س (عمر 5 سنوات، مدفوع من البنك) — راجعها من «الأصول الثابتة» وعدّل ما يلزم'); }
         L2.bad.forEach(b => sm.errs.push('«' + f.name + '» ' + b)); N.audit('استيراد سجل مدفوعات: ' + f.name + ' (' + L2.rows.length + ' سطرًا)'); continue; } } catch (e) { sm.errs.push(f.name + ': ' + (e.message || 'تعذّرت القراءة')); continue; } }
     try { const res = await N.aiRead(f, sm.hint === 'sale' ? 'فاتورة مبيعات' : sm.hint === 'buy' ? 'فاتورة مشتريات' : sm.hint === 'exp' ? 'إيصال مصروف' : ''); const x = draftFrom(res, f, sm.hint); await saveRec('draft', 'مسودة', x.co, x); N.audit('قراءة ذكية: ' + f.name); }
     catch (e) { sm.errs.push(f.name + ': ' + (e.message || 'تعذّرت القراءة')); } }
