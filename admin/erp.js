@@ -700,6 +700,7 @@ export function init(NG) {
     const out = []; const used = new Set(); G.forEach(g => { out.push(['g', g[0], g[2] || 0]); g[1].forEach(k => { if (Array.isArray(k)) out.push(['sub', k[1]]); else if (by[k]) { out.push(by[k]); used.add(k); } }); });
     Object.keys(by).filter(k => !used.has(k)).forEach(k => out.push(by[k]));
     P.splice(0, P.length, ...out); }
+  { const oc = N.V.companies; if (oc) N.V.companies = () => oc() + modalHtml(); }
   N.V.finance = wrap(finDash); N.V.f_sales = wrap(() => docPage('sale')); N.V.f_buy = wrap(() => docPage('buy')); N.V.f_parties = wrap(partiesPage); N.V.f_adv = wrap(advPage); N.V.f_exp = wrap(expPage); N.V.f_bank = wrap(bankPage); N.V.f_assets = wrap(assetsPage); N.V.f_nabdi = wrap(nabdiPage); N.V.f_gl = wrap(glPage); N.V.f_cc = wrap(() => ccPage('cc')); N.V.f_mkt = wrap(() => ccPage('mkt')); N.V.f_recon = wrap(reconPage); N.V.f_inbox = wrap(inboxPage); N.V.f_rep = wrap(repPage); N.V.f_bud = wrap(budgetPage); N.V.f_imp = () => '<div class="card" style="padding:0;overflow:hidden"><iframe src="import-calc.html?v=20261209b" title="حاسبة قرار الاستيراد" style="width:100%;height:calc(100vh - 120px);min-height:640px;border:0;display:block"></iframe></div>';
   const loadCustom = () => { ERP.custom = (N.DC.list || []).filter(d => d.erp === 'acct' && !d.void && d.x).map(d => ({ ...d.x, id: d.id })); rebuild(); };
   const origRender = N.render; N.onBeforeRender = () => { if (ERP.S.pe) bSync(); loadCustom(); };

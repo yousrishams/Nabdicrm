@@ -73,7 +73,7 @@ async function loadCompanies() {
 }
 const coOk = id => (CO.cur === 'all' || id === CO.cur) && allowedCos().includes(id || 'nabdi');
 const companiesView = () => head('الشركات والأقسام', 'أضف شركة أو قسمًا، فيظهر فورًا في اختيار الشركة أعلى الصفحات وفي الصلاحيات وملفات الموظفين والمالية.') + `
-  <div class="grid two"><div class="card"><h3>شركات المجموعة (${COMPANIES.length})</h3>${COMPANIES.map(c => `<div style="padding:10px 0;border-bottom:1px solid var(--line2)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${esc(c[1])}</b>${c[0] === 'nabdi' ? '<span class="tag">مرتبطة ببيانات الـCRM</span>' : `<button class="btn g" data-coarch="${esc(c[0])}" style="min-height:32px;color:var(--bad)">إخفاء</button>`}</div><div class="chips" style="margin-top:6px">${(c[2] || []).map(d => `<span class="tag">${esc(d)}</span>`).join('') || '<small style="color:var(--mute)">لا أقسام بعد</small>'}</div></div>`).join('')}</div>
+  <div class="grid two"><div class="card"><h3>شركات المجموعة (${COMPANIES.length})</h3>${COMPANIES.map(c => `<div style="padding:10px 0;border-bottom:1px solid var(--line2)"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${esc(c[1])}</b><span style="display:flex;gap:6px;align-items:center"><button class="btn" data-e="csetopen:${esc(c[0])}" style="min-height:32px">🖼 الشعار والترويسة والبيانات الرسمية</button>${c[0] === 'nabdi' ? '<span class="tag">مرتبطة ببيانات الـCRM</span>' : `<button class="btn g" data-coarch="${esc(c[0])}" style="min-height:32px;color:var(--bad)">إخفاء</button>`}</span></div><div class="chips" style="margin-top:6px">${(c[2] || []).map(d => `<span class="tag">${esc(d)}</span>`).join('') || '<small style="color:var(--mute)">لا أقسام بعد</small>'}</div></div>`).join('')}</div>
   <div class="grid" style="align-content:start"><div class="card"><h3>إضافة شركة</h3><form id="coAdd" style="display:grid;gap:10px"><input id="coN" required placeholder="اسم الشركة" style="${inp}"><input id="coD" placeholder="الأقسام، مفصولة بفاصلة (اختياري)" style="${inp}"><button class="btn" style="justify-content:center;min-height:44px">إضافة الشركة</button></form></div>
   <div class="card"><h3>إضافة قسم</h3><form id="depAdd" style="display:grid;gap:10px"><select id="depC" style="${inp}">${COMPANIES.map(c => `<option value="${esc(c[0])}">${esc(c[1])}</option>`).join('')}</select><input id="depN" required placeholder="اسم القسم" style="${inp}"><button class="btn" style="justify-content:center;min-height:44px">إضافة القسم</button></form></div></div></div>`;
 async function saveCompany(id, patch, what) {
@@ -1083,8 +1083,8 @@ const NG = { aiRead: aiReadFile,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
-HRSAM = await import('./hrsa.js?v=20261215m'); HRSAM.init(NG);
-ERPM = await import('./erp.js?v=20261215m'); ERPM.init(NG);
+HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
+ERPM = await import('./erp.js?v=20261215n'); ERPM.init(NG);
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
