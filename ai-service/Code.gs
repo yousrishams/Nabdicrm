@@ -410,3 +410,125 @@ function parseLoose_(text) {
   if (safe < 0) return null;
   try { return JSON.parse(t.slice(0, safe).replace(/,\s*$/, '') + safeStack.reverse().map(x => x === '{' ? '}' : ']').join('')); } catch (e) { return null; }
 }
+
+// ================= (5) مزامنة «قيود نبضي المتكامل» مع وافِق (شركة نبضي) =================
+// الشيت هو المصدر: كل قيد جديد يظهر في تبويب «القيود» يُرسَل إلى وافِق كقيد يدوي.
+// الإعداد: Project Settings ← Script properties ← WAFEQ_API_KEY (مفتاح وافِق — يضعه المدير بنفسه، لا يُكتب في أي ملف).
+const WQ_BASE = 'https://api.wafeq.com/v1';
+const WQ_TAB = 'مزامنة وافق';
+/** حسابات الشيت ← رموزها في وافِق (شركة نبضي) */
+const WQ_ACC = { 'البنك': '1113', 'مستحقات من ماي فاتورة': '116', 'مستحقات من تمارا': '117', 'مستحقات مزودي الخدمة': '220', 'إيراد عمولات الوساطة': '417', 'ضريبة القيمة المضافة — مخرجات': '218', 'مستحقات أرامكس (شحن)': '118' };
+/** أسماء الجهات في الشيت التي تختلف عن اسمها في وافِق */
+const WQ_ALIAS = { 'مجمع الرازي الدولي': 'مجمع الرازي الدولي الطبي', 'أرامكس': 'اراميكس', 'مركز المتحالف للاشعة التشخيصية': 'مركز المتحالف للاشعة التشخيصيه' };
+/** قيود أُدخلت في وافِق يدويًا قبل تشغيل المزامنة — لا تُرسَل مرة ثانية */
+const WQ_PRE = ['B-0001/1', 'B-0001/2', 'B-0002/1', 'B-0002/2', 'B-0002/3', 'B-0002/4', 'B-0003/1', 'B-0003/2', 'B-0003/3', 'B-0004/1', 'B-0004/2', 'B-0004/3'];
+const WQ_MAX_PER_RUN = 25;
+
+function wqKey_() { const k = prop('WAFEQ_API_KEY'); if (!k) throw new Error('ضع WAFEQ_API_KEY في Script properties'); return k; }
+function wqCall_(method, path, body, idem) {
+  const h = { Authorization: 'Api-Key ' + wqKey_(), Accept: 'application/json' };
+  if (idem) h['X-Wafeq-Idempotency-Key'] = idem;
+  const o = { method, headers: h, muteHttpExceptions: true };
+  if (body) { o.contentType = 'application/json'; o.payload = JSON.stringify(body); }
+  const r = UrlFetchApp.fetch(/^https?:/.test(path) ? path : WQ_BASE + path, o), t = r.getContentText(); let d = null;
+  try { d = JSON.parse(t); } catch (e) {}
+  return { code: r.getResponseCode(), data: d, text: t };
+}
+function wqList_(path) {
+  let out = [], url = path, n = 0;
+  while (url && n++ < 30) { const r = wqCall_('get', url); if (r.code !== 200 || !r.data) throw new Error('فشل جلب ' + path + ' (' + r.code + ')'); out = out.concat(r.data.results || []); url = r.data.next || null; }
+  return out;
+}
+function wqMaps_() {
+  const accs = {}; wqList_('/accounts/').forEach(a => { const c = String(a.code || a.account_code || '').trim(); if (c) accs[c] = a.id; });
+  const cons = wqList_('/contacts/').map(c => ({ id: c.id, n: normAr_(c.name) }));
+  return { accs, cons };
+}
+function wqContact_(maps, name) {
+  const want = normAr_(WQ_ALIAS[name] || name); if (!want) return null;
+  const exact = maps.cons.filter(c => c.n === want); if (exact.length === 1) return exact[0].id;
+  if (exact.length > 1) return null;
+  const part = maps.cons.filter(c => want.length > 5 && (c.n.includes(want) || want.includes(c.n)));
+  return part.length === 1 ? part[0].id : null;
+}
+/** يقرأ تبويب «القيود» ويجمّع السطور حسب رقم القيد */
+function wqEntries_() {
+  const v = SpreadsheetApp.openById(QUYOOD_ID).getSheetByName('القيود').getDataRange().getValues();
+  const hi = v.findIndex(r => String(r[0]).trim() === 'رقم القيد'); if (hi < 0) throw new Error('لم أجد رأس جدول القيود');
+  const g = {}, order = [];
+  v.slice(hi + 1).forEach(r => {
+    const id = String(r[0] || '').trim(); if (!id) return;
+    if (!g[id]) { g[id] = { id, date: ymd_(r[1]), type: String(r[2] || '').trim(), lines: [] }; order.push(id); }
+    g[id].lines.push({ acc: String(r[3] || '').trim(), con: String(r[4] || '').trim(), desc: String(r[5] || '').trim(), dr: num_(r[6]), cr: num_(r[7]) });
+  });
+  return order.map(k => g[k]);
+}
+function wqHash_(e) { return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify([e.date, e.lines])).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join(''); }
+function wqUuid_(s) { const h = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, s).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join(''); return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20, 32); }
+function wqTracker_() {
+  const ss = SpreadsheetApp.openById(QUYOOD_ID); let sh = ss.getSheetByName(WQ_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(WQ_TAB); sh.setRightToLeft(true);
+    sh.appendRow(['رقم القيد', 'الحالة', 'الوقت', 'رقمه في وافِق', 'البصمة', 'ملاحظة']); sh.setFrozenRows(1);
+    WQ_PRE.forEach(id => sh.appendRow([id, 'تم', new Date(), '', '', 'أُدخل في وافِق يدويًا قبل تشغيل المزامنة']));
+  }
+  const rows = sh.getDataRange().getValues(), map = {};
+  rows.slice(1).forEach((r, i) => { if (r[0]) map[String(r[0]).trim()] = { row: i + 2, status: String(r[1]), hash: String(r[4] || ''), note: String(r[5] || '') }; });
+  return { sh, map };
+}
+function wqSet_(t, id, status, wid, hash, note) {
+  const vals = [id, status, new Date(), wid || '', hash || '', note || '']; const cur = t.map[id];
+  if (cur) { t.sh.getRange(cur.row, 1, 1, 6).setValues([vals]); cur.status = status; cur.hash = hash || ''; cur.note = note || ''; }
+  else { t.sh.appendRow(vals); t.map[id] = { row: t.sh.getLastRow(), status, hash: hash || '', note: note || '' }; }
+}
+/** يبني جسم الطلب لقيد واحد، أو يعيد { error } */
+function wqBuild_(e, maps) {
+  if (e.lines.length < 2) return { error: 'قيد ناقص الأسطر' };
+  const lines = []; let sum = 0;
+  for (const l of e.lines) {
+    const code = WQ_ACC[l.acc]; if (!code) return { error: 'حساب غير معرّف في المزامنة: ' + l.acc };
+    const aid = maps.accs[code]; if (!aid) return { error: 'حساب ' + code + ' غير موجود في وافِق' };
+    const amt = Math.round((l.dr - l.cr) * 100) / 100; sum += amt;
+    const li = { account: aid, amount: amt, amount_to_bcy: amt, currency: 'SAR', description: l.desc };
+    if (l.con) { const cid = wqContact_(maps, l.con); if (!cid) return { error: 'الجهة غير موجودة أو مكررة في وافِق: ' + l.con }; li.contact = cid; }
+    lines.push(li);
+  }
+  if (Math.abs(sum) > 0.005) return { error: 'القيد غير متوازن (' + sum.toFixed(2) + ')' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(e.date)) return { error: 'تاريخ غير صالح: ' + e.date };
+  return { body: { date: e.date, reference: e.id, external_id: 'nabdi-' + e.id, notes: e.type + ' — ' + e.id + ' (من قيود نبضي المتكامل)', line_items: lines } };
+}
+/** المزامنة: dry = معاينة بلا إرسال، one = أول قيد جديد فقط */
+function wqSync_(dry, one) {
+  const t = wqTracker_(), maps = wqMaps_(), res = { sent: [], errors: [], changed: [], preview: [] };
+  for (const e of wqEntries_()) {
+    const h = wqHash_(e), cur = t.map[e.id];
+    if (cur && cur.status === 'تم') { if (cur.hash && cur.hash !== h) { res.changed.push(e.id); if (!dry) wqSet_(t, e.id, 'تغيّر بعد الإرسال — راجع', '', cur.hash, 'عُدّل القيد في الشيت بعد إرساله؛ لم يُرسَل تعديل'); } continue; }
+    if (cur && /^تغيّر/.test(cur.status)) continue;
+    if (res.sent.length + res.preview.length >= (one ? 1 : WQ_MAX_PER_RUN)) break;
+    const b = wqBuild_(e, maps);
+    if (b.error) { if (!(cur && cur.status === 'خطأ' && cur.note === b.error)) res.errors.push(e.id + ': ' + b.error); if (!dry) wqSet_(t, e.id, 'خطأ', '', h, b.error); continue; }
+    if (dry) { res.preview.push(e.id); continue; }
+    const r = wqCall_('post', '/manual-journals/', b.body, wqUuid_('nabdi-' + e.id + '-' + h));
+    if (r.code >= 200 && r.code < 300) { res.sent.push(e.id); wqSet_(t, e.id, 'تم', (r.data && r.data.id) || '', h, ''); }
+    else { const m = 'رفض وافِق (' + r.code + '): ' + String(r.text).slice(0, 300); res.errors.push(e.id + ': ' + m); wqSet_(t, e.id, 'خطأ', '', h, m); }
+  }
+  return res;
+}
+/** تشغيل يدوي: التحقق من المفتاح */
+function wafeqCheckKey() { ownerOnly_(); const r = wqCall_('get', '/organization/'); Logger.log(r.code === 200 ? 'المفتاح سليم — المنشأة: ' + ((r.data && (r.data.name || r.data.legal_name)) || '') : 'فشل (' + r.code + '): ' + String(r.text).slice(0, 200)); }
+/** تشغيل يدوي: معاينة بلا إرسال */
+function wafeqPreview() { ownerOnly_(); const r = wqSync_(true, false); Logger.log('سيُرسَل: ' + (r.preview.join('، ') || 'لا شيء') + '\nتغيّر بعد الإرسال: ' + (r.changed.join('، ') || 'لا شيء') + '\nأخطاء: ' + (r.errors.join(' | ') || 'لا شيء')); }
+/** تشغيل يدوي: إرسال أول قيد جديد فقط (للتجربة الأولى) */
+function wafeqSendOne() { ownerOnly_(); const r = wqSync_(false, true); Logger.log('أُرسل: ' + (r.sent.join('، ') || 'لا شيء') + '\nأخطاء: ' + (r.errors.join(' | ') || 'لا شيء')); }
+/** المزامنة الكاملة — تُستدعى من المشغّل التلقائي أو يدويًا */
+function wafeqSyncNow() {
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(20000)) return;
+  try {
+    const r = wqSync_(false, false);
+    if (r.errors.length || r.changed.length) { try { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'مزامنة وافِق — تحتاج مراجعة', 'أخطاء:\n' + r.errors.join('\n') + '\n\nقيود تغيّرت بعد إرسالها:\n' + r.changed.join('\n') + '\n\nراجع تبويب «' + WQ_TAB + '» في شيت قيود نبضي.'); } catch (e) {} }
+    Logger.log('أُرسل ' + r.sent.length + ' — أخطاء ' + r.errors.length);
+  } finally { lock.releaseLock(); }
+}
+/** تشغيل مرة واحدة: مزامنة تلقائية كل 15 دقيقة */
+function wafeqAutoOn() { ownerOnly_(); wafeqAutoOff(); ScriptApp.newTrigger('wafeqSyncNow').timeBased().everyMinutes(15).create(); }
+function wafeqAutoOff() { ownerOnly_(); ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'wafeqSyncNow').forEach(t => ScriptApp.deleteTrigger(t)); }
