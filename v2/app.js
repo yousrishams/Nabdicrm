@@ -874,6 +874,8 @@ function setupDash() {
 // ---------------- الدعم الفني (نفس بيانات supportProjects بتاعة النسخة الحالية) ----------------
 const deptOf = e => { const s = String(e?.department || e?.roleDepartment || ''); if (s.includes('الدعم') || String(e?.name || '').includes('دعم فني')) return 'الدعم الفني'; return s; };
 const isSupport = e => deptOf(e) === 'الدعم الفني';
+// صلاحيات الدعم الفني: القسم الأساسي، أو القسم الإضافي للمشرف (supScope)
+const hasSupport = e => isSupport(e) || (accessOf(e) === 'supervisor' && SCOPE[e?.id] === 'الدعم الفني');
 const SUP_STEPS = ['مراجعة البيانات', 'طلب واستكمال البيانات الناقصة', 'تجهيز ورفع المنتجات والخدمات', 'رفع بيانات الدكاترة والصور', 'إدخال مواعيد الدكاترة', 'مراجعة الجودة', 'إرسال النسخة للعميل للمراجعة', 'تنفيذ تعديلات العميل', 'النشر والتسليم النهائي'];
 const ST_STATUSES = ['جديدة', 'جاري التنفيذ', 'انتظار العميل', 'مكتملة'];
 const ST_PRIORITY = ['عادية', 'عالية', 'عاجلة'];
@@ -882,7 +884,7 @@ const isDoneSt = s => ['مكتمل', 'مكتملة', 'مكتمله', 'تم', 'ت
 const S = { projects: new Map(), unsub: null, scope: 'active', open: new Set() };
 // الحذف للمدير ولمشرفة الدعم الفني أماني
 const canDeleteFiles = () => isMgr() || (accessOf(state.me) === 'supervisor' && normName(state.me?.name).split(' ')[0] === 'اماني');
-const canManageSupport = () => { const lvl = accessOf(state.me); return lvl === 'manager' || (lvl === 'supervisor' && isSupport(state.me)); };
+const canManageSupport = () => { const lvl = accessOf(state.me); return lvl === 'manager' || (lvl === 'supervisor' && hasSupport(state.me)); };
 const actor = () => state.me?.id === 'manager' ? 'المدير العام' : state.me?.name || '';
 function startSupport() {
   if (S.unsub) return;
@@ -994,7 +996,7 @@ async function projAction(kind, id) {
   try {
     const now = new Date().toISOString(), me = actor();
     if (kind === 'accept') {
-      if (!isSupport(state.me) && accessOf(state.me) !== 'manager') throw new Error('الاستلام متاح لموظفي الدعم الفني فقط');
+      if (!hasSupport(state.me) && accessOf(state.me) !== 'manager') throw new Error('الاستلام متاح لموظفي الدعم الفني فقط');
       await mutateProject(id, p => { if (p.handoffStatus !== 'تم إرسال رابط البيانات') throw new Error('تم استلام الملف أو تغيرت حالته، يرجى تحديث الصفحة'); p.handoffStatus = 'تم الاستلام'; p.receivedBy = me; p.receivedAt = now; if (!(p.tasks || []).filter(t => !t.deletedAt).length) p.tasks = SUP_STEPS.map((title, i) => ({ id: 'st_' + Date.now() + '_' + i, title, agent: me, due: '', status: 'جديدة', priority: 'عادية', notes: '', createdAt: now })); });
       S.open.add(id); toast('✓ تم استلام الملف وفتح مهامه', 'ok');
     } else if (kind === 'return') {
@@ -2919,8 +2921,8 @@ async function noteAction(kind, id) {
 
 // ---------- 6) نشرات الدعم ----------
 const BL = { list: [], unsub: null };
-const canSeeBulletins = () => isMgr() || isSupport(state.me);
-const canPublish = () => isMgr() || (isSup() && isSupport(state.me));
+const canSeeBulletins = () => isMgr() || hasSupport(state.me);
+const canPublish = () => isMgr() || (isSup() && hasSupport(state.me));
 function startBulletins() {
   if (BL.unsub || !canSeeBulletins()) return;
   BL.unsub = onSnapshot(query(col('tasks'), where('taskType', '==', 'support_bulletin')), s => { BL.list = []; s.forEach(d => { const x = d.data(); if (!x.deletedAt) BL.list.push({ ...x, _docId: d.id }); }); BL.list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)); renderBulletins(); updateBell(); }, () => {});
@@ -2948,7 +2950,7 @@ function bellItems() {
   if (S.projects.size) {
     const recent = t => Date.now() - (Date.parse(t) || 0) < 3 * 864e5, mineName = normName(actor());
     for (const p of liveProjects()) {
-      if (canManageSupport() || isSupport(state.me)) {
+      if (canManageSupport() || hasSupport(state.me)) {
         if (p.handoffStatus === 'تم إرسال رابط البيانات' && recent(p.sentAt)) out.push({ key: 'sp:' + p._docId + ':' + (p.sentAt || ''), title: `ملف عميل جديد: ${p.clientName || ''}`, sub: `أرسلته ${p.sender || 'خدمة العملاء'} — بانتظار الاستلام`, at: Date.parse(p.sentAt) || 0, go: () => { S.open.add(p._docId); setTab('support'); } });
       }
       if (p.handoffStatus === 'مرتجع لخدمات العملاء' && recent(p.returnedAt) && (normName(p.sender) === mineName || accessOf(state.me) !== 'employee')) out.push({ key: 'spr:' + p._docId + ':' + (p.returnedAt || ''), title: `أعاد الدعم الفني ملف: ${p.clientName || ''}`, sub: `السبب: ${p.returnedReason || '—'}`, at: Date.parse(p.returnedAt) || 0, go: () => { const c = [...state.clients.values()].find(x => x.id === p.clientId); if (c) openClient(c); } });
@@ -3258,7 +3260,7 @@ function startApp(emp) {
   state.me = emp;
   loadFeatures();
   try { startSupport(); } catch (e) {}
-  loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); setTab(state.tab); } catch (e) {} });
+  loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); if (hasSupport(emp)) { document.querySelector('.supnav')?.classList.remove('hidden'); startSupport(); } setTab(state.tab); } catch (e) {} });
   $('loginView').classList.add('hidden'); $('appView').classList.remove('hidden');
   $('whoName').textContent = emp.name;
   $('whoAvatar').textContent = String(emp.name || '؟').trim().charAt(0);
@@ -3268,7 +3270,7 @@ function startApp(emp) {
     document.querySelectorAll('.mgrsup,.mgrsec').forEach(b => b.classList.remove('hidden'));
     if (lvl === 'supervisor' && !supIsCS(emp)) document.querySelector('[data-tab="kpi"]').classList.add('hidden');
     document.querySelector('.agentrep').classList.add('hidden');
-    if (lvl === 'manager' || isSupport(emp)) { document.querySelector('.supnav').classList.remove('hidden'); startSupport(); }
+    if (lvl === 'manager' || hasSupport(emp)) { document.querySelector('.supnav').classList.remove('hidden'); startSupport(); }
     setupDash();
     setupReports();
     startItasks();
