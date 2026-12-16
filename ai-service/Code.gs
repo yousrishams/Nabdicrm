@@ -701,7 +701,7 @@ function transcribe_(b) {
   const prompt = 'تسجيل بلهجة مصرية عن عملاء وإجراءات واجتماعات لشركة نبضي الطبية: عيادة، مركز طبي، مجمع، مستشفى، صيدلية، مكالمة، واتساب، اجتماع، ديمو، متابعة، مهتم، توقيت الرياض.' + (names.length ? ' أسماء قد تُذكر: ' + names.join('، ') + '.' : '');
   const blob = Utilities.newBlob(Utilities.base64Decode(raw), mime, 'a.' + ext);
   let last = '';
-  for (const model of ['gpt-4o-transcribe', 'whisper-1']) {
+  for (const model of ['gpt-4o-transcribe', 'gpt-transcribe', 'whisper-1']) {
     const r = UrlFetchApp.fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'post', headers: { Authorization: 'Bearer ' + key }, muteHttpExceptions: true,
       payload: { file: blob, model: model, language: 'ar', prompt: prompt, response_format: 'json', temperature: '0' } });
     const code = r.getResponseCode(); let o = {}; try { o = JSON.parse(r.getContentText()); } catch (e) {}
