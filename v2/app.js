@@ -346,6 +346,7 @@ const FEAT_LIST = [
   ['actionCenter', 'لوحة «مطلوب الآن»', 'لوحة في صفحة اليوم: عملاء يحتاجون عقدًا، ومتابعة التعاقدات حتى الرفع على المنصة'],
   ['contract', 'زر إنشاء العقد', 'زر «إنشاء عقد الانضمام» في بطاقة العميل يفتح نظام العقود بالبيانات جاهزة'],
   ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
+  ['readiness', 'جاهزية بيانات العقد', 'شريط في بطاقة العميل وصندوق في «مطلوب الآن» يوضّحان ما ينقص من بيانات التعاقد قبل إنشاء العقد'],
   ['voiceCrm', 'التسجيل الصوتي للإجراءات والعملاء (تجريبي)', 'زر ميكروفون داخل «تسجيل إجراء» و«تسجيل عميل جديد»: يتكلم الموظف فتُملأ الخانات للمراجعة، ولا يُحفظ شيء إلا بعد ضغطه زر الحفظ'],
   ['voice', 'المساعد الصوتي (تجريبي)', 'زر ميكروفون: يقول الموظف «اعملي اجتماع…» فيُجهَّز الاجتماع للمراجعة، ولا يُنشأ إلا بعد ضغط «تأكيد وإنشاء»'],
 ];
@@ -434,7 +435,7 @@ function openClient(c) {
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientFolderBox"></div>
     <div id="clientSupBox"></div>
-    <div id="clientCtBox"></div>
+    <div id="clientReadyBox"></div><div id="clientCtBox"></div>
     <div id="clientMeetBox"></div>
     <div id="clientFinanceBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3>
@@ -681,7 +682,7 @@ async function openAnyClient(c) {
     <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> ${feat('meetings') ? '<button class="btn line sm" id="anyMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button>' : ''} ${feat('contract') ? '<button class="btn line sm" id="anyContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button>' : ''} <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
     ${c.accountNumber || c.iban || c.commission || c.contractCrNumber ? `<div class="pkg">${c.contactPerson ? `<div><b>المسؤول</b>${esc(c.contactPerson)}</div>` : ''}${c.iban ? `<div><b>الآيبان</b>${esc(c.iban)}</div>` : ''}${c.commission ? `<div><b>العمولة</b>${esc(c.commission)}</div>` : ''}${c.contractCrNumber ? `<div><b>السجل التجاري</b>${esc(c.contractCrNumber)}</div>` : ''}${c.contractVatNumber ? `<div><b>الرقم الضريبي</b>${esc(c.contractVatNumber)}</div>` : ''}</div>` : ''}
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
-    <div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div>
+    <div id="clientReadyBox"></div><div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3><div class="list timeline">${ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">المتابعة: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div></div>`).join('') || '<div class="empty">لا توجد إجراءات</div>'}</div>`;
   $('clientModal').classList.remove('hidden');
   if ($('anyEdit')) { $('anyEdit').onclick = () => openClientForm(c); $('anyDel').onclick = () => deleteClient(c); }
@@ -1803,6 +1804,7 @@ function openContractDetails(no) {
 }
 document.addEventListener('click', e => { const r = e.target.closest('[data-actr]'); if (r && !e.target.closest('a')) openContractDetails(r.dataset.actr); });
 function ctClientBox(c) {
+  readyClientBox(c);
   const box = $('clientCtBox'); if (!box || !feat('contract')) return;
   const draw = () => { if ($('clientCtBox') === box) box.innerHTML = contractStatusHtml(c); };
   draw(); if (!CT.loaded) loadContracts().then(draw);
@@ -1821,6 +1823,37 @@ function meetClientBox(c) {
 }
 // العملاء الذين وقّعوا قبل هذا التاريخ سبق التعامل معهم ورفعهم، فلا يظهرون في «وقّع ولم يُحَل»
 const HANDOFF_SINCE = '2026-12-05';
+// ---------- جاهزية بيانات العقد + اختناقات القمع ----------
+// البيانات المطلوبة قبل إنشاء عقد الانضمام (تُعرض بأسمائها للموظف)
+const CONTRACT_REQ = [
+  ['contractCrNumber', 'السجل التجاري'], ['contractVatNumber', 'الرقم الضريبي'], ['contractSignerName', 'اسم المفوض بالتوقيع'],
+  ['iban', 'الآيبان'], ['commission', 'العمولة المتفق عليها']
+];
+const contractMissing = c => CONTRACT_REQ.filter(([k]) => !String(c?.[k] ?? '').trim()).map(([, l]) => l);
+// العملاء الذين تنطبق عليهم الجاهزية: من «الاتفاق على التعاقد» وحتى قبل «توقيع العقد»
+const needsReadiness = c => { if (!c || c.deletedAt || c.supportPackage || c.contractNo) return false; const i = jSI(c); return i >= SI('الاتفاق على التعاقد') && i < SI('توقيع العقد'); };
+function readinessHtml(c) {
+  if (!feat('readiness') || !needsReadiness(c)) return '';
+  const miss = contractMissing(c), done = CONTRACT_REQ.length - miss.length;
+  const pct = Math.round(done / CONTRACT_REQ.length * 100);
+  return `<div class="fdbox small" style="border-color:${miss.length ? '#d97706' : '#16a34a'};margin:6px 0"><b><i class="fa-solid fa-clipboard-check"></i> جاهزية بيانات العقد: ${pct}%</b>
+    <div style="height:7px;background:#eee;border-radius:6px;margin:6px 0;overflow:hidden"><div style="height:100%;width:${pct}%;background:${miss.length ? '#d97706' : '#16a34a'}"></div></div>
+    ${miss.length ? `<div class="amber">ناقص: ${miss.map(esc).join('، ')}</div><div class="muted">أكملها من «البيانات الكاملة والمرفقات» قبل إنشاء العقد.</div>` : '<div style="color:#166534">البيانات مكتملة — يمكن إنشاء العقد.</div>'}</div>`;
+}
+function readyClientBox(c) { const b = $('clientReadyBox'); if (b) b.innerHTML = readinessHtml(c); }
+const BN_KEY = 'nb_bn_days';
+const bnDays = () => { try { const v = Number(localStorage.getItem(BN_KEY)); return [3, 5, 7, 10, 14].includes(v) ? v : 5; } catch (e) { return 5; } };
+function bottleneckHtml(clients) {
+  if (!state.me || accessOf(state.me) === 'employee') return '';
+  const from = SI('عميل مهتم'), to = SI('إرسال البيانات إلى الدعم الفني'), N = bnDays();
+  const rows = STAGES.map((st, i) => ({ st, i })).filter(x => x.i >= from && x.i <= to).map(x => ({ ...x, list: clients.filter(c => !c.deletedAt && !c.supportPackage && jSI(c) === x.i).map(c => ({ c, age: stageAge(c) })).filter(y => y.age != null && y.age >= N).sort((a, b) => b.age - a.age) })).filter(x => x.list.length);
+  const total = rows.reduce((s, x) => s + x.list.length, 0);
+  const sel = `<select id="bnDays" style="width:auto;padding:3px 8px">${[3, 5, 7, 10, 14].map(d => `<option value="${d}" ${d === N ? 'selected' : ''}>${d} أيام</option>`).join('')}</select>`;
+  return `<div class="acbox" style="--c:#dc2626;margin-bottom:10px"><div class="acbox-h"><i class="fa-solid fa-hourglass-half"></i> اختناقات القمع البيعي <span class="pill">${total}</span></div>
+    <div class="small muted">عملاء متوقفون في نفس المرحلة منذ ${sel} أو أكثر</div>
+    <div class="aclist">${rows.length ? rows.map(x => `<details><summary><b>${esc(x.st)}</b> <span class="pill">${x.list.length}</span> <span class="small muted">· أقدمهم ${x.list[0].age} يوم</span></summary>${x.list.slice(0, 40).map(y => `<div class="acrow" data-aopen="${esc(y.c._docId)}"><div><b>${esc(y.c.name)}</b>${y.c.addedBy ? ` <span class="muted small">· ${esc(y.c.addedBy)}</span>` : ''}<div class="small muted">منذ ${y.age} يوم</div></div></div>`).join('')}</details>`).join('') : '<div class="empty small">لا يوجد عملاء متوقفون بهذه المدة</div>'}</div></div>`;
+}
+document.addEventListener('change', e => { if (e.target && e.target.id === 'bnDays') { try { localStorage.setItem(BN_KEY, e.target.value); } catch (x) {} renderMgrActionCenter(); } });
 function actionGroups(clients) {
   const live = clients.filter(c => !c.deletedAt);
   const iC = SI('الاتفاق على التعاقد'), iSend = SI('إرسال العقد'), iSign = SI('توقيع العقد'), iSup = SI('إرسال البيانات إلى الدعم الفني');
@@ -1835,22 +1868,25 @@ function actionGroups(clients) {
       list: live.filter(c => { const i = jSI(c); if (!(i >= iSign && i < iSup && !c.supportPackage)) return false;
         const v = c.stageAt || c.stageUpdatedAt || c.updatedAt || c.createdAt, ms = typeof v === 'number' ? v : Date.parse(v || ''); if (!ms || ms < Date.parse(HANDOFF_SINCE + 'T00:00:00+02:00')) return false;
         return !fdLive().some(f => f.clientId === c.id || nmMatch(f.clientName, c.name)); }), btn: 'handoff' },
+    { k: 'ready', icon: 'fa-clipboard-check', c: '#d97706', t: 'بيانات العقد غير مكتملة', d: 'اتُّفق على التعاقد وتنقص بيانات لازمة لإنشاء العقد', ready: true,
+      list: feat('readiness') ? live.filter(c => needsReadiness(c) && contractMissing(c).length).sort((a, b) => contractMissing(b).length - contractMissing(a).length) : [] },
     { k: 'money', icon: 'fa-sack-dollar', c: '#16a34a', t: 'عملاء لديهم حركة مالية', d: 'عملاء مسجّل لهم حجوزات على نبضي',
       list: FIN.loaded ? live.filter(c => finOf(c)) : [], fin: true }
   ];
 }
 function actionCenterHtml(clients, showOwner) {
   const groups = actionGroups(clients);
-  const total = groups.slice(0, 3).reduce((s, g) => s + g.list.length, 0);
+  const total = groups.filter(g => g.k !== 'money').reduce((s, g) => s + g.list.length, 0);
   const row = (g, c) => {
     const f = g.fin ? finOf(c) : null, age = stageAge(c);
-    const extra = f ? `${f.count} حجز · مبيعات ${sar(f.sales)} · عمولة ${sar(f.commission)}${f.unpaid ? ` · <b class="amber">مستحق للمزود ${sar(f.unpaid)}</b>` : ''}` : `${esc(normStage(c.stage))}${age != null ? ` · منذ ${age} يوم` : ''}`;
+    const extra = g.ready ? `ناقص: ${contractMissing(c).map(esc).join('، ')}` : f ? `${f.count} حجز · مبيعات ${sar(f.sales)} · عمولة ${sar(f.commission)}${f.unpaid ? ` · <b class="amber">مستحق للمزود ${sar(f.unpaid)}</b>` : ''}` : `${esc(normStage(c.stage))}${age != null ? ` · منذ ${age} يوم` : ''}`;
     const act = g.btn === 'contract' ? `<button class="btn primary sm" data-acontract="${esc(c._docId)}"><i class="fa-solid fa-file-signature"></i> إنشاء العقد</button>`
+      : g.ready ? `<button class="btn line sm" data-aready="${esc(c._docId)}"><i class="fa-solid fa-pen-to-square"></i> استكمال البيانات</button>`
       : g.btn === 'handoff' ? `<button class="btn line sm" data-ahandoff="${esc(c._docId)}"><i class="fa-solid fa-headset"></i> إحالة للدعم</button>` : '';
     return `<div class="acrow" ${g.fin ? `data-afin="${esc(c._docId)}"` : `data-aopen="${esc(c._docId)}"`}><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
   };
   return `<div class="ac-head"><h3><i class="fa-solid fa-bell"></i> مطلوب الآن ${total ? `<span class="pill">${total}</span>` : ''}</h3>${!FIN.loaded && AI_URL && feat('finance') ? '<span class="small muted">جارٍ تحميل الحركة المالية…</span>' : ''}</div>
-  ${contractPanelHtml(clients, showOwner)}${pipeBoardHtml(showOwner)}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
+  ${showOwner ? bottleneckHtml(clients) : ''}${contractPanelHtml(clients, showOwner)}${pipeBoardHtml(showOwner)}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
     <div class="aclist">${g.list.length ? g.list.slice(0, 50).map(c => row(g, c)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
 }
 const AC = { lastClients: null };
@@ -1889,6 +1925,7 @@ function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter();
 function findAnyClient(id) { return state.clients.get(id) || all.clients.get(id); }
 document.addEventListener('click', e => {
   const ct = e.target.closest('[data-acontract]'); if (ct) { e.stopPropagation(); const c = findAnyClient(ct.dataset.acontract); if (c) openContractFor(c); return; }
+  const rd = e.target.closest('[data-aready]'); if (rd) { e.stopPropagation(); const c = findAnyClient(rd.dataset.aready); if (c) { if (canEditClient(c)) openClientForm(c); else (state.clients.has(rd.dataset.aready) ? openClient(c) : openAnyClient(c)); } return; }
   const ho = e.target.closest('[data-ahandoff]'); if (ho) { e.stopPropagation(); const c = findAnyClient(ho.dataset.ahandoff); if (c) openHandoff(c); return; }
   const fm = e.target.closest('[data-afin]'); if (fm) { e.stopPropagation(); const c = findAnyClient(fm.dataset.afin); if (c) openFinanceDetails(c); return; }
   const op = e.target.closest('[data-aopen]'); if (op && op.closest('#finModal')) $('finModal').classList.add('hidden');
