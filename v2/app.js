@@ -2696,13 +2696,23 @@ function dupGroups() {
   const g = new Map(); list.forEach((c, i) => { const r = f(i); if (!g.has(r)) g.set(r, []); g.get(r).push(c); });
   return [...g.values()].filter(a => a.length > 1).map(a => a.sort((x, y) => (jSI(y) - jSI(x)) || (filled(y) - filled(x)) || ((x.createdAt || 0) - (y.createdAt || 0))));
 }
+// تجهيز السجلات القديمة لمنع التكرار مستقبلًا: يعمل في الخلفية دفعات متوازية ولا يؤخر ظهور النتائج
+let BACKFILLING = false;
+async function backfillKeys() {
+  if (BACKFILLING) return; BACKFILLING = true;
+  try {
+    const todo = []; for (const c of all.clients.values()) { if (c.deletedAt) continue; const k = keyFields(c.name, c.phone); if ((k.phone9 && c.phone9 !== k.phone9) || (k.nameKey && c.nameKey !== k.nameKey)) todo.push([c, k]); }
+    for (let i = 0; i < todo.length; i += 25) await Promise.all(todo.slice(i, i + 25).map(([c, k]) => setDoc(doc(col('clients'), c._docId), { id: c.id, ...k }, { merge: true }).then(() => Object.assign(c, k)).catch(() => {})));
+    if (todo.length) toast('✓ تم تجهيز ' + todo.length + ' سجل لمنع التكرار مستقبلًا', 'ok');
+  } catch (e) {}
+  BACKFILLING = false;
+}
 let DUPS = [];
 async function scanDups() {
   const box = $('dupList'); if (!isMgr()) return; box.innerHTML = '<div class="muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ الفحص…</div>';
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) { box.innerHTML = '<div class="msg err">تعذّر التحميل: ' + esc(e.message) + '</div>'; return; }
   DUPS = dupGroups();
-  // تجهيز السجلات القديمة لمنع التكرار مستقبلًا (يكتب مفتاحي الكشف فقط)
-  try { let n = 0; for (const c of all.clients.values()) { if (c.deletedAt) continue; const k = keyFields(c.name, c.phone); if ((k.phone9 && c.phone9 !== k.phone9) || (k.nameKey && c.nameKey !== k.nameKey)) { await setDoc(doc(col('clients'), c._docId), { id: c.id, ...k }, { merge: true }); Object.assign(c, k); n++; } } if (n) toast('✓ تم تجهيز ' + n + ' سجل لمنع التكرار مستقبلًا', 'ok'); } catch (e) {}
+  backfillKeys();
   if (!DUPS.length) { box.innerHTML = '<div class="empty small">لا يوجد عملاء مكررون</div>'; return; }
   box.innerHTML = `<div class="small muted" style="margin-bottom:6px">وُجدت ${DUPS.length} مجموعة. الأول في كل مجموعة هو المقترح كأساسي (الأعلى مرحلة ثم الأكثر بيانات)، ويمكنك اختيار غيره.</div>` + DUPS.map((g, gi) => `<div class="fdbox" style="margin-bottom:8px" data-dg="${gi}">${g.map((c, ci) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:4px 0"><input type="radio" name="dp${gi}" value="${esc(c._docId)}" ${ci === 0 ? 'checked' : ''}><span><b>${esc(c.name)}</b> <span class="muted small">· ${esc(c.phone || 'بلا جوال')} · ${esc(normStage(c.stage))} · ${esc(c.addedBy || '')} · ${filled(c)} بيانات</span></span></label>`).join('')}<button class="btn sm primary" data-dmerge="${gi}" style="margin-top:6px"><i class="fa-solid fa-code-merge"></i> دمج الكل في الأساسي</button> <span class="small muted" id="dm${gi}"></span></div>`).join('');
 }
