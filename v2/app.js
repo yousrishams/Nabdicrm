@@ -346,6 +346,7 @@ const FEAT_LIST = [
   ['actionCenter', 'لوحة «مطلوب الآن»', 'لوحة في صفحة اليوم: عملاء يحتاجون عقدًا، ومتابعة التعاقدات حتى الرفع على المنصة'],
   ['contract', 'زر إنشاء العقد', 'زر «إنشاء عقد الانضمام» في بطاقة العميل يفتح نظام العقود بالبيانات جاهزة'],
   ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
+  ['voiceCrm', 'التسجيل الصوتي للإجراءات والعملاء (تجريبي)', 'زر ميكروفون داخل «تسجيل إجراء» و«تسجيل عميل جديد»: يتكلم الموظف فتُملأ الخانات للمراجعة، ولا يُحفظ شيء إلا بعد ضغطه زر الحفظ'],
   ['voice', 'المساعد الصوتي (تجريبي)', 'زر ميكروفون: يقول الموظف «اعملي اجتماع…» فيُجهَّز الاجتماع للمراجعة، ولا يُنشأ إلا بعد ضغط «تأكيد وإنشاء»'],
 ];
 const FEAT = {};
@@ -3270,10 +3271,33 @@ function initVoice() {
     voiceOk: () => !!state.me && !$('appView').classList.contains('hidden') && feat('voice'),
     alertMsg: (t, ok) => toast(t, ok ? 'ok' : 'err'), onMeetingCreated: () => { try { loadMeetings(true); } catch (e) {} } })).catch(() => { VOICE_ON = false; });
 }
+let VOICE_CRM_ON = false;
+function voiceMatch(org, phone) {
+  const list = liveClients(), d9 = digits(phone).slice(-9);
+  if (d9.length >= 8) { const hit = list.filter(c => digits(c.phone).slice(-9) === d9); if (hit.length === 1) return { exact: hit[0], cands: [] }; }
+  const q = plain(org); if (q.length < 2) return { exact: null, cands: [] };
+  const eq = list.filter(c => plain(c.name) === q); if (eq.length === 1) return { exact: eq[0], cands: [] };
+  return { exact: null, cands: list.filter(c => { const n = plain(c.name); return n.includes(q) || (n.length >= 3 && q.includes(n)); }).slice(0, 8) };
+}
+function initVoiceCrm() {
+  if (VOICE_CRM_ON) return; VOICE_CRM_ON = true;
+  const aiCall = async (action, extra = {}) => {
+    const idToken = await auth.currentUser.getIdToken();
+    const r = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, idToken, ...extra }) }).then(x => x.json()), 90000, 'تأخرت الخدمة في الرد، حاول مرة أخرى');
+    if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
+    return r.result;
+  };
+  import('./voice-crm.js?v=20261216c').then(m => m.init({ $, esc, aiCall, cairoDate: () => cairoDate(),
+    voiceOk: () => !!state.me && !$('appView').classList.contains('hidden') && feat('voiceCrm'),
+    lists: () => ({ stages: STAGES, channels: CHANNELS, statuses: STATUSES, priorities: PRIORITIES, entities: ENTITIES, cities: CITIES }),
+    match: voiceMatch, choose: c => setChosen(c), search: () => searchMatches(),
+    actionIsNew: () => !state.editTask, clientIsNew: () => !CF.client })).catch(() => { VOICE_CRM_ON = false; });
+}
 // ---------------- التشغيل ----------------
 function startApp(emp) {
   state.me = emp;
   initVoice();
+  initVoiceCrm();
   loadFeatures();
   try { startSupport(); } catch (e) {}
   loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); if (hasSupport(emp)) { document.querySelector('.supnav')?.classList.remove('hidden'); startSupport(); } setTab(state.tab); } catch (e) {} });
