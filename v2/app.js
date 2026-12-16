@@ -3259,8 +3259,10 @@ async function lookupPhone(phone) {
   return out;
 }
 async function checkPhone(box) {
+  const q0 = box.querySelector('.chkPhone').value.trim();
+  if (q0 && !/^[\d\s+\-()٠-٩]+$/.test(q0)) return checkByName(box, q0);
   const inp = box.querySelector('.chkPhone'), res = box.querySelector('.chkRes'), phone = inp.value.trim();
-  if (digits(phone).length < 9) { res.innerHTML = '<div class="chkres-box taken"><i class="fa-solid fa-circle-exclamation"></i><div>يرجى كتابة رقم جوال صحيح</div></div>'; return; }
+  if (digits(enDigits(phone)).length < 9) { res.innerHTML = '<div class="chkres-box taken"><i class="fa-solid fa-circle-exclamation"></i><div>يرجى كتابة رقم جوال صحيح</div></div>'; return; }
   res.innerHTML = '<div class="muted small" style="margin-top:8px">جارٍ البحث في جميع عملاء الشركة…</div>';
   try {
     const found = await lookupPhone(phone);
@@ -3269,6 +3271,26 @@ async function checkPhone(box) {
     if (mine) { res.innerHTML = `<div class="chkres-box mine"><i class="fa-solid fa-user-check"></i><div>هذا الرقم من عملائك: «${esc(mine.name)}»<div class="s">المرحلة الحالية: ${esc(normStage(mine.stage))}</div><button class="btn primary sm" style="margin-top:6px" data-chkopen="${esc(mine._docId)}">فتح ملف العميل</button></div></div>`; state.clients.has(mine._docId) || state.clients.set(mine._docId, mine); return; }
     if (other) { res.innerHTML = `<div class="chkres-box taken"><i class="fa-solid fa-ban"></i><div>هذا الرقم مسجّل لدى الموظف <b>${esc(other.addedBy || 'موظف آخر')}</b>${other.createdAt ? ' منذ ' + fmtDate(cairoDate(new Date(other.createdAt))) : ''}<div class="s">لا يمكنك التواصل معه أو تسجيله باسمك. إذا كان هناك سبب للتحويل، يرجى الرجوع إلى المشرف.</div></div></div>`; return; }
     res.innerHTML = `<div class="chkres-box ok"><i class="fa-solid fa-circle-check"></i><div>الرقم غير مسجّل لدى أي موظف — يمكنك التواصل معه<div class="s">بعد التواصل، سجّل الإجراء ليُحفظ العميل باسمك.</div><button class="btn primary sm" style="margin-top:6px" data-chknew="${esc(phone)}">تسجيل إجراء لهذا الرقم</button></div></div>`;
+  } catch (e) { res.innerHTML = `<div class="chkres-box taken"><i class="fa-solid fa-triangle-exclamation"></i><div>${esc(e.message)}</div></div>`; }
+}
+// بحث بالاسم: مطابقة تامة أو بداية الاسم، مع ذكر الموظف المسجَّل له العميل ليسأله الموظف قبل التسجيل
+async function lookupByName(q) {
+  const k = keyFields(q, '').nameKey, raw = String(q).trim(), out = new Map();
+  const add = sn => sn.forEach(d => { const c = d.data(); if (!c.deletedAt && !out.has(d.id)) out.set(d.id, { ...c, id: c.id || d.id, _docId: d.id }); });
+  const T = p => withTimeout(p, 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
+  if (k) { add(await T(getDocs(query(col('clients'), where('nameKey', '==', k))))); add(await T(getDocs(query(col('clients'), where('nameKey', '>=', k), where('nameKey', '<=', k + '\uf8ff'))))); }
+  add(await T(getDocs(query(col('clients'), where('name', '==', raw))))); add(await T(getDocs(query(col('clients'), where('name', '>=', raw), where('name', '<=', raw + '\uf8ff')))));
+  return [...out.values()].slice(0, 12);
+}
+async function checkByName(box, q) {
+  const res = box.querySelector('.chkRes');
+  if (keyFields(q, '').nameKey.length < 3 && q.length < 3) { res.innerHTML = '<div class="chkres-box taken"><i class="fa-solid fa-circle-exclamation"></i><div>اكتب رقم الجوال، أو 3 أحرف على الأقل من اسم العميل</div></div>'; return; }
+  res.innerHTML = '<div class="muted small" style="margin-top:8px">جارٍ البحث في جميع عملاء الشركة…</div>';
+  try {
+    const found = await lookupByName(q);
+    if (!found.length) { res.innerHTML = '<div class="chkres-box ok"><i class="fa-solid fa-circle-check"></i><div>لا يوجد عميل بهذا الاسم لدى أي موظف<div class="s">جرّب البحث أيضًا برقم الجوال قبل التسجيل، فقد يكون مكتوبًا باسم مختلف.</div></div></div>'; return; }
+    res.innerHTML = `<div class="small" style="margin:8px 0;color:#92400e"><b>انتبه:</b> يوجد في البرنامج ${found.length > 1 ? found.length + ' عملاء بهذا الاسم أو قريب منه' : 'عميل بهذا الاسم'}. اسأل الموظف المسجَّل له قبل التسجيل.</div>` + found.map(c => { const mine = owns('clients', c); return `<div class="chkres-box ${mine ? 'mine' : 'taken'}"><i class="fa-solid ${mine ? 'fa-user-check' : 'fa-user-lock'}"></i><div><b>${esc(c.name)}</b> · ${esc(c.phone || 'بلا جوال')}<div class="s">${mine ? 'من عملائك' : `مسجّل لدى الموظف <b>${esc(c.addedBy || 'موظف آخر')}</b> — اسأله قبل التسجيل`} · المرحلة: ${esc(normStage(c.stage))}${c.createdAt ? ' · منذ ' + fmtDate(cairoDate(new Date(c.createdAt))) : ''}</div>${mine ? `<button class="btn primary sm" style="margin-top:6px" data-chkopen="${esc(c._docId)}">فتح ملف العميل</button>` : ''}</div></div>`; }).join('');
+    found.forEach(c => { if (owns('clients', c) && !state.clients.has(c._docId)) state.clients.set(c._docId, c); });
   } catch (e) { res.innerHTML = `<div class="chkres-box taken"><i class="fa-solid fa-triangle-exclamation"></i><div>${esc(e.message)}</div></div>`; }
 }
 async function checkActionPhone() {
