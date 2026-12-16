@@ -3304,17 +3304,28 @@ function initVoice() {
     if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
     return r.result;
   };
-  import('../admin/voice.js?v=20261216b').then(m => m.init({ $, esc, aiCall, cairoDate: () => cairoDate(), meName: () => state.me?.name || '',
+  import('../admin/voice.js?v=20261216d').then(m => m.init({ transcribe: async (blob, hints) => { const { blobToBase64 } = await import('../admin/stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; }, $, esc, aiCall, cairoDate: () => cairoDate(), meName: () => state.me?.name || '',
     voiceOk: () => !!state.me && !$('appView').classList.contains('hidden') && feat('voice'),
     alertMsg: (t, ok) => toast(t, ok ? 'ok' : 'err'), onMeetingCreated: () => { try { loadMeetings(true); } catch (e) {} } })).catch(() => { VOICE_ON = false; });
 }
 let VOICE_CRM_ON = false;
+// توحيد الإملاء العربي للمطابقة: أ/إ/آ=ا، ى=ي، ة=ه، حذف التشكيل و«ال» التعريف والرموز
+const arNorm = v => String(v || '').normalize('NFKC').toLowerCase().replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\u0621-\u064Aa-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean).map(w => w.length > 3 && w.startsWith('ال') ? w.slice(2) : w);
 function voiceMatch(org, phone) {
   const list = liveClients(), d9 = digits(phone).slice(-9);
   if (d9.length >= 8) { const hit = list.filter(c => digits(c.phone).slice(-9) === d9); if (hit.length === 1) return { exact: hit[0], cands: [] }; }
-  const q = plain(org); if (q.length < 2) return { exact: null, cands: [] };
-  const eq = list.filter(c => plain(c.name) === q); if (eq.length === 1) return { exact: eq[0], cands: [] };
-  return { exact: null, cands: list.filter(c => { const n = plain(c.name); return n.includes(q) || (n.length >= 3 && q.includes(n)); }).slice(0, 8) };
+  const q = arNorm(org); if (!q.length || q.join('').length < 2) return { exact: null, cands: [] };
+  const qs = q.join(' '), scored = [];
+  for (const c of list) {
+    const t = arNorm(c.name), ts = t.join(' '); if (!t.length) continue;
+    if (ts === qs) { scored.push({ c, sc: 1 }); continue; }
+    const inter = q.filter(w => t.includes(w)).length, sc = inter / Math.max(q.length, t.length);
+    if (ts.includes(qs) || qs.includes(ts) || (inter >= 2 && sc >= 0.5) || (inter >= 1 && q.length === 1 && t.includes(q[0]))) scored.push({ c, sc: Math.max(sc, 0.5) });
+  }
+  scored.sort((a, b) => b.sc - a.sc);
+  const top = scored.filter(x => x.sc === 1);
+  if (top.length === 1) return { exact: top[0].c, cands: [] };
+  return { exact: null, cands: scored.slice(0, 8).map(x => x.c) };
 }
 function initVoiceCrm() {
   if (VOICE_CRM_ON) return; VOICE_CRM_ON = true;
@@ -3324,7 +3335,9 @@ function initVoiceCrm() {
     if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
     return r.result;
   };
-  import('./voice-crm.js?v=20261216c').then(m => m.init({ $, esc, aiCall, cairoDate: () => cairoDate(),
+  import('./voice-crm.js?v=20261216d').then(m => m.init({ $, esc, aiCall, cairoTime: () => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()),
+    transcribe: async (blob, hints) => { const { blobToBase64 } = await import('../admin/stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; },
+    hints: () => liveClients().slice(0, 40).map(c => c.name), cairoDate: () => cairoDate(),
     voiceOk: () => !!state.me && !$('appView').classList.contains('hidden') && feat('voiceCrm'),
     lists: () => ({ stages: STAGES, channels: CHANNELS, statuses: STATUSES, priorities: PRIORITIES, entities: ENTITIES, cities: CITIES }),
     match: voiceMatch, choose: c => setChosen(c), search: () => searchMatches(),
