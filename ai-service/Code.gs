@@ -38,6 +38,8 @@ function doPost(e) {
     if (body.action === 'voiceMeetingParse') return json({ ok: true, result: voiceMeetingParse_(body) });
     if (body.action === 'voiceMeetingCreate') return json({ ok: true, result: voiceMeetingCreate_(body, user) });
     if (body.action === 'transcribe') return json({ ok: true, result: transcribe_(body) });
+    if (body.action === 'trainTurn') return json({ ok: true, result: trainTurn_(body) });
+    if (body.action === 'trainEval') return json({ ok: true, result: trainEval_(body) });
     if (body.action === 'voiceCrmParse') return json({ ok: true, result: voiceCrmParse_(body) });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
@@ -710,4 +712,78 @@ function transcribe_(b) {
     if (code === 401 || code === 429) break;
   }
   throw new Error('تعذّر تحويل الصوت: ' + String(last).slice(0, 120));
+}
+
+// ================= (9) التدريب بالتمثيل: العميل المحاكى + تقييم الجلسة =================
+// لا يحفظ شيئًا؛ الحفظ يتم من الـCRM. قاعدة المعلومات يعتمدها المدير وتُرسل مع كل طلب، ولا يُسمح للعميل المحاكى بمعلومة خارجها.
+const TRAIN_PERSONAS_ = {
+  busy: 'مدير عيادة مشغول جدًا، يتكلم بسرعة ويقطع الكلام ويريد الخلاصة في جملتين، ويقول إن ليس عنده وقت.',
+  commission: 'مدير مركز طبي حريص على الأرباح ومتشكك في أي عمولة، ويسأل كثيرًا عن النسبة وعن مقابلها وعن الضريبة.',
+  other: 'صيدلاني أو مدير يستخدم منصة أو نظام حجز آخر ويرى أنه لا يحتاج غيره، ويسأل ما الذي يميّز نبضي.',
+  payment: 'مالك مركز يخاف تأخر المدفوعات وضياعها، ويسأل متى وكيف يستلم أمواله ومن المسؤول عن الرسوم.',
+  evade: 'مدير يتهرب بلطف: يقول أرسلوا كل شيء على الواتساب وسأرد لاحقًا، ولا يعطي موعدًا محددًا.'
+};
+const TRAIN_LEVELS_ = { easy: 'سهل: متعاون نسبيًا، اعتراضاته قليلة ويقتنع بإجابة واضحة.', mid: 'متوسط: يطرح اعتراضين أو ثلاثة ولا يقتنع إلا بإجابة محددة.', hard: 'صعب: متشكك ومتشدد، يكرر الاعتراض إن لم تكن الإجابة مقنعة ومحددة، ولا يعطي موعدًا بسهولة.' };
+function trainClean_(v, n) { return String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n); }
+function trainCall_(prompt, maxTokens) {
+  const apiKey = prop('ANTHROPIC_API_KEY'); if (!apiKey) throw new Error('لم يتم إعداد مفتاح Claude بعد');
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify({ model: CFG.model, max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] }) });
+  const out = JSON.parse(res.getContentText());
+  if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
+  const t = (out.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+  return { obj: parseLoose_(t), stop: out.stop_reason, raw: t };
+}
+function trainCtx_(b) {
+  const persona = TRAIN_PERSONAS_[b.scenario], level = TRAIN_LEVELS_[b.level];
+  if (!persona || !level) throw new Error('اختر السيناريو والمستوى');
+  const kb = trainClean_(b.kb, 7000); if (kb.length < 20) throw new Error('لم يعتمد المدير قاعدة معلومات التدريب بعد');
+  return { persona, level, kb };
+}
+function trainTurn_(b) {
+  const C = trainCtx_(b);
+  const hist = (Array.isArray(b.history) ? b.history : []).slice(-16).map(h => ({ r: h && h.r === 'a' ? 'a' : 'u', t: trainClean_(h && h.t, 600) })).filter(h => h.t);
+  const msg = trainClean_(b.message, 600), first = !!b.start;
+  if (!first && msg.length < 2) throw new Error('اكتب أو قل شيئًا أولًا');
+  const prompt = [
+    'أنت تمثّل دور عميل حقيقي في تدريب موظف مبيعات جديد في شركة نبضي (منصة سعودية تربط المرضى بمقدمي الخدمات الطبية). الموظف يتصل بك لعرض الانضمام إلى المنصة.',
+    'شخصيتك: ' + C.persona, 'مستوى الصعوبة: ' + C.level,
+    'معلومات نبضي المعتمدة (هي المرجع الوحيد لأي معلومة عن نبضي: العمولات والتسوية والدفع…):\n' + C.kb,
+    'قواعد: تكلم بلهجة سعودية بيضاء مهذبة وبجمل قصيرة (من جملة إلى ثلاث) كما في مكالمة هاتفية. لا تخرج من الدور ولا تعلّم الموظف ولا تلمّح له بالصواب. لا تخترع أي معلومة عن نبضي خارج المعلومات المعتمدة؛ وإن ذكر الموظف رقمًا أو ميزة تخالف المعلومات المعتمدة فأظهر استغرابك واطلب التأكيد دون أن تصحّح له. وإن سأل عن شيء عن عيادتك فاخترع له إجابة معقولة وثابتة. إن أحسن الموظف الإجابة فخفّف اعتراضك تدريجيًا، وإن راوغ فاضغط أكثر. أنهِ المكالمة (ended=true) عندما يُنهيها الموظف أو يتفقان على خطوة تالية أو ترفض بوضوح.',
+    first ? 'ابدأ بالرد على الهاتف بجملة قصيرة طبيعية قبل أن يتكلم الموظف (مثل: ألو، نعم؟).' : 'سجل المكالمة حتى الآن:\n' + hist.map(h => (h.r === 'a' ? 'العميل: ' : 'الموظف: ') + h.t).join('\n') + '\nالموظف الآن: ' + msg,
+    'أعد JSON فقط بدون أي نص آخر: {"reply":"كلامك كعميل","ended":false}'
+  ].join('\n');
+  const r = trainCall_(prompt, 600);
+  const reply = trainClean_(r.obj && r.obj.reply, 500);
+  if (!reply) throw new Error('تعذّر الرد، أعد المحاولة');
+  return { reply: reply, ended: !!(r.obj && r.obj.ended === true) };
+}
+const TRAIN_DIMS_ = [['intro', 'التعريف بنبضي والقيمة للعميل'], ['discover', 'اكتشاف احتياج العميل'], ['objections', 'معالجة الاعتراضات'], ['accuracy', 'دقة المعلومات'], ['closing', 'طلب الخطوة التالية'], ['style', 'الأسلوب والاحتراف']];
+function trainEval_(b) {
+  const C = trainCtx_(b);
+  const tr = (Array.isArray(b.transcript) ? b.transcript : []).slice(-40).map(h => ({ r: h && h.r === 'a' ? 'a' : 'u', t: trainClean_(h && h.t, 600) })).filter(h => h.t);
+  const mine = tr.filter(h => h.r === 'u');
+  if (mine.length < 3) return { tooShort: true, message: 'الجلسة قصيرة جدًا ولا تكفي للتقييم. أكمل المحادثة ثلاث ردود على الأقل.' };
+  const text = tr.map(h => (h.r === 'a' ? 'العميل: ' : 'الموظف: ') + h.t).join('\n');
+  const prompt = [
+    'أنت مدرّب مبيعات خبير تقيّم جلسة تدريب لموظف جديد في نبضي. قيّم الموظف فقط (سطور «الموظف:»).',
+    'سيناريو الجلسة: ' + C.persona + ' | ' + C.level,
+    'معلومات نبضي المعتمدة (المرجع الوحيد للحكم على دقة المعلومات):\n' + C.kb,
+    'سجل الجلسة:\n' + text,
+    'قيّم كل محور من 0 إلى 10 بصرامة وإنصاف: ' + TRAIN_DIMS_.map(d => d[0] + '=' + d[1]).join('، ') + '. المحور «accuracy»: اخصم فقط عند وجود معلومة قالها الموظف تخالف المعلومات المعتمدة أو لم ترد فيها وادّعاها كحقيقة؛ ولا تعاقبه على ما لم يُسأل عنه.',
+    'أعد JSON فقط: {"dims":{"intro":{"score":0,"note":"جملة"},"discover":{},"objections":{},"accuracy":{},"closing":{},"style":{}},"outcome":"اجتماع|تعاقد|رفض|معلّق","strengths":["نقطة قوة محددة"],"mistakes":[{"said":"عبارة منقولة حرفيًا من كلام الموظف","issue":"ما الخطأ","better":"الصياغة الأفضل"}],"kbConflicts":[{"said":"عبارة حرفية من كلام الموظف","kb":"ما تقوله المعلومات المعتمدة"}],"nextSteps":["تمرين محدد"]}',
+    'قواعد: كل عبارة في said يجب أن تكون منقولة حرفيًا من كلام الموظف. لا تذكر أخطاء غير موجودة. اذكر 2 إلى 4 نقاط قوة و2 إلى 5 أخطاء كحد أقصى. اكتب بالعربية الفصحى المبسطة.'
+  ].join('\n');
+  const r = trainCall_(prompt, 3000), o = r.obj;
+  if (!o || typeof o !== 'object') throw new Error(r.stop === 'max_tokens' ? 'التقييم طويل ومقطوع، أعد المحاولة' : 'تعذّر إنشاء التقييم، أعد المحاولة');
+  const mineText = mine.map(h => h.t).join(' ');
+  const inMine = s => { s = trainClean_(s, 300); return s.length >= 3 && mineText.indexOf(s) >= 0; };
+  const dims = TRAIN_DIMS_.map(d => { const x = (o.dims && o.dims[d[0]]) || {}; let sc = Math.round(Number(x.score)); if (!isFinite(sc)) sc = 0; return { k: d[0], label: d[1], score: Math.max(0, Math.min(10, sc)), note: trainClean_(x.note, 220) }; });
+  const overall = Math.round(dims.reduce((s, d) => s + d.score, 0) / dims.length * 10);
+  const arr = (v, n) => (Array.isArray(v) ? v : []).slice(0, n);
+  return { overall: overall, outcome: ['اجتماع', 'تعاقد', 'رفض', 'معلّق'].indexOf(o.outcome) >= 0 ? o.outcome : 'معلّق', dims: dims,
+    strengths: arr(o.strengths, 4).map(x => trainClean_(x, 200)).filter(Boolean),
+    mistakes: arr(o.mistakes, 5).filter(m => m && inMine(m.said)).map(m => ({ said: trainClean_(m.said, 300), issue: trainClean_(m.issue, 240), better: trainClean_(m.better, 300) })),
+    kbConflicts: arr(o.kbConflicts, 4).filter(m => m && inMine(m.said)).map(m => ({ said: trainClean_(m.said, 300), kb: trainClean_(m.kb, 300) })),
+    nextSteps: arr(o.nextSteps, 4).map(x => trainClean_(x, 200)).filter(Boolean) };
 }

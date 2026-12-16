@@ -51,6 +51,7 @@
       <button data-tab="today" class="tab on"><i class="fa-solid fa-house"></i><span>مهام اليوم</span></button>
       <button data-tab="clients" class="tab"><i class="fa-solid fa-user-group"></i><span>عملائي</span></button>
       <button data-tab="log" class="tab"><i class="fa-solid fa-clock-rotate-left"></i><span>سجل اليوم</span></button>
+      <button data-tab="train" id="trainNav" class="tab hidden"><i class="fa-solid fa-user-graduate"></i><span>التدريب</span></button>
       <button data-tab="dash" class="tab agentrep"><i class="fa-solid fa-chart-line"></i><span>تقرير أدائي</span></button>
     </nav>
     <div class="sidefoot muted small">نبضي CRM · الإصدار 3.5</div>
@@ -253,6 +254,9 @@
         <div id="clientList" class="list"></div>
       </div>
     </section>
+
+    <!-- التدريب بالتمثيل -->
+    <section id="tab-train" class="hidden"><div id="trainRoot"></div></section>
 
     <!-- سجل اليوم -->
     <section id="tab-log" class="hidden">
