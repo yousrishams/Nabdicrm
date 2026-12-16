@@ -346,6 +346,8 @@ const FEAT_LIST = [
   ['actionCenter', 'لوحة «مطلوب الآن»', 'لوحة في صفحة اليوم: عملاء يحتاجون عقدًا، ومتابعة التعاقدات حتى الرفع على المنصة'],
   ['contract', 'زر إنشاء العقد', 'زر «إنشاء عقد الانضمام» في بطاقة العميل يفتح نظام العقود بالبيانات جاهزة'],
   ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
+  ['coldClients', 'عملاء بردوا (لم يُتابَعوا)', 'صندوق في «مطلوب الآن» بالعملاء المهتمين الذين مرّ على آخر نشاط معهم 10 أيام أو أكثر'],
+  ['dataCheck', 'فحص صحة البيانات', 'تنبيه في بطاقة العميل و«مطلوب الآن» عند وجود رقم جوال أو سجل تجاري أو رقم ضريبي أو آيبان غير صحيح، قبل كتابة العقد'],
   ['readiness', 'جاهزية بيانات العقد', 'شريط في بطاقة العميل وصندوق في «مطلوب الآن» يوضّحان ما ينقص من بيانات التعاقد قبل إنشاء العقد'],
   ['voiceCrm', 'التسجيل الصوتي للإجراءات والعملاء (تجريبي)', 'زر ميكروفون داخل «تسجيل إجراء» و«تسجيل عميل جديد»: يتكلم الموظف فتُملأ الخانات للمراجعة، ولا يُحفظ شيء إلا بعد ضغطه زر الحفظ'],
   ['voice', 'المساعد الصوتي (تجريبي)', 'زر ميكروفون: يقول الموظف «اعملي اجتماع…» فيُجهَّز الاجتماع للمراجعة، ولا يُنشأ إلا بعد ضغط «تأكيد وإنشاء»'],
@@ -463,10 +465,10 @@ function setChosen(c) {
   if (c) $('unchoose').onclick = () => setChosen(null);
 }
 function openAction(client = null) {
-  ['aSearch', 'aName', 'aPhone', 'aSpecialty', 'aNotes', 'aStatusNote', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
+  ['aSearch', 'aName', 'aPhone', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
   $('aCity').value = CITIES[0]; $('aEntity').value = ENTITIES[0]; $('aCategory').value = STAGES[0]; $('aChannel').value = CHANNELS[0]; $('aStatus').value = STATUSES[0]; $('aPriority').value = PRIORITIES[0];
   $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
-  state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء';
+  state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء'; $('aLossWrap').classList.remove('hidden'); fillLossList();
   setChosen(client);
   $('actionModal').classList.remove('hidden');
 }
@@ -516,7 +518,7 @@ async function saveAction() {
       }
     }
     const taskId = 'task_' + now;
-    const task = { id: taskId, clientId: client.id, time: cairoTime(), date: today, shift: me.shift || '', agent: me.name, agentId: me.id, customer: client.name, phone: client.phone || '', entityType: client.entityType || '', specialty: client.specialty || '', city: client.city || '', category, channel: $('aChannel').value, priority: $('aPriority').value, status: $('aStatus').value, notes, clientStatusNote: statusNote, nextFollowUpDate: nextDate, nextFollowUpTime: nextTime, createdAt: now, updatedAt: now, source: 'v2' };
+    const task = { id: taskId, clientId: client.id, time: cairoTime(), date: today, shift: me.shift || '', agent: me.name, agentId: me.id, customer: client.name, phone: client.phone || '', entityType: client.entityType || '', specialty: client.specialty || '', city: client.city || '', category, channel: $('aChannel').value, priority: $('aPriority').value, status: $('aStatus').value, notes, clientStatusNote: statusNote, nextFollowUpDate: nextDate, nextFollowUpTime: nextTime, ...(($('aLoss').value || '').trim() ? { lossReason: $('aLoss').value.trim().slice(0, 80) } : {}), createdAt: now, updatedAt: now, source: 'v2' };
     // الإجراء الأول — ده الأهم
     await withTimeout(setDoc(doc(col('tasks'), taskId), task), 12000, 'تأخر الحفظ ولم يُحفظ الإجراء، يرجى التأكد من الاتصال بالإنترنت والمحاولة مرة أخرى.');
     state.tasks.set(taskId, { ...task, _docId: taskId });
@@ -524,8 +526,9 @@ async function saveAction() {
     const newStage = stageFor(category, client.stage);
     const history = Array.isArray(client.stageHistory) ? client.stageHistory.slice() : [];
     if (!history.some(h => normStage(typeof h === 'string' ? h : h?.stage) === newStage)) history.push({ stage: newStage, at: new Date(now).toISOString(), taskId });
-    const clientUpdate = isNew ? { ...client, stage: newStage, stageHistory: history, stageUpdatedAt: new Date(now).toISOString(), updatedAt: now }
-      : { id: client.id, stage: newStage, stageHistory: history, stageUpdatedAt: new Date(now).toISOString(), updatedAt: now, ...(statusNote && statusNote !== String(client.statusNote || '').trim() ? { statusNote, statusUpdatedAt: now, statusUpdatedBy: me.name } : {}) };
+    const lossR = ($('aLoss').value || '').trim().slice(0, 80);
+    const clientUpdate = isNew ? { ...client, ...(lossR ? { lossReason: lossR, lossAt: now } : {}), stage: newStage, stageHistory: history, stageUpdatedAt: new Date(now).toISOString(), updatedAt: now }
+      : { id: client.id, ...(lossR ? { lossReason: lossR, lossAt: now } : {}), stage: newStage, stageHistory: history, stageUpdatedAt: new Date(now).toISOString(), updatedAt: now, ...(statusNote && statusNote !== String(client.statusNote || '').trim() ? { statusNote, statusUpdatedAt: now, statusUpdatedBy: me.name } : {}) };
     const clientDocId = client._docId || client.id;
     let clientOk = true;
     try { await withTimeout(setDoc(doc(col('clients'), clientDocId), clientUpdate, { merge: true }), 12000, 'timeout'); state.clients.set(clientDocId, { ...client, ...clientUpdate, _docId: clientDocId }); } catch (e) { clientOk = false; }
@@ -1837,7 +1840,33 @@ function readinessHtml(c) {
     <div style="height:7px;background:#eee;border-radius:6px;margin:6px 0;overflow:hidden"><div style="height:100%;width:${pct}%;background:${miss.length ? '#d97706' : '#16a34a'}"></div></div>
     ${miss.length ? `<div class="amber">ناقص: ${miss.map(esc).join('، ')}</div><div class="muted">أكملها من «البيانات الكاملة والمرفقات» قبل إنشاء العقد.</div>` : '<div style="color:#166534">البيانات مكتملة — يمكن إنشاء العقد.</div>'}</div>`;
 }
-function readyClientBox(c) { const b = $('clientReadyBox'); if (b) b.innerHTML = readinessHtml(c); }
+function readyClientBox(c) { const b = $('clientReadyBox'); if (b) b.innerHTML = dataCheckHtml(c) + readinessHtml(c); }
+// ---------- فحص صحة البيانات + العملاء الذين بردوا ----------
+const COLD_DAYS = 10;
+// جوال سعودي: 9 أرقام بعد حذف 966 والصفر الأول
+const enDigits = v => String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+const phoneNorm = v => { let d = digits(enDigits(v)); if (d.startsWith('00966')) d = d.slice(5); else if (d.startsWith('966')) d = d.slice(3); if (d.startsWith('0')) d = d.slice(1); return d; };
+function ibanOk(v) {
+  const s = enDigits(v).replace(/\s+/g, '').toUpperCase(); if (!/^SA\d{22}$/.test(s)) return false;
+  const r = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, ch => ch.charCodeAt(0) - 55); let rem = 0;
+  for (const ch of r) rem = (rem * 10 + Number(ch)) % 97; return rem === 1;
+}
+// يرجع قائمة بما هو مكتوب وغير صحيح فقط (الخانة الفارغة ليست خطأ هنا؛ تظهر في «جاهزية العقد»)
+function dataIssues(c) {
+  const out = [], t = v => String(v == null ? '' : v).trim();
+  if (t(c.phone) && phoneNorm(c.phone).length !== 9) out.push('رقم الجوال غير مكتمل أو زائد (المطلوب 9 أرقام بعد 966)');
+  if (t(c.contractCrNumber) && !/^\d{10}$/.test(digits(enDigits(c.contractCrNumber)))) out.push('السجل التجاري يجب أن يكون 10 أرقام');
+  if (t(c.contractVatNumber)) { const v = digits(enDigits(c.contractVatNumber)); if (!/^3\d{13}3$/.test(v)) out.push('الرقم الضريبي يجب أن يكون 15 رقمًا يبدأ وينتهي بـ 3'); }
+  if (t(c.iban) && !ibanOk(c.iban)) out.push('الآيبان غير صحيح (يجب أن يبدأ بـ SA ويتكوّن من 24 خانة وأن يجتاز الفحص)');
+  return out;
+}
+function dataCheckHtml(c) {
+  if (!feat('dataCheck') || !c) return '';
+  const is = dataIssues(c); if (!is.length) return '';
+  return `<div class="fdbox small" style="border-color:#dc2626;margin:6px 0"><b style="color:#b91c1c"><i class="fa-solid fa-triangle-exclamation"></i> بيانات تحتاج مراجعة</b>${is.map(x => `<div>• ${esc(x)}</div>`).join('')}<div class="muted">صحّحها من «البيانات الكاملة والمرفقات» قبل إنشاء العقد.</div></div>`;
+}
+const daysIdle = c => { const v = lastTouch(c); return v ? Math.floor((Date.now() - v) / 864e5) : null; };
+const isCold = c => { if (!c || c.deletedAt || c.supportPackage) return false; const i = jSI(c); if (i < SI('عميل مهتم') || i >= SI('توقيع العقد')) return false; const d = daysIdle(c); return d != null && d >= COLD_DAYS; };
 function actionGroups(clients) {
   const live = clients.filter(c => !c.deletedAt);
   const iC = SI('الاتفاق على التعاقد'), iSend = SI('إرسال العقد'), iSign = SI('توقيع العقد'), iSup = SI('إرسال البيانات إلى الدعم الفني');
@@ -1854,6 +1883,10 @@ function actionGroups(clients) {
         return !fdLive().some(f => f.clientId === c.id || nmMatch(f.clientName, c.name)); }), btn: 'handoff' },
     { k: 'ready', icon: 'fa-clipboard-check', c: '#d97706', t: 'بيانات العقد غير مكتملة', d: 'اتُّفق على التعاقد وتنقص بيانات لازمة لإنشاء العقد', ready: true,
       list: feat('readiness') ? live.filter(c => needsReadiness(c) && contractMissing(c).length).sort((a, b) => contractMissing(b).length - contractMissing(a).length) : [] },
+    { k: 'cold', icon: 'fa-snowflake', c: '#0284c7', t: 'عملاء بردوا', d: 'عملاء مهتمون لم يحدث معهم نشاط منذ ' + COLD_DAYS + ' أيام أو أكثر', cold: true,
+      list: feat('coldClients') ? live.filter(isCold).sort((a, b) => lastTouch(a) - lastTouch(b)) : [] },
+    { k: 'bad', icon: 'fa-triangle-exclamation', c: '#dc2626', t: 'بيانات تحتاج مراجعة', d: 'رقم أو بيان مكتوب بشكل غير صحيح', bad: true,
+      list: feat('dataCheck') ? live.filter(c => !c.deletedAt && dataIssues(c).length) : [] },
     { k: 'money', icon: 'fa-sack-dollar', c: '#16a34a', t: 'عملاء لديهم حركة مالية', d: 'عملاء مسجّل لهم حجوزات على نبضي',
       list: FIN.loaded ? (() => { const seen = new Set(); return live.filter(c => { const f = finOf(c); if (!f || seen.has(f)) return false; seen.add(f); return true; }); })() : [], fin: true }
   ];
@@ -1863,9 +1896,9 @@ function actionCenterHtml(clients, showOwner) {
   const total = groups.filter(g => g.k !== 'money').reduce((s, g) => s + g.list.length, 0);
   const row = (g, c) => {
     const f = g.fin ? finOf(c) : null, age = stageAge(c);
-    const extra = g.ready ? `ناقص: ${contractMissing(c).map(esc).join('، ')}` : f ? `${f.count} حجز · مبيعات ${sar(f.sales)} · عمولة ${sar(f.commission)}${f.unpaid ? ` · <b class="amber">مستحق للمزود ${sar(f.unpaid)}</b>` : ''}` : `${esc(normStage(c.stage))}${age != null ? ` · منذ ${age} يوم` : ''}`;
+    const extra = g.cold ? `${esc(normStage(c.stage))} · آخر نشاط منذ ${daysIdle(c)} يوم` : g.bad ? dataIssues(c).map(esc).join('، ') : g.ready ? `ناقص: ${contractMissing(c).map(esc).join('، ')}` : f ? `${f.count} حجز · مبيعات ${sar(f.sales)} · عمولة ${sar(f.commission)}${f.unpaid ? ` · <b class="amber">مستحق للمزود ${sar(f.unpaid)}</b>` : ''}` : `${esc(normStage(c.stage))}${age != null ? ` · منذ ${age} يوم` : ''}`;
     const act = g.btn === 'contract' ? `<button class="btn primary sm" data-acontract="${esc(c._docId)}"><i class="fa-solid fa-file-signature"></i> إنشاء العقد</button>`
-      : g.ready ? `<button class="btn line sm" data-aready="${esc(c._docId)}"><i class="fa-solid fa-pen-to-square"></i> استكمال البيانات</button>`
+      : (g.ready || g.bad) ? `<button class="btn line sm" data-aready="${esc(c._docId)}"><i class="fa-solid fa-pen-to-square"></i> استكمال البيانات</button>`
       : g.btn === 'handoff' ? `<button class="btn line sm" data-ahandoff="${esc(c._docId)}"><i class="fa-solid fa-headset"></i> إحالة للدعم</button>` : '';
     return `<div class="acrow" ${g.fin ? `data-afin="${esc(c._docId)}"` : `data-aopen="${esc(c._docId)}"`}><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
   };
@@ -2629,6 +2662,71 @@ async function deleteClient(c) {
     $('clientModal').classList.add('hidden'); toast('✓ تم حذف العميل', 'ok'); render(); if (state.tab === 'allclients') renderAllClients();
   } catch (e) { toast('تعذّر الحذف: ' + e.message, 'err'); }
 }
+// ---------- أدوات المدير: المكررون + أسباب الرفض ----------
+function fillLossList() {
+  try { const dl = $('lossList'); if (!dl) return; const seen = new Map(); for (const c of [...state.clients.values(), ...all.clients.values()]) { const r = String(c.lossReason || '').trim(); if (r && !seen.has(normName(r))) seen.set(normName(r), r); } dl.innerHTML = [...seen.values()].slice(0, 40).map(r => `<option value="${esc(r)}">`).join(''); } catch (e) {}
+}
+const EMPTYV = v => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+const NOMERGE = new Set(['id', '_docId', 'deletedAt', 'deletedBy', 'updatedAt', 'createdAt', 'stage', 'stageHistory', 'stageUpdatedAt', 'stageAt', 'addedBy', 'addedById', 'ownerId', 'mergedInto', 'mergedTasks']);
+const filled = c => Object.keys(c).filter(k => !NOMERGE.has(k) && !EMPTYV(c[k])).length;
+function dupGroups() {
+  const list = [...all.clients.values()].filter(c => !c.deletedAt), parent = list.map((_, i) => i);
+  const f = i => parent[i] === i ? i : (parent[i] = f(parent[i])), u = (a, b) => { parent[f(a)] = f(b); };
+  const byKey = new Map(); list.forEach((c, i) => { const ks = []; const ph = phoneNorm(c.phone); if (ph.length === 9) ks.push('p' + ph); const nm = normName(c.name); if (nm.length > 3) ks.push('n' + nm); ks.forEach(k => { if (byKey.has(k)) u(i, byKey.get(k)); else byKey.set(k, i); }); });
+  const g = new Map(); list.forEach((c, i) => { const r = f(i); if (!g.has(r)) g.set(r, []); g.get(r).push(c); });
+  return [...g.values()].filter(a => a.length > 1).map(a => a.sort((x, y) => (jSI(y) - jSI(x)) || (filled(y) - filled(x)) || ((x.createdAt || 0) - (y.createdAt || 0))));
+}
+let DUPS = [];
+async function scanDups() {
+  const box = $('dupList'); if (!isMgr()) return; box.innerHTML = '<div class="muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ الفحص…</div>';
+  try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) { box.innerHTML = '<div class="msg err">تعذّر التحميل: ' + esc(e.message) + '</div>'; return; }
+  DUPS = dupGroups();
+  if (!DUPS.length) { box.innerHTML = '<div class="empty small">لا يوجد عملاء مكررون</div>'; return; }
+  box.innerHTML = `<div class="small muted" style="margin-bottom:6px">وُجدت ${DUPS.length} مجموعة. الأول في كل مجموعة هو المقترح كأساسي (الأعلى مرحلة ثم الأكثر بيانات)، ويمكنك اختيار غيره.</div>` + DUPS.map((g, gi) => `<div class="fdbox" style="margin-bottom:8px" data-dg="${gi}">${g.map((c, ci) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:4px 0"><input type="radio" name="dp${gi}" value="${esc(c._docId)}" ${ci === 0 ? 'checked' : ''}><span><b>${esc(c.name)}</b> <span class="muted small">· ${esc(c.phone || 'بلا جوال')} · ${esc(normStage(c.stage))} · ${esc(c.addedBy || '')} · ${filled(c)} بيانات</span></span></label>`).join('')}<button class="btn sm primary" data-dmerge="${gi}" style="margin-top:6px"><i class="fa-solid fa-code-merge"></i> دمج الكل في الأساسي</button> <span class="small muted" id="dm${gi}"></span></div>`).join('');
+}
+async function mergeDup(gi, btn) {
+  const g = DUPS[gi]; if (!g || !isMgr()) return;
+  const pid = document.querySelector(`input[name="dp${gi}"]:checked`)?.value, P = g.find(c => c._docId === pid); if (!P) return;
+  const others = g.filter(c => c !== P);
+  if (!confirm(`دمج ${others.length} سجل مكرر في «${P.name}»؟ ستُنقل الإجراءات والملفات إلى الأساسي، وتُخفى السجلات المكررة (يمكن استرجاعها من «المحذوفات»).`)) return;
+  btn.disabled = true; const msg = $(`dm${gi}`); msg.textContent = 'جارٍ الدمج…';
+  const upd = Date.now(), by = actor(), at = new Date().toISOString(); let moved = 0;
+  try {
+    let patch = {}, hist = Array.isArray(P.stageHistory) ? P.stageHistory.slice() : [], best = P;
+    for (const D of others) {
+      const ids = [...new Set([D.id, D._docId].filter(Boolean))], tids = [];
+      for (const id of ids) {
+        (await getDocs(query(col('tasks'), where('clientId', '==', id)))).forEach(d => tids.push(d.id));
+        try { (await getDocs(query(col('supportProjects'), where('clientId', '==', id)))).forEach(d => setDoc(doc(col('supportProjects'), d.id), { id: d.id, clientId: P.id, updatedAt: upd, mergedFromClient: D.id }, { merge: true })); } catch (e) {}
+        try { (await getDocs(query(col('clientFolders'), where('clientId', '==', id)))).forEach(d => setDoc(doc(col('clientFolders'), d.id), { clientId: P.id, updatedAt: upd }, { merge: true })); } catch (e) {}
+      }
+      for (const t of tids) { await setDoc(doc(col('tasks'), t), { id: t, clientId: P.id, updatedAt: upd, mergedFromClient: D.id }, { merge: true }); moved++; }
+      for (const k of Object.keys(D)) if (!NOMERGE.has(k) && EMPTYV(P[k]) && EMPTYV(patch[k]) && !EMPTYV(D[k])) patch[k] = D[k];
+      (Array.isArray(D.stageHistory) ? D.stageHistory : []).forEach(h => { const st = normStage(typeof h === 'string' ? h : h?.stage); if (!hist.some(x => normStage(typeof x === 'string' ? x : x?.stage) === st)) hist.push(h); });
+      if (jSI(D) > jSI(best)) best = D;
+      await setDoc(doc(col('clients'), D._docId), { id: D.id, deletedAt: at, updatedAt: upd, deletedBy: by, mergedInto: P.id, mergedTasks: tids }, { merge: true });
+      all.clients.delete(D._docId); state.clients.delete(D._docId);
+    }
+    if (best !== P) { patch.stage = best.stage; patch.stageUpdatedAt = best.stageUpdatedAt || at; }
+    patch.stageHistory = hist;
+    await setDoc(doc(col('clients'), P._docId), { id: P.id, ...patch, updatedAt: upd, mergeLog: [...(P.mergeLog || []), { at: upd, by, from: others.map(c => c.name + ' / ' + (c.phone || '')) }] }, { merge: true });
+    all.clients.set(P._docId, { ...P, ...patch, _docId: P._docId });
+    msg.textContent = `✓ تم الدمج، ونُقل ${moved} إجراء`; btn.remove(); toast('✓ تم دمج المكررين', 'ok'); refreshActionCenters();
+  } catch (e) { btn.disabled = false; msg.textContent = 'تعذّر الدمج: ' + e.message; }
+}
+async function loadLoss() {
+  const box = $('lossList2'); if (!isMgr()) return; box.innerHTML = '<div class="muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ التحميل…</div>';
+  try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) { box.innerHTML = '<div class="msg err">تعذّر التحميل: ' + esc(e.message) + '</div>'; return; }
+  const m = new Map(); for (const c of all.clients.values()) { if (c.deletedAt) continue; const r = String(c.lossReason || '').trim(); if (!r) continue; const k = normName(r); if (!m.has(k)) m.set(k, { label: r, list: [] }); m.get(k).list.push(c); }
+  const rows = [...m.values()].sort((a, b) => b.list.length - a.list.length), tot = rows.reduce((s, x) => s + x.list.length, 0);
+  if (!rows.length) { box.innerHTML = '<div class="empty small">لم يسجّل الموظفون أي سبب بعد. ستظهر الأسباب هنا بمجرد أن يبدأوا بكتابتها في «تسجيل إجراء».</div>'; return; }
+  box.innerHTML = `<div class="small muted" style="margin-bottom:6px">إجمالي العملاء الذين سُجّل لهم سبب: ${tot}</div>` + rows.map(x => `<details style="margin:6px 0"><summary><b>${esc(x.label)}</b> <span class="pill">${x.list.length}</span> <span class="small muted">${Math.round(x.list.length / tot * 100)}%</span></summary>${x.list.map(c => `<div class="small" style="padding:3px 12px">${esc(c.name)} <span class="muted">· ${esc(c.addedBy || '')} · ${esc(normStage(c.stage))}</span></div>`).join('')}</details>`).join('');
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#dupScan')) { scanDups(); return; }
+  const dm = e.target.closest('[data-dmerge]'); if (dm) { mergeDup(+dm.dataset.dmerge, dm); return; }
+  if (e.target.closest('#lossLoad')) { loadLoss(); return; }
+});
 // ---------- المحذوفات: استرجاع عميل حُذف بالخطأ (للمدير) ----------
 const TRASH = new Map();
 async function loadTrash() {
@@ -2682,7 +2780,7 @@ function editTask(t) {
   if (!isMgr() && !sameEmp(t.agent, t.agentId, state.me)) { toast('يمكنك تعديل الإجراءات المسجلة باسمك فقط', 'err'); return; }
   const c = findClientForTask(t) || { id: t.clientId, _docId: t.clientId, name: t.customer, phone: t.phone, stage: t.category };
   openAction(c);
-  state.editTask = t;
+  state.editTask = t; $('aLossWrap').classList.add('hidden');
   $('actionTitle').textContent = 'تعديل إجراء';
   $('aCategory').value = STAGES.includes(normStage(t.category)) ? normStage(t.category) : STAGES[0];
   $('aChannel').value = CHANNELS.includes(t.channel) ? t.channel : CHANNELS[0];

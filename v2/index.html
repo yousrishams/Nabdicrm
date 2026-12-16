@@ -203,6 +203,14 @@
         <button class="btn primary sm" id="trashLoad"><i class="fa-solid fa-rotate"></i> عرض المحذوفات</button>
         <div id="trashList" style="margin-top:10px"></div>
       </div>
+      <div class="card" id="dupCard"><h3 style="margin-top:0"><i class="fa-solid fa-clone"></i> العملاء المكررون <span class="small muted">(للمدير فقط)</span></h3>
+        <div class="small muted" style="margin-bottom:8px">يكتشف العملاء المسجّلين أكثر من مرة (نفس الجوال أو نفس الاسم). الدمج ينقل كل الإجراءات والملفات إلى العميل الأساسي ويكمّل البيانات الناقصة فقط، ولا يمسح شيئًا نهائيًا.</div>
+        <button class="btn primary sm" id="dupScan"><i class="fa-solid fa-magnifying-glass"></i> بحث عن المكرر</button>
+        <div id="dupList" style="margin-top:10px"></div></div>
+      <div class="card" id="lossCard"><h3 style="margin-top:0"><i class="fa-solid fa-chart-simple"></i> أسباب الرفض وعدم الاستمرار <span class="small muted">(للمدير فقط)</span></h3>
+        <div class="small muted" style="margin-bottom:8px">مجمّعة من الخانة الاختيارية في «تسجيل إجراء». تظهر الأسباب بعد أن يبدأ الموظفون بكتابتها.</div>
+        <button class="btn primary sm" id="lossLoad"><i class="fa-solid fa-rotate"></i> عرض التحليل</button>
+        <div id="lossList2" style="margin-top:10px"></div></div>
     </section>
     <!-- شغلي النهارده -->
     <section id="tab-today" class="hidden">
@@ -324,6 +332,7 @@
     </div>
     <label>ملاحظات الإجراء</label><textarea id="aNotes" rows="2"></textarea>
     <label>ملاحظة حالة العميل (اختياري)</label><input id="aStatusNote">
+    <div id="aLossWrap"><label>سبب عدم الاستمرار أو الرفض (اختياري — اكتبه فقط إن ذكره العميل)</label><input id="aLoss" list="lossList" autocomplete="off"><datalist id="lossList"></datalist></div>
     <div class="grid2">
       <div><label>موعد المتابعة التالية</label><input id="aNextDate" type="date"></div>
       <div><label>الوقت</label><input id="aNextTime" type="time"></div>
@@ -572,6 +581,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=283"></script>
+<script type="module" src="./app.js?v=284"></script>
 </body>
 </html>
