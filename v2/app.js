@@ -483,12 +483,16 @@ function phoneVariants(p) {
   const last9 = d.slice(-9);
   return [...new Set([String(p).trim(), d, '0' + last9, '966' + last9, '+966' + last9, '00966' + last9].filter(Boolean))].slice(0, 10);
 }
+// مفاتيح ثابتة للكشف عن التكرار: آخر 9 أرقام من الجوال + الاسم بعد توحيد الإملاء
+const keyFields = (name, phone) => { const p9 = digits(enDigits(phone)).slice(-9), nk = normName(name).replace(/^(ال)/, '').replace(/\s+/g, ' '); return { phone9: p9.length === 9 ? p9 : '', nameKey: nk.length > 3 ? nk : '' }; };
 async function findExistingClient(name, phone) {
-  const found = [];
-  const vs = phoneVariants(phone);
-  if (vs.length) { const s = await getDocs(query(col('clients'), where('phone', 'in', vs))); s.forEach(d => found.push({ ...d.data(), id: d.data().id || d.id, _docId: d.id })); }
-  const s2 = await getDocs(query(col('clients'), where('name', '==', String(name).trim()))); s2.forEach(d => found.push({ ...d.data(), id: d.data().id || d.id, _docId: d.id }));
-  return found.filter(c => !c.deletedAt);
+  const found = new Map(), add = s => s.forEach(d => { if (!found.has(d.id)) found.set(d.id, { ...d.data(), id: d.data().id || d.id, _docId: d.id }); });
+  const vs = phoneVariants(phone), k = keyFields(name, phone);
+  if (vs.length) add(await getDocs(query(col('clients'), where('phone', 'in', vs))));
+  add(await getDocs(query(col('clients'), where('name', '==', String(name).trim()))));
+  if (k.phone9) add(await getDocs(query(col('clients'), where('phone9', '==', k.phone9))));
+  if (k.nameKey) add(await getDocs(query(col('clients'), where('nameKey', '==', k.nameKey))));
+  return [...found.values()].filter(c => !c.deletedAt);
 }
 async function saveAction() {
   if (state.editTask) return saveEditedTask();
@@ -514,7 +518,7 @@ async function saveAction() {
       else {
         isNew = true;
         const city = $('aCity').value;
-        client = { id: canonicalClientId(name, phone, city), name, phone, contactPerson: '', city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
+        client = { id: canonicalClientId(name, phone, city), ...keyFields(name, phone), name, phone, contactPerson: '', city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
       }
     }
     const taskId = 'task_' + now;
@@ -2621,11 +2625,15 @@ async function saveClientForm() {
       const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
       if (existing.length) throw new Error(`هذا العميل مسجّل مسبقًا باسم ${existing[0].addedBy || 'موظف آخر'}`);
     }
+    if (c && keyFields(name, phone).phone9 !== keyFields(c.name, c.phone).phone9) {
+      const ex = (await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى')).filter(x => x._docId !== c._docId);
+      if (ex.length) throw new Error(`هذا الرقم مسجّل مسبقًا للعميل «${ex[0].name}» باسم ${ex[0].addedBy || 'موظف آخر'}`);
+    }
     const id = c?.id || canonicalClientId(name, phone, city), docId = c?._docId || id;
     const docs = { ...CF.docs };
     for (const [k, f] of Object.entries(CF.files)) { btn.textContent = `جارٍ رفع ${f.name}…`; docs[k] = await uploadDoc(f, id, k); }
     const stage = $('cfStage').value;
-    const data = { id, name, contactPerson: $('cfContact').value.trim(), phone, nationalId: nid, entityType: $('cfEntity').value, specialty: $('cfSpecialty').value.trim(), city, stage, address: $('cfAddress').value.trim(), notes: $('cfNotes').value.trim(), statusNote: $('cfStatusNote').value.trim(), accountNumber: $('cfAccount').value.trim(), iban: $('cfIban').value.trim().replace(/\s+/g, '').toUpperCase(), commission: $('cfCommission').value.trim(), contractTradeName: $('cfTrade').value.trim(), contractCrNumber: $('cfCr').value.trim(), contractVatNumber: $('cfVat').value.trim(), contractSignerName: $('cfSigner').value.trim(), docs, updatedAt: now };
+    const data = { id, ...keyFields(name, phone), name, contactPerson: $('cfContact').value.trim(), phone, nationalId: nid, entityType: $('cfEntity').value, specialty: $('cfSpecialty').value.trim(), city, stage, address: $('cfAddress').value.trim(), notes: $('cfNotes').value.trim(), statusNote: $('cfStatusNote').value.trim(), accountNumber: $('cfAccount').value.trim(), iban: $('cfIban').value.trim().replace(/\s+/g, '').toUpperCase(), commission: $('cfCommission').value.trim(), contractTradeName: $('cfTrade').value.trim(), contractCrNumber: $('cfCr').value.trim(), contractVatNumber: $('cfVat').value.trim(), contractSignerName: $('cfSigner').value.trim(), docs, updatedAt: now };
     if (c && data.statusNote !== String(c.statusNote || '').trim()) { data.statusUpdatedAt = now; data.statusUpdatedBy = actor(); }
     if (c && normStage(c.stage) !== stage) { const h = Array.isArray(c.stageHistory) ? c.stageHistory.slice() : []; h.push({ stage, at: new Date(now).toISOString(), by: actor() }); data.stageHistory = h; data.stageUpdatedAt = new Date(now).toISOString(); }
     if (!c) Object.assign(data, { addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, stageHistory: [{ stage, at: new Date(now).toISOString() }] });
@@ -2681,6 +2689,8 @@ async function scanDups() {
   const box = $('dupList'); if (!isMgr()) return; box.innerHTML = '<div class="muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ الفحص…</div>';
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) { box.innerHTML = '<div class="msg err">تعذّر التحميل: ' + esc(e.message) + '</div>'; return; }
   DUPS = dupGroups();
+  // تجهيز السجلات القديمة لمنع التكرار مستقبلًا (يكتب مفتاحي الكشف فقط)
+  try { let n = 0; for (const c of all.clients.values()) { if (c.deletedAt) continue; const k = keyFields(c.name, c.phone); if ((k.phone9 && c.phone9 !== k.phone9) || (k.nameKey && c.nameKey !== k.nameKey)) { await setDoc(doc(col('clients'), c._docId), { id: c.id, ...k }, { merge: true }); Object.assign(c, k); n++; } } if (n) toast('✓ تم تجهيز ' + n + ' سجل لمنع التكرار مستقبلًا', 'ok'); } catch (e) {}
   if (!DUPS.length) { box.innerHTML = '<div class="empty small">لا يوجد عملاء مكررون</div>'; return; }
   box.innerHTML = `<div class="small muted" style="margin-bottom:6px">وُجدت ${DUPS.length} مجموعة. الأول في كل مجموعة هو المقترح كأساسي (الأعلى مرحلة ثم الأكثر بيانات)، ويمكنك اختيار غيره.</div>` + DUPS.map((g, gi) => `<div class="fdbox" style="margin-bottom:8px" data-dg="${gi}">${g.map((c, ci) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:4px 0"><input type="radio" name="dp${gi}" value="${esc(c._docId)}" ${ci === 0 ? 'checked' : ''}><span><b>${esc(c.name)}</b> <span class="muted small">· ${esc(c.phone || 'بلا جوال')} · ${esc(normStage(c.stage))} · ${esc(c.addedBy || '')} · ${filled(c)} بيانات</span></span></label>`).join('')}<button class="btn sm primary" data-dmerge="${gi}" style="margin-top:6px"><i class="fa-solid fa-code-merge"></i> دمج الكل في الأساسي</button> <span class="small muted" id="dm${gi}"></span></div>`).join('');
 }
