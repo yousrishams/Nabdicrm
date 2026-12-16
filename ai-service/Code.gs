@@ -569,20 +569,20 @@ function voiceMeetingParse_(b) {
     `اليوم: ${today} (${wd}) بتوقيت مصر. الموظفات المتاحات: ${emps.join('، ')}.`,
     'أعد كائن JSON فقط، بدون أي نص قبله أو بعده، بهذه الحقول (نصوص، وفارغة "" إذا لم تُذكر صراحة):',
     '{"intent":"meeting" أو "unsupported","type":"meeting" أو "demo" أو "","org":"اسم الجهة","contact":"اسم المسؤول","title":"صفته","city":"","phone":"أرقام فقط","date":"YYYY-MM-DD","time":"HH:mm بنظام 24 ساعة","tz":"cairo" أو "riyadh","employee":"اسم الموظفة كما في القائمة","supEmail":"","record":"yes" أو "","notes":"","unclear":["أسئلة قصيرة عن أي معلومة ناقصة أو غامضة"]}',
-    'قواعد صارمة: لا تخترع أي قيمة لم تُذكر. type=demo إذا قيل «ديمو» أو «عرض تجريبي»، وmeeting إذا قيل «اجتماع»، وإلا فارغ. التواريخ النسبية (بكرة، بعد بكرة، الخميس الجاي) احسبها من تاريخ اليوم. الوقت: إذا لم يُذكر ما يحدد صباحًا أو مساءً وكانت الساعة من 1 إلى 11 فاترك time فارغًا وأضف سؤالًا في unclear؛ «الظهر» = 12:00. tz=riyadh فقط إذا قيل صراحة «بتوقيت السعودية/الرياض»، وإلا cairo، والوقت المكتوب يبقى كما قيل. employee يجب أن تطابق إحدى الأسماء في القائمة وإلا فارغ. الإيميل المنطوق اكتبه بصيغته الصحيحة فقط إذا كان واضحًا. record=yes فقط إذا طُلب التسجيل. إذا لم يكن الكلام طلب اجتماع فاجعل intent=unsupported.',
+    'قواعد صارمة: لا تخترع أي قيمة لم تُذكر. type=demo إذا قيل «ديمو» أو «عرض تجريبي»، وmeeting إذا قيل «اجتماع»، وإلا فارغ. التواريخ النسبية (بكرة، بعد بكرة، الخميس الجاي) احسبها من تاريخ اليوم. الوقت: إذا لم يُذكر ما يحدد صباحًا أو مساءً وكانت الساعة من 1 إلى 11 فاترك time فارغًا وأضف سؤالًا في unclear؛ «الظهر» = 12:00. tz=riyadh فقط إذا قيل صراحة «بتوقيت السعودية/الرياض»، وإلا cairo، والوقت المكتوب يبقى كما قيل. employee يجب أن تطابق إحدى الأسماء في القائمة وإلا فارغ. الإيميل المنطوق اكتبه بصيغته الصحيحة فقط إذا كان واضحًا. record=yes فقط إذا طُلب التسجيل. إذا ذُكر وقتان متعارضان فاترك time فارغًا واكتب السؤال في unclear باختصار. اجعل كل سؤال في unclear جملة قصيرة جدًا، ولا تكتب أي شرح خارج JSON. إذا لم يكن الكلام طلب اجتماع فاجعل intent=unsupported.',
     'الكلام: «' + text.replace(/[«»]/g, '') + '»'
   ].join('\n');
   const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: CFG.model, max_tokens: 700, messages: [{ role: 'user', content: prompt }] })
+    payload: JSON.stringify({ model: CFG.model, max_tokens: 2000, messages: [{ role: 'user', content: prompt }] })
   });
   const out = JSON.parse(res.getContentText());
   if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
   const t = (out.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
-  const m = t.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('تعذّر فهم الطلب، حاول مرة أخرى');
-  const r = voiceNormalize_(JSON.parse(m[0]), emps, today); r.employees = emps;
+  const parsed = parseLoose_(t);
+  if (!parsed || typeof parsed !== 'object') throw new Error(out.stop_reason === 'max_tokens' ? 'الرد جاء طويلًا ومقطوعًا، أعد المحاولة بجملة أقصر' : 'تعذّر فهم الطلب، حاول مرة أخرى');
+  const r = voiceNormalize_(parsed, emps, today); r.employees = emps;
   return r;
 }
 /** تنظيف ما يعيده النموذج: لا يُقبل إلا ما يطابق الصيغ المعتمدة، وأي شيء غير مطابق يُترك فارغًا */
