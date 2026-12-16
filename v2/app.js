@@ -1614,10 +1614,8 @@ function loadFinanceAll(force) {
 }
 function finOf(c) {
   if (!FIN.loaded) return null;
-  for (const n of [c.contractTradeName, c.name].map(normName).filter(Boolean)) {
-    if (FIN.byName.has(n)) return FIN.byName.get(n);
-    for (const [k, v] of FIN.byName) if (n.length > 5 && (k.includes(n) || n.includes(k))) return v;
-  }
+  // مطابقة تامة للاسم فقط (لا مطابقة جزئية) حتى لا تُنسب حركة مالية لعميل غير صاحبها
+  for (const n of [c.contractTradeName, c.name].map(normName).filter(Boolean)) if (FIN.byName.has(n)) return FIN.byName.get(n);
   return null;
 }
 // ===== ربط برنامج الاجتماعات (قراءة فقط) =====
@@ -1841,19 +1839,6 @@ function readinessHtml(c) {
     ${miss.length ? `<div class="amber">ناقص: ${miss.map(esc).join('، ')}</div><div class="muted">أكملها من «البيانات الكاملة والمرفقات» قبل إنشاء العقد.</div>` : '<div style="color:#166534">البيانات مكتملة — يمكن إنشاء العقد.</div>'}</div>`;
 }
 function readyClientBox(c) { const b = $('clientReadyBox'); if (b) b.innerHTML = readinessHtml(c); }
-const BN_KEY = 'nb_bn_days';
-const bnDays = () => { try { const v = Number(localStorage.getItem(BN_KEY)); return [3, 5, 7, 10, 14].includes(v) ? v : 5; } catch (e) { return 5; } };
-function bottleneckHtml(clients) {
-  if (!state.me || accessOf(state.me) === 'employee') return '';
-  const from = SI('عميل مهتم'), to = SI('إرسال البيانات إلى الدعم الفني'), N = bnDays();
-  const rows = STAGES.map((st, i) => ({ st, i })).filter(x => x.i >= from && x.i <= to).map(x => ({ ...x, list: clients.filter(c => !c.deletedAt && !c.supportPackage && jSI(c) === x.i).map(c => ({ c, age: stageAge(c) })).filter(y => y.age != null && y.age >= N).sort((a, b) => b.age - a.age) })).filter(x => x.list.length);
-  const total = rows.reduce((s, x) => s + x.list.length, 0);
-  const sel = `<select id="bnDays" style="width:auto;padding:3px 8px">${[3, 5, 7, 10, 14].map(d => `<option value="${d}" ${d === N ? 'selected' : ''}>${d} أيام</option>`).join('')}</select>`;
-  return `<div class="acbox" style="--c:#dc2626;margin-bottom:10px"><div class="acbox-h"><i class="fa-solid fa-hourglass-half"></i> اختناقات القمع البيعي <span class="pill">${total}</span></div>
-    <div class="small muted">عملاء متوقفون في نفس المرحلة منذ ${sel} أو أكثر</div>
-    <div class="aclist">${rows.length ? rows.map(x => `<details><summary><b>${esc(x.st)}</b> <span class="pill">${x.list.length}</span> <span class="small muted">· أقدمهم ${x.list[0].age} يوم</span></summary>${x.list.slice(0, 40).map(y => `<div class="acrow" data-aopen="${esc(y.c._docId)}"><div><b>${esc(y.c.name)}</b>${y.c.addedBy ? ` <span class="muted small">· ${esc(y.c.addedBy)}</span>` : ''}<div class="small muted">منذ ${y.age} يوم</div></div></div>`).join('')}</details>`).join('') : '<div class="empty small">لا يوجد عملاء متوقفون بهذه المدة</div>'}</div></div>`;
-}
-document.addEventListener('change', e => { if (e.target && e.target.id === 'bnDays') { try { localStorage.setItem(BN_KEY, e.target.value); } catch (x) {} renderMgrActionCenter(); } });
 function actionGroups(clients) {
   const live = clients.filter(c => !c.deletedAt);
   const iC = SI('الاتفاق على التعاقد'), iSend = SI('إرسال العقد'), iSign = SI('توقيع العقد'), iSup = SI('إرسال البيانات إلى الدعم الفني');
@@ -1871,7 +1856,7 @@ function actionGroups(clients) {
     { k: 'ready', icon: 'fa-clipboard-check', c: '#d97706', t: 'بيانات العقد غير مكتملة', d: 'اتُّفق على التعاقد وتنقص بيانات لازمة لإنشاء العقد', ready: true,
       list: feat('readiness') ? live.filter(c => needsReadiness(c) && contractMissing(c).length).sort((a, b) => contractMissing(b).length - contractMissing(a).length) : [] },
     { k: 'money', icon: 'fa-sack-dollar', c: '#16a34a', t: 'عملاء لديهم حركة مالية', d: 'عملاء مسجّل لهم حجوزات على نبضي',
-      list: FIN.loaded ? live.filter(c => finOf(c)) : [], fin: true }
+      list: FIN.loaded ? (() => { const seen = new Set(); return live.filter(c => { const f = finOf(c); if (!f || seen.has(f)) return false; seen.add(f); return true; }); })() : [], fin: true }
   ];
 }
 function actionCenterHtml(clients, showOwner) {
@@ -1886,7 +1871,7 @@ function actionCenterHtml(clients, showOwner) {
     return `<div class="acrow" ${g.fin ? `data-afin="${esc(c._docId)}"` : `data-aopen="${esc(c._docId)}"`}><div><b>${esc(c.name)}</b>${showOwner && c.addedBy ? ` <span class="muted small">· ${esc(c.addedBy)}</span>` : ''}<div class="small muted">${extra}</div></div>${act}</div>`;
   };
   return `<div class="ac-head"><h3><i class="fa-solid fa-bell"></i> مطلوب الآن ${total ? `<span class="pill">${total}</span>` : ''}</h3>${!FIN.loaded && AI_URL && feat('finance') ? '<span class="small muted">جارٍ تحميل الحركة المالية…</span>' : ''}</div>
-  ${showOwner ? bottleneckHtml(clients) : ''}${contractPanelHtml(clients, showOwner)}${pipeBoardHtml(showOwner)}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
+  ${contractPanelHtml(clients, showOwner)}${pipeBoardHtml(showOwner)}${meetPanelHtml(clients, showOwner)}<div class="acgrid">${groups.map(g => `<div class="acbox" style="--c:${g.c}"><div class="acbox-h"><i class="fa-solid ${g.icon}"></i> ${g.t} <span class="pill">${g.list.length}</span></div><div class="small muted">${g.d}</div>
     <div class="aclist">${g.list.length ? g.list.slice(0, 50).map(c => row(g, c)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>`).join('')}</div>`;
 }
 const AC = { lastClients: null };
