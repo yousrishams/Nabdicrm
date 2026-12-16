@@ -467,7 +467,7 @@ function setChosen(c) {
 function openAction(client = null) {
   ['aSearch', 'aName', 'aPhone', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
   $('aCity').value = CITIES[0]; $('aEntity').value = ENTITIES[0]; $('aCategory').value = STAGES[0]; $('aChannel').value = CHANNELS[0]; $('aStatus').value = STATUSES[0]; $('aPriority').value = PRIORITIES[0];
-  $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
+  $('aNameWarn').innerHTML = ''; $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
   state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء'; $('aLossWrap').classList.remove('hidden'); fillLossList();
   setChosen(client);
   $('actionModal').classList.remove('hidden');
@@ -494,6 +494,14 @@ async function findExistingClient(name, phone) {
   if (k.nameKey) add(await getDocs(query(col('clients'), where('nameKey', '==', k.nameKey))));
   return [...found.values()].filter(c => !c.deletedAt);
 }
+// تنبيه فوري عند كتابة اسم يوجد عميل بنفس الاسم (أو اسم قريب منه) في البرنامج
+const nameMatchesOf = (list, name, phone) => { const k = keyFields(name, phone); return list.filter(c => !c.deletedAt && ((k.phone9 && keyFields(c.name, c.phone).phone9 === k.phone9) || (k.nameKey && keyFields(c.name, c.phone).nameKey === k.nameKey))); };
+const dupWarnHtml = list => `<div class="chkres-box taken" style="margin-top:6px"><i class="fa-solid fa-triangle-exclamation"></i><div><b>انتبه: يوجد في البرنامج عميل بنفس الاسم</b>${list.slice(0, 3).map(c => `<div class="s">«${esc(c.name)}» · ${esc(c.phone || 'بلا جوال')} · ${esc(normStage(c.stage))} · مسجّل باسم ${esc(c.addedBy || 'موظف')}</div>`).join('')}<div class="s">تأكد أنه ليس نفس العميل قبل التسجيل.</div></div></div>`;
+function wireNameWarn(inputId, warnId, selfOf) {
+  const el = $(inputId); if (!el || el._nw) return; el._nw = 1; let tm = 0, seq = 0;
+  el.addEventListener('input', () => { clearTimeout(tm); const my = ++seq, w = $(warnId); const v = el.value.trim(); if (keyFields(v, '').nameKey.length < 4) { w.innerHTML = ''; return; }
+    tm = setTimeout(async () => { try { const self = selfOf && selfOf(); const r = (await findExistingClient(v, '')).filter(c => !self || c._docId !== self._docId); if (my === seq) w.innerHTML = r.length ? dupWarnHtml(r) : ''; } catch (e) {} }, 500); });
+}
 async function saveAction() {
   if (state.editTask) return saveEditedTask();
   const btn = $('aSave'), msg = $('aMsg');
@@ -511,8 +519,10 @@ async function saveAction() {
       const name = $('aName').value.trim(), phone = $('aPhone').value.trim();
       if (!name || digits(phone).length < 8) throw new Error('يرجى إدخال اسم الجهة ورقم جوال صحيح، أو اختيار عميل من قائمتك');
       const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
-      const mine = existing.find(c => owns('clients', c));
-      const other = existing.find(c => !owns('clients', c));
+      const k0 = keyFields(name, phone), byPhone = existing.filter(c => k0.phone9 && keyFields(c.name, c.phone).phone9 === k0.phone9), nameOnly = existing.filter(c => !byPhone.includes(c));
+      if (!byPhone.length && nameOnly.length && !confirm(`يوجد في البرنامج عميل بنفس الاسم:\n${nameOnly.slice(0, 3).map(c => `«${c.name}» · ${c.phone || 'بلا جوال'} · باسم ${c.addedBy || 'موظف'}`).join('\n')}\n\nهل هو عميل مختلف فعلًا وتريد تسجيله كعميل جديد؟`)) throw new Error('لم يُسجَّل العميل. اختره من قائمتك أو راجع الاسم.');
+      const mine = byPhone.find(c => owns('clients', c));
+      const other = byPhone.find(c => !owns('clients', c));
       if (mine) client = { ...mine };
       else if (other) throw new Error(`هذا العميل مسجّل مسبقًا باسم ${other.addedBy || 'موظف آخر'}، ولا يمكن تسجيله أو إضافة إجراء عليه.`);
       else {
@@ -2560,7 +2570,7 @@ const CF = { client: null, docs: {}, files: {} };
 const canEditClient = c => !c || isMgr() || owns('clients', c);
 function openClientForm(c = null) {
   if (c && !canEditClient(c)) { toast('هذا العميل تابع لموظف آخر ولا يمكن تعديله من حسابك', 'err'); return; }
-  CF.client = c; CF.docs = JSON.parse(JSON.stringify(c?.docs || {})); CF.files = {};
+  CF.client = c; { const w = $('cfNameWarn'); if (w) w.innerHTML = ''; } CF.docs = JSON.parse(JSON.stringify(c?.docs || {})); CF.files = {};
   fillSelect('cfEntity', ENTITIES); fillSelect('cfCity', CITIES); fillSelect('cfStage', STAGES);
   const v = (id, val) => { $(id).value = val || ''; };
   $('cfTitle').textContent = c ? `تعديل بيانات: ${c.name}` : 'تسجيل عميل جديد';
@@ -2623,7 +2633,9 @@ async function saveClientForm() {
     const city = $('cfCity').value;
     if (!c) {
       const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
-      if (existing.length) throw new Error(`هذا العميل مسجّل مسبقًا باسم ${existing[0].addedBy || 'موظف آخر'}`);
+      const k1 = keyFields(name, phone), byPhone = existing.filter(c => k1.phone9 && keyFields(c.name, c.phone).phone9 === k1.phone9), nameOnly = existing.filter(c => !byPhone.includes(c));
+      if (byPhone.length) throw new Error(`هذا الرقم مسجّل مسبقًا للعميل «${byPhone[0].name}» باسم ${byPhone[0].addedBy || 'موظف آخر'}`);
+      if (nameOnly.length && !confirm(`يوجد في البرنامج عميل بنفس الاسم:\n${nameOnly.slice(0, 3).map(c => `«${c.name}» · ${c.phone || 'بلا جوال'} · باسم ${c.addedBy || 'موظف'}`).join('\n')}\n\nهل هو عميل مختلف فعلًا وتريد تسجيله كعميل جديد؟`)) throw new Error('لم يُسجَّل العميل. راجع الاسم أولًا.');
     }
     if (c && keyFields(name, phone).phone9 !== keyFields(c.name, c.phone).phone9) {
       const ex = (await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى')).filter(x => x._docId !== c._docId);
@@ -3477,7 +3489,7 @@ function initVoiceCrm() {
 function startApp(emp) {
   state.me = emp;
   initVoice();
-  initVoiceCrm();
+  initVoiceCrm(); wireNameWarn('aName', 'aNameWarn', () => null); wireNameWarn('cfName', 'cfNameWarn', () => CF.client);
   loadFeatures();
   try { startSupport(); } catch (e) {}
   loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); if (hasSupport(emp)) { document.querySelector('.supnav')?.classList.remove('hidden'); startSupport(); } setTab(state.tab); } catch (e) {} });
