@@ -1087,11 +1087,11 @@ function enter(name, role) {
 const NG = { aiRead: aiReadFile,
   get ME() { return ME; }, get CO() { return CO; }, get FIN() { return FIN; }, get FX() { return FX; }, get HR() { return HR; }, get X() { return X; }, get DC() { return DC; }, get COMPANIES() { return COMPANIES; }, V, PAGES,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
-  setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, aiCall, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
+  setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, aiCall, voiceOk: () => lv('meetings') >= 2 && !$('app').classList.contains('hidden'), meName: () => ME.name, onMeetingCreated: () => { delete X.meetingsAll; render(); }, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
 ERPM = await import('./erp.js?v=20261215n'); ERPM.init(NG);
-try { const VOICEM = await import('./voice.js?v=20261216a'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
+try { const VOICEM = await import('./voice.js?v=20261216b'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }

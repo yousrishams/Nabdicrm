@@ -346,6 +346,7 @@ const FEAT_LIST = [
   ['actionCenter', 'لوحة «مطلوب الآن»', 'لوحة في صفحة اليوم: عملاء يحتاجون عقدًا، ومتابعة التعاقدات حتى الرفع على المنصة'],
   ['contract', 'زر إنشاء العقد', 'زر «إنشاء عقد الانضمام» في بطاقة العميل يفتح نظام العقود بالبيانات جاهزة'],
   ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
+  ['voice', 'المساعد الصوتي (تجريبي)', 'زر ميكروفون: يقول الموظف «اعملي اجتماع…» فيُجهَّز الاجتماع للمراجعة، ولا يُنشأ إلا بعد ضغط «تأكيد وإنشاء»'],
 ];
 const FEAT = {};
 // أدوات المشرفين: تظهر للمدير دائمًا، وللمشرفين فقط بعد تفعيلها
@@ -3255,9 +3256,24 @@ function kpiReport() {
   window._keepRep = true; setTab('reports'); window._keepRep = false; document.querySelector('.repbuilder').classList.add('hidden'); $('repOut').classList.remove('hidden');
 }
 
+// ---------------- المساعد الصوتي (تجريبي) ----------------
+let VOICE_ON = false;
+function initVoice() {
+  if (VOICE_ON) return; VOICE_ON = true;
+  const aiCall = async (action, extra = {}) => {
+    const idToken = await auth.currentUser.getIdToken();
+    const r = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, idToken, ...extra }) }).then(x => x.json()), 90000, 'تأخرت الخدمة في الرد، حاول مرة أخرى');
+    if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
+    return r.result;
+  };
+  import('../admin/voice.js?v=20261216b').then(m => m.init({ $, esc, aiCall, cairoDate: () => cairoDate(), meName: () => state.me?.name || '',
+    voiceOk: () => !!state.me && !$('appView').classList.contains('hidden') && feat('voice'),
+    alertMsg: (t, ok) => toast(t, ok ? 'ok' : 'err'), onMeetingCreated: () => { try { loadMeetings(true); } catch (e) {} } })).catch(() => { VOICE_ON = false; });
+}
 // ---------------- التشغيل ----------------
 function startApp(emp) {
   state.me = emp;
+  initVoice();
   loadFeatures();
   try { startSupport(); } catch (e) {}
   loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); if (hasSupport(emp)) { document.querySelector('.supnav')?.classList.remove('hidden'); startSupport(); } setTab(state.tab); } catch (e) {} });
