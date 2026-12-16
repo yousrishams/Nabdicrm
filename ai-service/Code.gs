@@ -35,6 +35,8 @@ function doPost(e) {
     if (body.action === 'contractsAll') return json({ ok: true, result: contractsData_() });
     if (body.action === 'meetingsAll') return json({ ok: true, result: meetingsData_() });
     if (body.action === 'analyze') return json({ ok: true, result: analyzeDoc_(body, user) });
+    if (body.action === 'voiceMeetingParse') return json({ ok: true, result: voiceMeetingParse_(body) });
+    if (body.action === 'voiceMeetingCreate') return json({ ok: true, result: voiceMeetingCreate_(body, user) });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
     return json({ ok: false, error: String(err.message || err) });
@@ -532,3 +534,92 @@ function wafeqSyncNow() {
 /** تشغيل مرة واحدة: مزامنة تلقائية كل 15 دقيقة */
 function wafeqAutoOn() { ownerOnly_(); wafeqAutoOff(); ScriptApp.newTrigger('wafeqSyncNow').timeBased().everyMinutes(15).create(); }
 function wafeqAutoOff() { ownerOnly_(); ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'wafeqSyncNow').forEach(t => ScriptApp.deleteTrigger(t)); }
+
+// ================= (6) المساعد الصوتي — الاجتماعات =================
+// الكلام ← خانات اجتماع (Claude) ← تأكيد من المستخدم ← إنشاء الاجتماع في «برنامج اجتماعات نبضي»
+// الإعدادات (Script properties): MEET_PIN = رمز دخول برنامج الاجتماعات (يضعه المدير بنفسه)
+const MEET_URL = 'https://script.google.com/macros/s/AKfycbx7LbdNqiwMZ0PnWL7UxtlIpKqv93um8y-CXWjXjOOLg9gcNFBOADHGJUKDD1fH7BGBWQ/exec';
+function meetCall_(payload) {
+  const pin = prop('MEET_PIN');
+  if (!pin) throw new Error('لم يُضبط رمز برنامج الاجتماعات (MEET_PIN) في إعدادات الخدمة بعد');
+  const r = UrlFetchApp.fetch(MEET_URL, { method: 'post', contentType: 'text/plain;charset=utf-8', muteHttpExceptions: true, followRedirects: true,
+    payload: JSON.stringify(Object.assign({}, payload, { pin })) });
+  let o; try { o = JSON.parse(r.getContentText()); } catch (e) { throw new Error('برنامج الاجتماعات لا يستقبل الأوامر الصوتية بعد (يلزم نشر التحديث فيه)'); }
+  if (!o.ok) throw new Error(o.error || 'تعذّر الاتصال ببرنامج الاجتماعات');
+  return o.result;
+}
+function meetMeta_() {
+  const cache = CacheService.getScriptCache(), hit = cache.get('meet_meta');
+  if (hit) return JSON.parse(hit);
+  const m = meetCall_({ action: 'meta' });
+  try { cache.put('meet_meta', JSON.stringify(m), 600); } catch (e) {}
+  return m;
+}
+const WD_AR_ = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+function voiceMeetingParse_(b) {
+  const apiKey = prop('ANTHROPIC_API_KEY');
+  if (!apiKey) throw new Error('لم يتم إعداد مفتاح Claude بعد');
+  const text = String(b.text || '').trim().slice(0, 1500);
+  if (text.length < 3) throw new Error('لم أسمع كلامًا واضحًا، حاول مرة أخرى');
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(b.today || '')) ? b.today : Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd');
+  const wd = WD_AR_[new Date(today + 'T12:00:00Z').getUTCDay()];
+  const emps = (meetMeta_().employees || []).map(String);
+  const prompt = [
+    'أنت مساعد صوتي لدى منصة نبضي. حوّل الكلام التالي إلى طلب إنشاء اجتماع. الكلام منقول من التعرّف الصوتي وقد يحتوي على أخطاء إملائية.',
+    `اليوم: ${today} (${wd}) بتوقيت مصر. الموظفات المتاحات: ${emps.join('، ')}.`,
+    'أعد كائن JSON فقط، بدون أي نص قبله أو بعده، بهذه الحقول (نصوص، وفارغة "" إذا لم تُذكر صراحة):',
+    '{"intent":"meeting" أو "unsupported","type":"meeting" أو "demo" أو "","org":"اسم الجهة","contact":"اسم المسؤول","title":"صفته","city":"","phone":"أرقام فقط","date":"YYYY-MM-DD","time":"HH:mm بنظام 24 ساعة","tz":"cairo" أو "riyadh","employee":"اسم الموظفة كما في القائمة","supEmail":"","record":"yes" أو "","notes":"","unclear":["أسئلة قصيرة عن أي معلومة ناقصة أو غامضة"]}',
+    'قواعد صارمة: لا تخترع أي قيمة لم تُذكر. type=demo إذا قيل «ديمو» أو «عرض تجريبي»، وmeeting إذا قيل «اجتماع»، وإلا فارغ. التواريخ النسبية (بكرة، بعد بكرة، الخميس الجاي) احسبها من تاريخ اليوم. الوقت: إذا لم يُذكر ما يحدد صباحًا أو مساءً وكانت الساعة من 1 إلى 11 فاترك time فارغًا وأضف سؤالًا في unclear؛ «الظهر» = 12:00. tz=riyadh فقط إذا قيل صراحة «بتوقيت السعودية/الرياض»، وإلا cairo، والوقت المكتوب يبقى كما قيل. employee يجب أن تطابق إحدى الأسماء في القائمة وإلا فارغ. الإيميل المنطوق اكتبه بصيغته الصحيحة فقط إذا كان واضحًا. record=yes فقط إذا طُلب التسجيل. إذا لم يكن الكلام طلب اجتماع فاجعل intent=unsupported.',
+    'الكلام: «' + text.replace(/[«»]/g, '') + '»'
+  ].join('\n');
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: CFG.model, max_tokens: 700, messages: [{ role: 'user', content: prompt }] })
+  });
+  const out = JSON.parse(res.getContentText());
+  if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
+  const t = (out.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+  const m = t.match(/\{[\s\S]*\}/);
+  if (!m) throw new Error('تعذّر فهم الطلب، حاول مرة أخرى');
+  const r = voiceNormalize_(JSON.parse(m[0]), emps, today); r.employees = emps;
+  return r;
+}
+/** تنظيف ما يعيده النموذج: لا يُقبل إلا ما يطابق الصيغ المعتمدة، وأي شيء غير مطابق يُترك فارغًا */
+function voiceNormalize_(r, emps, today) {
+  const str = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n || 120);
+  const out = { intent: r.intent === 'meeting' ? 'meeting' : 'unsupported', type: ['meeting', 'demo'].indexOf(r.type) >= 0 ? r.type : '',
+    org: str(r.org), contact: str(r.contact), title: str(r.title), city: str(r.city, 60), phone: str(r.phone, 20).replace(/[^\d+]/g, ''),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(str(r.date)) ? str(r.date) : '', time: /^([01]\d|2[0-3]):[0-5]\d$/.test(str(r.time)) ? str(r.time) : '',
+    tz: r.tz === 'riyadh' ? 'riyadh' : 'cairo', employee: emps.indexOf(str(r.employee)) >= 0 ? str(r.employee) : '',
+    supEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(str(r.supEmail)) ? str(r.supEmail).toLowerCase() : '', record: r.record === 'yes' ? 'yes' : '',
+    notes: str(r.notes, 500), unclear: (Array.isArray(r.unclear) ? r.unclear : []).slice(0, 6).map(x => str(x, 140)).filter(Boolean) };
+  if (out.date && out.date < today) { out.unclear.push('التاريخ المذكور قبل اليوم، راجعه'); out.date = ''; }
+  // «بتوقيت الرياض» ← يُحوَّل إلى توقيت مصر لأن برنامج الاجتماعات يستقبل توقيت مصر
+  if (out.tz === 'riyadh' && out.date && out.time) {
+    const inst = tzInstant_(out.date, out.time, 'Asia/Riyadh');
+    out.date = Utilities.formatDate(inst, 'Africa/Cairo', 'yyyy-MM-dd'); out.time = Utilities.formatDate(inst, 'Africa/Cairo', 'HH:mm'); out.tz = 'cairo';
+    out.unclear.push('حُوِّل الوقت من توقيت الرياض إلى توقيت مصر');
+  }
+  return out;
+}
+function tzInstant_(dateStr, timeStr, tz) {
+  let g = new Date(dateStr + 'T' + timeStr + ':00Z');
+  for (let i = 0; i < 2; i++) { const shown = Utilities.formatDate(g, tz, "yyyy-MM-dd'T'HH:mm"); g = new Date(g.getTime() + (new Date(dateStr + 'T' + timeStr + ':00Z') - new Date(shown + ':00Z'))); }
+  return g;
+}
+/** إنشاء الاجتماع بعد تأكيد المستخدم. requestId يمنع التكرار لو ضُغط الزر مرتين */
+function voiceMeetingCreate_(b, user) {
+  const f = b.form || {}, S = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n || 200);
+  const rid = S(b.requestId, 60);
+  if (!/^[\w-]{8,60}$/.test(rid)) throw new Error('طلب غير صالح');
+  const emps = (meetMeta_().employees || []).map(String);
+  const form = { type: f.type === 'demo' ? 'demo' : 'meeting', org: S(f.org), contact: S(f.contact), title: S(f.title), city: S(f.city, 60), phone: S(f.phone, 20),
+    date: S(f.date, 10), time: S(f.time, 5), employee: S(f.employee, 60), supEmail: S(f.supEmail, 120).toLowerCase(), record: f.record === 'yes' ? 'yes' : '', notes: S(f.notes, 500) };
+  if (!form.org || !form.contact || !form.date || !form.time || !form.employee) throw new Error('أكمل الخانات المطلوبة: الجهة، المسؤول، التاريخ، الوقت، الموظفة');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(form.time)) throw new Error('صيغة التاريخ أو الوقت غير صحيحة');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.supEmail)) throw new Error('اكتب إيميل مستلم البريف بشكل صحيح');
+  if (emps.indexOf(form.employee) < 0) throw new Error('الموظفة غير موجودة في برنامج الاجتماعات');
+  const r = meetCall_({ action: 'create', requestId: rid, form: form, by: user.email || '' });
+  return r;
+}
