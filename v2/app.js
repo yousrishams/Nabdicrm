@@ -2607,6 +2607,43 @@ async function deleteClient(c) {
     $('clientModal').classList.add('hidden'); toast('✓ تم حذف العميل', 'ok'); render(); if (state.tab === 'allclients') renderAllClients();
   } catch (e) { toast('تعذّر الحذف: ' + e.message, 'err'); }
 }
+// ---------- المحذوفات: استرجاع عميل حُذف بالخطأ (للمدير) ----------
+const TRASH = new Map();
+async function loadTrash() {
+  const box = $('trashList'); if (!box) return;
+  if (!isMgr()) { box.innerHTML = '<div class="empty small">هذه الأداة للمدير فقط</div>'; return; }
+  box.innerHTML = '<div class="muted small">جارٍ التحميل…</div>';
+  try {
+    const s = await withTimeout(getDocs(query(col('clients'), where('deletedAt', '>', ''))), 15000, 'تأخر التحميل، حاول مرة أخرى');
+    TRASH.clear(); const list = [];
+    s.forEach(d => { const c = { ...d.data(), id: d.data().id || d.id, _docId: d.id }; TRASH.set(d.id, c); list.push(c); });
+    list.sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt)));
+    const fm = v => { try { return new Date(v).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', dateStyle: 'medium', timeStyle: 'short' }); } catch (e) { return String(v); } };
+    box.innerHTML = list.length ? `<table class="tbl" style="width:100%"><tr><th style="text-align:right">العميل</th><th style="text-align:right">الجوال</th><th style="text-align:right">حذفه</th><th style="text-align:right">وقت الحذف</th><th></th></tr>${list.slice(0, 40).map(c => `<tr><td><b>${esc(c.name || '—')}</b><div class="small muted">${esc(c.city || '')}</div></td><td dir="ltr">${esc(c.phone || '')}</td><td>${esc(c.deletedBy || '')}</td><td class="small">${esc(fm(c.deletedAt))}</td><td><button class="btn primary sm" data-restore="${esc(c._docId)}">استرجاع</button></td></tr>`).join('')}</table>${list.length > 40 ? `<div class="small muted">يظهر أحدث 40 من ${list.length}</div>` : ''}` : '<div class="empty small">لا توجد عملاء محذوفون</div>';
+  } catch (e) { box.innerHTML = `<div class="msg err">${esc(e.message || 'تعذّر التحميل')}</div>`; }
+}
+async function restoreClient(docId, btn) {
+  const c = TRASH.get(docId); if (!c || !isMgr()) return;
+  if (!confirm(`استرجاع العميل «${c.name}» وإجراءاته؟`)) return;
+  btn.disabled = true; btn.textContent = 'جارٍ الاسترجاع…';
+  const at = c.deletedAt, upd = Date.now(), by = actor();
+  try {
+    const ids = [...new Set([c.id, c._docId].filter(Boolean))], tids = new Set(), pids = new Set();
+    for (const id of ids) {
+      (await getDocs(query(col('tasks'), where('clientId', '==', id)))).forEach(d => { if (d.data().deletedAt === at) tids.add(d.id); });
+      try { (await getDocs(query(col('supportProjects'), where('clientId', '==', id)))).forEach(d => { if (d.data().deletedAt === at) pids.add(d.id); }); } catch (e) {}
+    }
+    for (const t of tids) await setDoc(doc(col('tasks'), t), { id: t, deletedAt: null, updatedAt: upd, restoredBy: by }, { merge: true });
+    for (const p of pids) await setDoc(doc(col('supportProjects'), p), { id: p, deletedAt: null, updatedAt: upd, restoredBy: by }, { merge: true });
+    await setDoc(doc(col('clients'), docId), { id: c.id, deletedAt: null, updatedAt: upd, restoredBy: by }, { merge: true });
+    toast(`✓ تم استرجاع «${c.name}» و${tids.size} إجراء`, 'ok');
+    await loadTrash();
+  } catch (e) { toast('تعذّر الاسترجاع: ' + (e.message || e), 'err'); btn.disabled = false; btn.textContent = 'استرجاع'; }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#trashLoad')) { loadTrash(); return; }
+  const b = e.target.closest('[data-restore]'); if (b) restoreClient(b.dataset.restore, b);
+});
 async function deleteTask(t) {
   if (!t) return;
   if (!isMgr() && !sameEmp(t.agent, t.agentId, state.me)) { toast('يمكنك حذف الإجراءات المسجلة باسمك فقط', 'err'); return; }
