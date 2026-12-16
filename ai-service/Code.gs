@@ -621,5 +621,6 @@ function voiceMeetingCreate_(b, user) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.supEmail)) throw new Error('اكتب إيميل مستلم البريف بشكل صحيح');
   if (emps.indexOf(form.employee) < 0) throw new Error('الموظفة غير موجودة في برنامج الاجتماعات');
   const r = meetCall_({ action: 'create', requestId: rid, form: form, by: user.email || '' });
+  try { CacheService.getScriptCache().remove('meet_v1'); } catch (e) {} // ليظهر الاجتماع الجديد فورًا في قوائم الاجتماعات
   return r;
 }
