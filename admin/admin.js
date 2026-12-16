@@ -323,6 +323,12 @@ async function svc(action, extra = {}, key = action) {
   render();
 }
 const svcBox = key => { const s = X[key]; if (!s || s.loading) return '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; if (s.err) return `<div class="card empty">${esc(s.err)} <button class="btn g" data-retry="${esc(key)}">إعادة المحاولة</button></div>`; return ''; };
+async function aiCall(action, extra = {}) {
+  const idToken = await auth.currentUser.getIdToken();
+  const r = await Promise.race([fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, idToken, ...extra }) }).then(x => x.json()), new Promise((_, rej) => setTimeout(() => rej(new Error('تأخرت الخدمة في الرد، حاول مرة أخرى')), 90000))]);
+  if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
+  return r.result;
+}
 const sar = v => (Math.round((+v || 0) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const SET = { open: '', q: '' };
 
@@ -1081,10 +1087,11 @@ function enter(name, role) {
 const NG = { aiRead: aiReadFile,
   get ME() { return ME; }, get CO() { return CO; }, get FIN() { return FIN; }, get FX() { return FX; }, get HR() { return HR; }, get X() { return X; }, get DC() { return DC; }, get COMPANIES() { return COMPANIES; }, V, PAGES,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
-  setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
+  setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, aiCall, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
 ERPM = await import('./erp.js?v=20261215n'); ERPM.init(NG);
+try { const VOICEM = await import('./voice.js?v=20261216a'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
   if (user.isAnonymous) { showLogin(); loadLoginNames(); return; }
