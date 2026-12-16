@@ -197,6 +197,12 @@
         <p class="muted small" style="margin-top:0">أنت والمشرفون ترون كل الميزات دائمًا. أما الموظفون فلا تظهر لهم الميزة إلا إذا وضعت علامة ✓ أمامها في عمود «الموظفون». يمكنك إزالة العلامة في أي وقت فتختفي عنهم فورًا دون أن تتأثر أي بيانات.</p>
         <div id="featList"></div>
       </div>
+      <div class="card">
+        <h3><i class="fa-solid fa-trash-can-arrow-up"></i> المحذوفات — استرجاع عميل حُذف بالخطأ</h3>
+        <p class="muted small" style="margin-top:0">يعرض العملاء المحذوفين (الأحدث أولًا). «استرجاع» يعيد العميل وإجراءاته التي حُذفت معه في نفس العملية.</p>
+        <button class="btn primary sm" id="trashLoad"><i class="fa-solid fa-rotate"></i> عرض المحذوفات</button>
+        <div id="trashList" style="margin-top:10px"></div>
+      </div>
     </section>
     <!-- شغلي النهارده -->
     <section id="tab-today" class="hidden">
@@ -565,6 +571,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=275"></script>
+<script type="module" src="./app.js?v=276"></script>
 </body>
 </html>
