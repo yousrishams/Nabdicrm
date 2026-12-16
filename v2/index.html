@@ -320,7 +320,7 @@
     <div id="newClientFields" class="grid2">
       <div><label>اسم الجهة *</label><input id="aName"><div id="aNameWarn"></div></div>
       <div><label>رقم الجوال *</label><input id="aPhone" inputmode="tel" dir="ltr"><div id="aPhoneChk" class="small"></div></div>
-      <div><label>المدينة</label><select id="aCity"></select></div>
+      <div><label>المدينة</label><input id="aCity" list="cityList" autocomplete="off" placeholder="اختر المدينة أو اكتب اسمها"><datalist id="cityList"></datalist></div>
       <div><label>نوع الجهة</label><select id="aEntity"></select></div>
       <div><label>التخصص</label><input id="aSpecialty"></div>
     </div>
@@ -480,7 +480,7 @@
       <div><label>رقم الهوية الوطنية / الإقامة</label><input id="cfNid" dir="ltr" inputmode="numeric" maxlength="10"></div>
       <div><label>نوع المنشأة</label><select id="cfEntity"></select></div>
       <div><label>التخصص</label><input id="cfSpecialty"></div>
-      <div><label>المدينة</label><select id="cfCity"></select></div>
+      <div><label>المدينة</label><input id="cfCity" list="cityList" autocomplete="off" placeholder="اختر المدينة أو اكتب اسمها"></div>
       <div><label>مرحلة العميل</label><select id="cfStage"></select></div>
     </div>
     <label>الإفادة / الحالة الحالية للعميل</label><input id="cfStatusNote">
@@ -581,6 +581,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=288"></script>
+<script type="module" src="./app.js?v=289"></script>
 </body>
 </html>
