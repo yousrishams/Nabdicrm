@@ -37,6 +37,7 @@ function doPost(e) {
     if (body.action === 'analyze') return json({ ok: true, result: analyzeDoc_(body, user) });
     if (body.action === 'voiceMeetingParse') return json({ ok: true, result: voiceMeetingParse_(body) });
     if (body.action === 'voiceMeetingCreate') return json({ ok: true, result: voiceMeetingCreate_(body, user) });
+    if (body.action === 'voiceCrmParse') return json({ ok: true, result: voiceCrmParse_(body) });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
     return json({ ok: false, error: String(err.message || err) });
@@ -623,4 +624,63 @@ function voiceMeetingCreate_(b, user) {
   const r = meetCall_({ action: 'create', requestId: rid, form: form, by: user.email || '' });
   try { CacheService.getScriptCache().remove('meet_v1'); } catch (e) {} // ليظهر الاجتماع الجديد فورًا في قوائم الاجتماعات
   return r;
+}
+
+// ================= (7) المساعد الصوتي في نبضي CRM: تسجيل الإجراءات والعملاء =================
+// لا يحفظ شيئًا: يحوّل الكلام إلى خانات يراجعها الموظف ويحفظها بنفسه. القوائم تأتي من الـCRM ولا يُقبل إلا ما يطابقها.
+const A2D_ = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9', '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9' };
+function voiceCrmParse_(b) {
+  const apiKey = prop('ANTHROPIC_API_KEY');
+  if (!apiKey) throw new Error('لم يتم إعداد مفتاح Claude بعد');
+  const mode = b.mode === 'client' ? 'client' : 'action';
+  const text = String(b.text || '').trim().slice(0, 1500);
+  if (text.length < 3) throw new Error('لم أسمع كلامًا واضحًا، حاول مرة أخرى');
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(b.today || '')) ? b.today : Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd');
+  const wd = WD_AR_[new Date(today + 'T12:00:00Z').getUTCDay()];
+  const L = {}, src = b.lists || {};
+  ['stages', 'channels', 'statuses', 'priorities', 'entities', 'cities'].forEach(k => { L[k] = (Array.isArray(src[k]) ? src[k] : []).slice(0, 40).map(x => String(x).slice(0, 60)); });
+  const common = '"org":"اسم الجهة/العميل كما نُطق","contact":"اسم الشخص المسؤول","phone":"أرقام فقط","city":"من قائمة المدن","entityType":"من قائمة أنواع الجهات","specialty":"التخصص","notes":"ملاحظات"';
+  const schema = mode === 'client'
+    ? '{"intent":"client" أو "unsupported",' + common + ',"address":"","statusNote":"","unclear":["أسئلة قصيرة جدًا"]}'
+    : '{"intent":"action" أو "unsupported",' + common + ',"category":"من قائمة الإجراءات","channel":"من قائمة القنوات","status":"من قائمة الحالات","priority":"من قائمة الأولويات","statusNote":"ملاحظة عن حالة العميل","nextDate":"YYYY-MM-DD","nextTime":"HH:mm بنظام 24 ساعة","alsoWa":"yes" أو "","unclear":["أسئلة قصيرة جدًا"]}';
+  const prompt = [
+    mode === 'client' ? 'أنت مساعد صوتي لموظف مبيعات في نبضي. حوّل الكلام التالي إلى بيانات تسجيل عميل جديد. الكلام منقول من التعرّف الصوتي وقد يحتوي على أخطاء.'
+      : 'أنت مساعد صوتي لموظف مبيعات في نبضي. حوّل الكلام التالي إلى تسجيل إجراء (مكالمة/واتساب/اجتماع…) تم مع عميل. الكلام منقول من التعرّف الصوتي وقد يحتوي على أخطاء.',
+    `اليوم: ${today} (${wd}) بتوقيت مصر.`,
+    'القوائم المعتمدة (يجب أن تطابق الحقول إحدى عناصرها حرفيًا وإلا اتركها فارغة):',
+    mode === 'client' ? '' : 'الإجراءات: ' + L.stages.join(' | ') + '\nالقنوات: ' + L.channels.join(' | ') + '\nالحالات: ' + L.statuses.join(' | ') + '\nالأولويات: ' + L.priorities.join(' | '),
+    'أنواع الجهات: ' + L.entities.join(' | ') + '\nالمدن: ' + L.cities.join(' | '),
+    'أعد كائن JSON فقط، بدون أي نص قبله أو بعده، بهذه الحقول (نصوص، وفارغة "" إذا لم تُذكر صراحة):',
+    schema,
+    'قواعد صارمة: لا تخترع أي قيمة لم تُذكر، ولا تخمّن الحالة أو الأولوية أو المدينة. الأرقام المنطوقة اكتبها أرقامًا. ' +
+      (mode === 'client' ? '' : 'الإجراء: اخترْه فقط إذا كان واضحًا من الكلام (مثلًا «كلمته ومردش» = «مكالمة لم يتم الرد عليها»، «مهتم» = «عميل مهتم»)، وإلا فارغ مع سؤال في unclear. القناة: «كلمته/اتصلت» = مكالمة هاتفية، «بعتله/كلمته واتساب» = واتساب، «قابلته» = اجتماع مباشر. التواريخ النسبية (بكرة، الخميس الجاي) احسبها من تاريخ اليوم. الوقت: إذا كانت الساعة من 1 إلى 11 ولم يُذكر صباحًا أو مساءً فاترك nextTime فارغًا وأضف سؤالًا؛ «الظهر» = 12:00. alsoWa=yes فقط إذا قيل إنه أُرسل واتساب أيضًا بعد المكالمة. ') +
+      'إذا ذُكرت معلومتان متعارضتان فاتركها فارغة واكتب سؤالًا قصيرًا في unclear. لا تكتب أي شرح خارج JSON. إذا لم يكن الكلام ' + (mode === 'client' ? 'تسجيل عميل' : 'تسجيل إجراء') + ' فاجعل intent=unsupported.',
+    'الكلام: «' + text.replace(/[«»]/g, '') + '»'
+  ].filter(Boolean).join('\n');
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
+    payload: JSON.stringify({ model: CFG.model, max_tokens: 2000, messages: [{ role: 'user', content: prompt }] })
+  });
+  const out = JSON.parse(res.getContentText());
+  if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
+  const t = (out.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+  const parsed = parseLoose_(t);
+  if (!parsed || typeof parsed !== 'object') throw new Error(out.stop_reason === 'max_tokens' ? 'الرد جاء طويلًا ومقطوعًا، أعد المحاولة بجملة أقصر' : 'تعذّر فهم الكلام، حاول مرة أخرى');
+  return voiceCrmNormalize_(parsed, mode, L, today);
+}
+function voiceCrmNormalize_(r, mode, L, today) {
+  const str = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n || 120);
+  const pick = (v, list) => { v = str(v, 80); return list.indexOf(v) >= 0 ? v : ''; };
+  const out = { intent: r.intent === (mode === 'client' ? 'client' : 'action') ? r.intent : 'unsupported', org: str(r.org), contact: str(r.contact),
+    phone: str(r.phone, 24).replace(/[٠-٩۰-۹]/g, d => A2D_[d]).replace(/[^\d+]/g, ''), city: pick(r.city, L.cities), entityType: pick(r.entityType, L.entities),
+    specialty: str(r.specialty, 80), notes: str(r.notes, 500), statusNote: str(r.statusNote, 200),
+    unclear: (Array.isArray(r.unclear) ? r.unclear : []).slice(0, 6).map(x => str(x, 140)).filter(Boolean) };
+  if (mode === 'client') { out.address = str(r.address, 200); return out; }
+  out.category = pick(r.category, L.stages); out.channel = pick(r.channel, L.channels); out.status = pick(r.status, L.statuses); out.priority = pick(r.priority, L.priorities);
+  out.nextDate = /^\d{4}-\d{2}-\d{2}$/.test(str(r.nextDate)) ? str(r.nextDate) : ''; out.nextTime = /^([01]\d|2[0-3]):[0-5]\d$/.test(str(r.nextTime)) ? str(r.nextTime) : '';
+  out.alsoWa = r.alsoWa === 'yes' ? 'yes' : '';
+  if (out.nextDate && out.nextDate < today) { out.unclear.push('تاريخ المتابعة المذكور قبل اليوم، راجعه'); out.nextDate = ''; }
+  if (out.nextTime && !out.nextDate) { out.unclear.push('ذُكر وقت المتابعة بدون تاريخ، حدّد التاريخ'); out.nextTime = ''; }
+  return out;
 }
