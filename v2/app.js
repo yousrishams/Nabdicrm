@@ -32,7 +32,7 @@ const setDoc = (ref, data, opts) => opts ? rawSetDoc(ref, { ...data, _syncAt: se
 // ---------------- ثوابت مطابقة للنسخة الحالية ----------------
 const STAGES = ['مكالمة هاتفية', 'مكالمة لم يتم الرد عليها', 'إرسال واتساب', 'عميل مهتم', 'الاتفاق على الاجتماع', 'ما قبل عقد الاجتماع', 'عقد اجتماع', 'الاتفاق على التعاقد', 'ما قبل كتابة العقد', 'إرسال العقد', 'توقيع العقد', 'تفعيل الجهة', 'الحصول على البيانات', 'إرسال البيانات إلى الدعم الفني', 'إرفاق رابط Google Drive بالبيانات'];
 const LEGACY = { 'تم اتصال مكتمل': 'مكالمة هاتفية', 'مكالمة (تم الرد)': 'مكالمة هاتفية', 'مكالمة (لم يرد)': 'مكالمة لم يتم الرد عليها', 'مهتم': 'عميل مهتم', 'اجتماع محدد': 'الاتفاق على الاجتماع', 'الاجتماع تم': 'عقد اجتماع', 'اجتماع': 'عقد اجتماع', 'العرض أُرسل': 'الاتفاق على التعاقد', 'تفاوض': 'الاتفاق على التعاقد', 'العقد أُرسل': 'إرسال العقد', 'عقد (طرف نبضي)': 'إرسال العقد', 'عقد موقع': 'توقيع العقد', 'عقد (الطرفين)': 'توقيع العقد' };
-const CITIES = ['الرياض', 'جدة', 'مكة المكرمة', 'المدينة المنورة', 'الدمام', 'الخبر', 'الأحساء / الهفوف', 'الطائف', 'تبوك', 'حائل', 'بريدة (القصيم)', 'عنيزة', 'خميس مشيط', 'أبها', 'جازان', 'نجران', 'الباحة', 'حفر الباطن', 'ينبع', 'القطيف', 'مدينة أخرى'];
+const CITIES = ['الرياض', 'جدة', 'مكة المكرمة', 'المدينة المنورة', 'الدمام', 'الخبر', 'الأحساء / الهفوف', 'الطائف', 'تبوك', 'حائل', 'بريدة (القصيم)', 'عنيزة', 'خميس مشيط', 'أبها', 'جازان', 'نجران', 'الباحة', 'حفر الباطن', 'ينبع', 'القطيف', 'الظهران', 'الجبيل', 'رأس تنورة', 'سيهات', 'صفوى', 'عنك', 'الخفجي', 'بقيق', 'النعيرية', 'القرية العليا', 'المبرز', 'الدرعية', 'الخرج', 'الدلم', 'الأفلاج (ليلى)', 'وادي الدواسر', 'السليل', 'المجمعة', 'الزلفي', 'شقراء', 'عفيف', 'الدوادمي', 'القويعية', 'حوطة بني تميم', 'الحريق', 'الحوطة', 'ثادق', 'حريملاء', 'ضرما', 'المزاحمية', 'الرين', 'رماح', 'الغاط', 'الدرب', 'الرس', 'البكيرية', 'المذنب', 'الخبراء', 'رياض الخبراء', 'البدائع', 'عيون الجواء', 'النبهانية', 'الأسياح', 'ضرية', 'بيشة', 'النماص', 'تنومة', 'المجاردة', 'محايل عسير', 'سراة عبيدة', 'رجال ألمع', 'ظهران الجنوب', 'أحد رفيدة', 'بارق', 'تثليث', 'البشائر', 'بلقرن', 'بلجرشي', 'المخواة', 'المندق', 'العقيق', 'قلوة', 'غامد الزناد', 'الحجرة', 'صبيا', 'أبو عريش', 'ضمد', 'بيش', 'الدرب (جازان)', 'فرسان', 'صامطة', 'العارضة', 'الريث', 'الداير', 'أحد المسارحة', 'شرورة', 'ثار', 'يدمة', 'بدر الجنوب', 'خباش', 'رابغ', 'الليث', 'القنفذة', 'الجموم', 'الكامل', 'خليص', 'عسفان', 'ثول', 'أضم', 'تربة', 'رنية', 'الخرمة', 'ميسان', 'العلا', 'الحناكية', 'خيبر', 'المهد', 'بدر', 'وادي الفرع', 'عيص', 'سكاكا', 'دومة الجندل', 'القريات', 'طبرجل', 'رفحاء', 'عرعر', 'طريف', 'العويقيلة', 'الشعبة', 'ضباء', 'الوجه', 'أملج', 'حقل', 'دباء', 'تيماء', 'البدع', 'شرما', 'جدة - أبحر', 'حفر الباطن - القيصومة', 'المدينة - العوالي', 'الخفجي - الكويت', 'الحديثة', 'زلوم', 'الأحمدي', 'مدينة أخرى'];
 const ENTITIES = ['عيادة', 'مركز طبي', 'صيدلية', 'متجر', 'مستشفى', 'معامل تحاليل/أشعة', 'منشأة أخرى'];
 const CHANNELS = ['مكالمة هاتفية', 'واتساب', 'اجتماع مباشر', 'بريد إلكتروني'];
 const PRIORITIES = ['عادية', 'متوسطة', 'عالية جداً'];
@@ -56,6 +56,7 @@ function cairoDate(d = new Date()) {
 const cairoTime = (d = new Date()) => new Intl.DateTimeFormat('ar-EG', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: true }).format(d);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const $ = id => document.getElementById(id);
+const fillCityList = () => { const dl = $('cityList'); if (dl && !dl.options.length) dl.innerHTML = CITIES.map(v => `<option value="${esc(v)}"></option>`).join(''); };
 const fillSelect = (id, list, first) => { $(id).innerHTML = (first ? `<option value="">${first}</option>` : '') + list.map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join(''); };
 function toast(msg, kind = '') { const t = $('toast'); t.textContent = msg; t.className = 'toast ' + kind; clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add('hidden'), 4500); }
 const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
@@ -466,7 +467,7 @@ function setChosen(c) {
 }
 function openAction(client = null) {
   ['aSearch', 'aName', 'aPhone', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
-  $('aCity').value = CITIES[0]; $('aEntity').value = ENTITIES[0]; $('aCategory').value = STAGES[0]; $('aChannel').value = CHANNELS[0]; $('aStatus').value = STATUSES[0]; $('aPriority').value = PRIORITIES[0];
+  $('aCity').value = ''; $('aEntity').value = ENTITIES[0]; $('aCategory').value = STAGES[0]; $('aChannel').value = CHANNELS[0]; $('aStatus').value = STATUSES[0]; $('aPriority').value = PRIORITIES[0];
   $('aNameWarn').innerHTML = ''; $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
   state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء'; $('aLossWrap').classList.remove('hidden'); fillLossList();
   setChosen(client);
@@ -527,7 +528,8 @@ async function saveAction() {
       else if (other) throw new Error(`هذا العميل مسجّل مسبقًا باسم ${other.addedBy || 'موظف آخر'}، ولا يمكن تسجيله أو إضافة إجراء عليه.`);
       else {
         isNew = true;
-        const city = $('aCity').value;
+        const city = $('aCity').value.trim();
+        if (!city) throw new Error('اختر المدينة من القائمة أو اكتب اسمها');
         client = { id: canonicalClientId(name, phone, city), ...keyFields(name, phone), name, phone, contactPerson: '', city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
       }
     }
@@ -2571,13 +2573,13 @@ const canEditClient = c => !c || isMgr() || owns('clients', c);
 function openClientForm(c = null) {
   if (c && !canEditClient(c)) { toast('هذا العميل تابع لموظف آخر ولا يمكن تعديله من حسابك', 'err'); return; }
   CF.client = c; { const w = $('cfNameWarn'); if (w) w.innerHTML = ''; } CF.docs = JSON.parse(JSON.stringify(c?.docs || {})); CF.files = {};
-  fillSelect('cfEntity', ENTITIES); fillSelect('cfCity', CITIES); fillSelect('cfStage', STAGES);
+  fillSelect('cfEntity', ENTITIES); fillCityList(); fillSelect('cfStage', STAGES);
   const v = (id, val) => { $(id).value = val || ''; };
   $('cfTitle').textContent = c ? `تعديل بيانات: ${c.name}` : 'تسجيل عميل جديد';
   v('cfName', c?.name); v('cfContact', c?.contactPerson); v('cfPhone', c?.phone); v('cfNid', c?.nationalId); v('cfSpecialty', c?.specialty); v('cfStatusNote', c?.statusNote); v('cfAddress', c?.address); v('cfNotes', c?.notes);
   v('cfAccount', c?.accountNumber); v('cfIban', c?.iban); v('cfCommission', c?.commission); v('cfTrade', c?.contractTradeName); v('cfCr', c?.contractCrNumber); v('cfVat', c?.contractVatNumber); v('cfSigner', c?.contractSignerName);
   $('cfEntity').value = c?.entityType && ENTITIES.includes(c.entityType) ? c.entityType : ENTITIES[0];
-  $('cfCity').value = c?.city && CITIES.includes(c.city) ? c.city : CITIES[0];
+  $('cfCity').value = c?.city || '';
   $('cfStage').value = normStage(c?.stage);
   $('cfMsg').textContent = '';
   renderDocSlots();
@@ -2630,7 +2632,8 @@ async function saveClientForm() {
   if (nid && !/^[12]\d{9}$/.test(nid)) { msg.textContent = 'رقم الهوية / الإقامة يجب أن يتكون من 10 أرقام ويبدأ بـ 1 أو 2'; return; }
   const btn = $('cfSave'); btn.disabled = true; btn.textContent = 'جارٍ الحفظ…';
   try {
-    const city = $('cfCity').value;
+    const city = $('cfCity').value.trim();
+    if (!c && !city) throw new Error('اختر المدينة من القائمة أو اكتب اسمها');
     if (!c) {
       const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
       const k1 = keyFields(name, phone), byPhone = existing.filter(c => k1.phone9 && keyFields(c.name, c.phone).phone9 === k1.phone9), nameOnly = existing.filter(c => !byPhone.includes(c));
@@ -3582,7 +3585,7 @@ function setTab(tab) {
   render();
 }
 
-fillSelect('aCity', CITIES); fillSelect('aEntity', ENTITIES); fillSelect('aCategory', STAGES); fillSelect('aChannel', CHANNELS); fillSelect('aStatus', STATUSES); fillSelect('aPriority', PRIORITIES);
+fillCityList(); fillSelect('aEntity', ENTITIES); fillSelect('aCategory', STAGES); fillSelect('aChannel', CHANNELS); fillSelect('aStatus', STATUSES); fillSelect('aPriority', PRIORITIES);
 $('loginBtn').onclick = login;
 $('lockCheck').onclick = checkLockReady;
 $('lockWipe').onclick = wipePins;
