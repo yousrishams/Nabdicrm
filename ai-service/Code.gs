@@ -13,7 +13,7 @@ const CFG = {
   appId: 'cs-shifts-app',
   bucketPrefix: 'https://firebasestorage.googleapis.com/v0/b/nabdi-crm.firebasestorage.app/',
   model: 'claude-sonnet-5-5',
-  dailyLimitPerUser: 150,
+  dailyLimitPerUser: 300,
   maxFileBytes: 15 * 1024 * 1024,
   crmUrl: 'https://yousrishams.github.io/Nabdicrm/'
 };
@@ -37,6 +37,7 @@ function doPost(e) {
     if (body.action === 'analyze') return json({ ok: true, result: analyzeDoc_(body, user) });
     if (body.action === 'voiceMeetingParse') return json({ ok: true, result: voiceMeetingParse_(body) });
     if (body.action === 'voiceMeetingCreate') return json({ ok: true, result: voiceMeetingCreate_(body, user) });
+    if (body.action === 'transcribe') return json({ ok: true, result: transcribe_(body) });
     if (body.action === 'voiceCrmParse') return json({ ok: true, result: voiceCrmParse_(body) });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
@@ -637,23 +638,24 @@ function voiceCrmParse_(b) {
   if (text.length < 3) throw new Error('لم أسمع كلامًا واضحًا، حاول مرة أخرى');
   const today = /^\d{4}-\d{2}-\d{2}$/.test(String(b.today || '')) ? b.today : Utilities.formatDate(new Date(), 'Africa/Cairo', 'yyyy-MM-dd');
   const wd = WD_AR_[new Date(today + 'T12:00:00Z').getUTCDay()];
+  const nowT = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.nowTime || '')) ? b.nowTime : Utilities.formatDate(new Date(), 'Africa/Cairo', 'HH:mm');
   const L = {}, src = b.lists || {};
   ['stages', 'channels', 'statuses', 'priorities', 'entities', 'cities'].forEach(k => { L[k] = (Array.isArray(src[k]) ? src[k] : []).slice(0, 40).map(x => String(x).slice(0, 60)); });
-  const common = '"org":"اسم الجهة/العميل كما نُطق","contact":"اسم الشخص المسؤول","phone":"أرقام فقط","city":"من قائمة المدن","entityType":"من قائمة أنواع الجهات","specialty":"التخصص","notes":"ملاحظات"';
+  const common = '"org":"اسم الجهة/العميل كما نُطق حرفيًا بدون أي إضافة أو أقواس أو ترجمة، بإملاء عربي صحيح (صيدلية لا صيدليه)","contact":"اسم الشخص المسؤول","phone":"أرقام فقط","city":"من قائمة المدن","entityType":"من قائمة أنواع الجهات","specialty":"التخصص","notes":"جملة قصيرة تلخّص ما حدث وسبب المتابعة بكلمات الموظف"';
   const schema = mode === 'client'
     ? '{"intent":"client" أو "unsupported",' + common + ',"address":"","statusNote":"","unclear":["أسئلة قصيرة جدًا"]}'
     : '{"intent":"action" أو "unsupported",' + common + ',"category":"من قائمة الإجراءات","channel":"من قائمة القنوات","status":"من قائمة الحالات","priority":"من قائمة الأولويات","statusNote":"ملاحظة عن حالة العميل","nextDate":"YYYY-MM-DD","nextTime":"HH:mm بنظام 24 ساعة","alsoWa":"yes" أو "","unclear":["أسئلة قصيرة جدًا"]}';
   const prompt = [
     mode === 'client' ? 'أنت مساعد صوتي لموظف مبيعات في نبضي. حوّل الكلام التالي إلى بيانات تسجيل عميل جديد. الكلام منقول من التعرّف الصوتي وقد يحتوي على أخطاء.'
       : 'أنت مساعد صوتي لموظف مبيعات في نبضي. حوّل الكلام التالي إلى تسجيل إجراء (مكالمة/واتساب/اجتماع…) تم مع عميل. الكلام منقول من التعرّف الصوتي وقد يحتوي على أخطاء.',
-    `اليوم: ${today} (${wd}) بتوقيت مصر.`,
+    `اليوم: ${today} (${wd}) والساعة الآن ${nowT} بتوقيت مصر.`,
     'القوائم المعتمدة (يجب أن تطابق الحقول إحدى عناصرها حرفيًا وإلا اتركها فارغة):',
     mode === 'client' ? '' : 'الإجراءات: ' + L.stages.join(' | ') + '\nالقنوات: ' + L.channels.join(' | ') + '\nالحالات: ' + L.statuses.join(' | ') + '\nالأولويات: ' + L.priorities.join(' | '),
     'أنواع الجهات: ' + L.entities.join(' | ') + '\nالمدن: ' + L.cities.join(' | '),
     'أعد كائن JSON فقط، بدون أي نص قبله أو بعده، بهذه الحقول (نصوص، وفارغة "" إذا لم تُذكر صراحة):',
     schema,
     'قواعد صارمة: لا تخترع أي قيمة لم تُذكر، ولا تخمّن الحالة أو الأولوية أو المدينة. الأرقام المنطوقة اكتبها أرقامًا. ' +
-      (mode === 'client' ? '' : 'الإجراء: اخترْه فقط إذا كان واضحًا من الكلام (مثلًا «كلمته ومردش» = «مكالمة لم يتم الرد عليها»، «مهتم» = «عميل مهتم»)، وإلا فارغ مع سؤال في unclear. القناة: «كلمته/اتصلت» = مكالمة هاتفية، «بعتله/كلمته واتساب» = واتساب، «قابلته» = اجتماع مباشر. التواريخ النسبية (بكرة، الخميس الجاي) احسبها من تاريخ اليوم. الوقت: إذا كانت الساعة من 1 إلى 11 ولم يُذكر صباحًا أو مساءً فاترك nextTime فارغًا وأضف سؤالًا؛ «الظهر» = 12:00. alsoWa=yes فقط إذا قيل إنه أُرسل واتساب أيضًا بعد المكالمة. ') +
+      (mode === 'client' ? '' : 'الإجراء: اخترْه فقط إذا كان واضحًا من الكلام (مثلًا «كلمته ومردش» = «مكالمة لم يتم الرد عليها»، «مهتم» = «عميل مهتم»)، وإلا فارغ مع سؤال في unclear. المدة النسبية مثل «بعد ربع ساعة» أو «كمان ساعة» أو «بعد ساعتين»: احسب nextDate وnextTime من الساعة الآن. القناة: «كلمته/اتصلت» = مكالمة هاتفية، «بعتله/كلمته واتساب» = واتساب، «قابلته» = اجتماع مباشر. التواريخ النسبية (بكرة، الخميس الجاي) احسبها من تاريخ اليوم. الوقت: إذا كانت الساعة من 1 إلى 11 ولم يُذكر صباحًا أو مساءً فاترك nextTime فارغًا وأضف سؤالًا؛ «الظهر» = 12:00. alsoWa=yes فقط إذا قيل إنه أُرسل واتساب أيضًا بعد المكالمة. ') +
       'إذا ذُكرت معلومتان متعارضتان فاتركها فارغة واكتب سؤالًا قصيرًا في unclear. لا تكتب أي شرح خارج JSON. إذا لم يكن الكلام ' + (mode === 'client' ? 'تسجيل عميل' : 'تسجيل إجراء') + ' فاجعل intent=unsupported.',
     'الكلام: «' + text.replace(/[«»]/g, '') + '»'
   ].filter(Boolean).join('\n');
@@ -683,4 +685,29 @@ function voiceCrmNormalize_(r, mode, L, today) {
   if (out.nextDate && out.nextDate < today) { out.unclear.push('تاريخ المتابعة المذكور قبل اليوم، راجعه'); out.nextDate = ''; }
   if (out.nextTime && !out.nextDate) { out.unclear.push('ذُكر وقت المتابعة بدون تاريخ، حدّد التاريخ'); out.nextTime = ''; }
   return out;
+}
+
+// ================= (8) تحويل الصوت إلى نص (للمساعد الصوتي) =================
+// الإعداد: Project Settings ← Script properties ← OPENAI_API_KEY (مفتاح خدمة التحويل — يضعه المدير بنفسه، لا يُكتب في أي ملف).
+// إن لم يُضبط تعود الواجهة تلقائيًا إلى تعرّف المتصفح.
+function transcribe_(b) {
+  const key = prop('OPENAI_API_KEY'); if (!key) throw new Error('STT_OFF');
+  const raw = String(b.audio || '');
+  if (raw.length < 500) throw new Error('التسجيل قصير جدًا');
+  if (raw.length > 5 * 1024 * 1024) throw new Error('التسجيل طويل جدًا، قسّمه إلى جمل أقصر');
+  const mime = String(b.mime || 'audio/webm').split(';')[0].toLowerCase();
+  const ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : /mpeg|mp3/.test(mime) ? 'mp3' : 'webm';
+  const names = (Array.isArray(b.hints) ? b.hints : []).slice(0, 40).map(x => String(x).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 40)).filter(Boolean);
+  const prompt = 'تسجيل بلهجة مصرية عن عملاء وإجراءات واجتماعات لشركة نبضي الطبية: عيادة، مركز طبي، مجمع، مستشفى، صيدلية، مكالمة، واتساب، اجتماع، ديمو، متابعة، مهتم، توقيت الرياض.' + (names.length ? ' أسماء قد تُذكر: ' + names.join('، ') + '.' : '');
+  const blob = Utilities.newBlob(Utilities.base64Decode(raw), mime, 'a.' + ext);
+  let last = '';
+  for (const model of ['gpt-4o-transcribe', 'gpt-transcribe', 'whisper-1']) {
+    const r = UrlFetchApp.fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'post', headers: { Authorization: 'Bearer ' + key }, muteHttpExceptions: true,
+      payload: { file: blob, model: model, language: 'ar', prompt: prompt, response_format: 'json', temperature: '0' } });
+    const code = r.getResponseCode(); let o = {}; try { o = JSON.parse(r.getContentText()); } catch (e) {}
+    if (code === 200) { const t = String(o.text || '').trim(); if (!t) throw new Error('لم أسمع كلامًا واضحًا'); return { text: t, model: model }; }
+    last = (o.error && o.error.message) || ('HTTP ' + code);
+    if (code === 401 || code === 429) break;
+  }
+  throw new Error('تعذّر تحويل الصوت: ' + String(last).slice(0, 120));
 }

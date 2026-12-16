@@ -1,6 +1,7 @@
 // المساعد الصوتي — المرحلة الأولى: إنشاء الاجتماعات
 // الكلام ← فهم (Claude عبر الخدمة الذكية) ← بطاقة مراجعة وتأكيد ← إنشاء الاجتماع في «برنامج اجتماعات نبضي».
 // لا يُحفظ شيء قبل ضغط «تأكيد وإنشاء»، ولا تُملأ أي خانة لم تُذكر في الكلام.
+import { makeSTT } from './stt.js?v=20261216d';
 let N, esc, $;
 const V = { open: false, listening: false, rec: null, text: '', busy: '', res: null, done: null, err: '', rid: '', meta: [] };
 const REQ = [['org', 'الجهة'], ['contact', 'المسؤول'], ['date', 'التاريخ'], ['time', 'الوقت'], ['employee', 'الموظفة'], ['supEmail', 'إيميل البريف'], ['type', 'النوع']];
@@ -36,17 +37,17 @@ export function init(NG) {
   setInterval(() => N.onVoiceTick(), 1500); N.onVoiceTick();
 }
 
-function stop() { try { V.rec && V.rec.stop(); } catch (e) {} V.listening = false; }
+let STT = null;
+function stop() { if (STT) STT.stop(); }
 function listen() {
-  const R = SR();
-  if (!R) { V.err = 'المتصفح لا يدعم الإملاء الصوتي. استخدم Google Chrome، أو اكتب الطلب في الخانة.'; draw(); return; }
-  if (V.listening) { stop(); draw(); return; }
-  const r = new R(); V.rec = r; r.lang = 'ar-EG'; r.interimResults = true; r.continuous = true;
-  const base = V.text ? V.text.trim() + ' ' : '';
-  r.onresult = ev => { let s = ''; for (let i = 0; i < ev.results.length; i++) s += ev.results[i][0].transcript; V.text = base + s; const ta = $('vText'); if (ta) ta.value = V.text; };
-  r.onerror = ev => { V.listening = false; V.err = ev.error === 'not-allowed' ? 'لم يُسمح باستخدام الميكروفون. اسمح به من إعدادات المتصفح ثم أعد المحاولة.' : (ev.error === 'no-speech' ? 'لم أسمع صوتًا، حاول مرة أخرى.' : ''); draw(); };
-  r.onend = () => { V.listening = false; draw(); };
-  V.err = ''; V.listening = true; try { r.start(); } catch (e) { V.listening = false; } draw();
+  if (V.listening) { stop(); return; }
+  let base = '';
+  if (!STT) STT = makeSTT({ continuous: true, transcribe: N.transcribe ? (b => N.transcribe(b, [])) : null,
+    onInterim: t => { V.text = t; const ta = $('vText'); if (ta) ta.value = V.text; },
+    onState: l => { V.listening = l; draw(); }, onBusy: b => { V.busy = b ? 'stt' : ''; draw(); },
+    onFinal: (t, from) => { V.text = from === 'server' ? (base ? base + ' ' + t : t) : t; draw(); },
+    onError: m => { V.err = m; draw(); } });
+  base = V.text ? V.text.trim() : ''; V.err = ''; STT.start(base);
 }
 
 async function parse() {
@@ -99,7 +100,7 @@ function draw() {
     const r = V.res;
     body = `<h3>المساعد الصوتي — إنشاء اجتماع</h3><div class="sub">اضغط الميكروفون وقل مثلًا: «اعمل اجتماع بكرة الساعة 3 العصر مع مجمع الرازي، المسؤول د. أحمد، مع يمنى». ستراجع البيانات قبل الحفظ.</div>
       <textarea id="vText" placeholder="الكلام يظهر هنا، ويمكنك تعديله أو الكتابة مباشرة">${esc(V.text)}</textarea>
-      <div class="vrow"><button class="vb ${V.listening ? '' : 'g'}" data-v="mic">${V.listening ? '■ إيقاف التسجيل' : '🎤 ابدأ الكلام'}</button><button class="vb" data-v="parse" ${V.busy ? 'disabled' : ''}>${V.busy === 'parse' ? 'جارٍ الفهم…' : 'افهم الطلب'}</button><button class="vb g" data-v="close">إغلاق</button></div>`;
+      <div class="vrow"><button class="vb ${V.listening ? '' : 'g'}" data-v="mic" ${V.busy === 'stt' ? 'disabled' : ''}>${V.listening ? '■ إيقاف التسجيل' : (V.busy === 'stt' ? 'جارٍ تحويل الصوت لنص…' : '🎤 ابدأ الكلام')}</button><button class="vb" data-v="parse" ${V.busy ? 'disabled' : ''}>${V.busy === 'parse' ? 'جارٍ الفهم…' : 'افهم الطلب'}</button><button class="vb g" data-v="close">إغلاق</button></div>`;
     if (r) {
       const emps = V.meta.length ? V.meta : (r.employees || []);
       const sup = r.supEmail || '';

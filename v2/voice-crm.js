@@ -1,5 +1,6 @@
 // المساعد الصوتي لتسجيل الإجراءات والعملاء في نبضي CRM
 // الفكرة: الموظف يتكلم ← تُملأ الخانات ← هو يراجع ويضغط «حفظ» بنفسه. لا يُحفظ شيء تلقائيًا، ولا تُختار قيمة لم يقلها.
+import { makeSTT } from '../admin/stt.js?v=20261216d';
 let N, esc, $;
 const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
 const S = { action: mk(), client: mk() };
@@ -45,24 +46,23 @@ function draw(k) {
   b.onclick = e => { const a = e.target.closest('[data-v]'); if (!a) return; if (a.dataset.v === 'mic') toggle(k); else if (a.dataset.v === 'go') go(k); };
   const t = b.querySelector('textarea'); if (t) t.oninput = () => { s.text = t.value; };
 }
+const STTS = {};
 function toggle(k) {
   const s = S[k];
-  if (s.listening) { try { s.rec.stop(); } catch (e) {} return; }
-  const R = SR(); if (!R) { s.err = 'المتصفح لا يدعم الإملاء الصوتي، اكتب النص ثم اضغط «حلّل».'; draw(k); return; }
-  s.err = ''; s.text = ''; let finalT = '';
-  const r = new R(); r.lang = 'ar-EG'; r.interimResults = true; r.continuous = false; s.rec = r;
-  r.onstart = () => { s.listening = true; draw(k); };
-  r.onresult = ev => { let f = '', i = ''; for (let x = 0; x < ev.results.length; x++) { const t = ev.results[x][0].transcript; if (ev.results[x].isFinal) f += t + ' '; else i += t; } finalT = f; s.text = (f + i).trim(); const ta = $('vcb_' + k).querySelector('textarea'); if (ta) ta.value = s.text; };
-  r.onerror = ev => { s.listening = false; s.err = ev.error === 'not-allowed' ? 'لم يُسمح باستخدام الميكروفون، اسمح به من إعدادات المتصفح ثم أعد المحاولة.' : (ev.error === 'no-speech' ? 'لم أسمع صوتًا، حاول مرة أخرى.' : 'تعذّر التسجيل الصوتي، حاول مرة أخرى.'); draw(k); };
-  r.onend = () => { s.listening = false; s.text = (finalT || s.text).trim(); draw(k); if (s.text.length >= 3 && !s.err) go(k); };
-  try { r.start(); } catch (e) { s.err = 'تعذّر بدء الميكروفون'; draw(k); }
+  if (s.listening) { STTS[k] && STTS[k].stop(); return; }
+  if (!STTS[k]) STTS[k] = makeSTT({ continuous: false, transcribe: N.transcribe ? (b => N.transcribe(b, N.hints ? N.hints() : [])) : null,
+    onInterim: t => { s.text = t; const ta = $('vcb_' + k).querySelector('textarea'); if (ta) ta.value = t; },
+    onState: l => { s.listening = l; draw(k); }, onBusy: b => { s.busy = !!b; s.note = b ? 'جارٍ تحويل الصوت لنص…' : ''; draw(k); },
+    onFinal: t => { s.text = t; draw(k); if (t.trim().length >= 3) go(k); },
+    onError: m => { s.err = m; draw(k); } });
+  s.err = ''; s.text = ''; STTS[k].start('');
 }
 async function go(k) {
   const s = S[k]; const ta = $('vcb_' + k).querySelector('textarea'); if (ta) s.text = ta.value;
   if (s.busy) return; if (String(s.text).trim().length < 3) { s.err = 'لم أسمع كلامًا واضحًا، حاول مرة أخرى'; draw(k); return; }
   s.busy = true; s.err = ''; s.filled = []; s.check = []; s.q = []; s.note = ''; draw(k);
   try {
-    const res = await N.aiCall('voiceCrmParse', { mode: k, text: s.text, today: N.cairoDate(), lists: N.lists() });
+    const res = await N.aiCall('voiceCrmParse', { mode: k, text: s.text, today: N.cairoDate(), nowTime: N.cairoTime ? N.cairoTime() : '', lists: N.lists() });
     if (res.intent === 'unsupported') { s.err = k === 'action' ? 'ما فهمتش إنه تسجيل إجراء، قل مثلًا: كلمت عيادة النور وكان مهتم.' : 'ما فهمتش إنه تسجيل عميل، قل اسم الجهة ورقم الجوال.'; }
     else { k === 'action' ? applyAction(res, s) : applyClient(res, s); }
   } catch (e) { s.err = e.message || 'تعذّر فهم الكلام'; }
@@ -87,7 +87,7 @@ function applyAction(r, s) {
   }
   putSel('aCategory', r.category, 'الإجراء', s); putSel('aChannel', r.channel, 'القناة', s); putSel('aStatus', r.status, 'الحالة', s); putSel('aPriority', r.priority, 'الأولوية', s);
   if (!r.category) mark('aCategory', true);
-  put('aNotes', r.notes, 'الملاحظات', s); put('aStatusNote', r.statusNote, 'ملاحظة حالة العميل', s);
+  put('aNotes', r.notes || s.text, 'الملاحظات', s); put('aStatusNote', r.statusNote, 'ملاحظة حالة العميل', s);
   if (r.nextDate) { put('aNextDate', r.nextDate, 'موعد المتابعة', s); put('aNextTime', r.nextTime, 'وقت المتابعة', s); }
   if (r.alsoWa === 'yes') { $('aAlsoWa').checked = true; s.filled.push('واتساب إضافي'); }
   s.q = r.unclear || [];
