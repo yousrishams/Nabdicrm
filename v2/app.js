@@ -364,7 +364,6 @@ async function loadFeatures() {
   applyFeatures();
 }
 function applyFeatures() {
-  { const tn = $('trainNav'); if (tn) tn.classList.toggle('hidden', !feat('training')); }
   const ac = $('actionCenter'); if (ac) ac.classList.toggle('hidden', !feat('actionCenter'));
   if (feat('actionCenter')) renderActionCenter();
   const box = $('featList'); if (!box) return;
@@ -3317,25 +3316,6 @@ function kpiReport() {
   window._keepRep = true; setTab('reports'); window._keepRep = false; document.querySelector('.repbuilder').classList.add('hidden'); $('repOut').classList.remove('hidden');
 }
 
-// ---------------- التدريب بالتمثيل ----------------
-let TRAIN_ON = false;
-function initTraining() {
-  if (TRAIN_ON) return; TRAIN_ON = true;
-  const aiCall = async (action, extra = {}) => {
-    const idToken = await auth.currentUser.getIdToken();
-    const r = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action, idToken, ...extra }) }).then(x => x.json()), 90000, 'تأخرت الخدمة في الرد، حاول مرة أخرى');
-    if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
-    return r.result;
-  };
-  let shown = () => {};
-  import('./training.js?v=20261216e').then(m => m.init({ $, esc, aiCall, toast, isMgr: () => accessOf(state.me) !== 'employee', meId: () => state.me?.id || '',
-    transcribe: async (blob, hints) => { const { blobToBase64 } = await import('../admin/stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; },
-    getKb: async () => { const s = await getDoc(doc(col('settings'), 'trainingKb')); return s.exists() ? s.data() : {}; },
-    saveKb: async k => { if (accessOf(state.me) !== 'manager') throw new Error('هذا الإعداد للمدير فقط'); await setDoc(doc(col('settings'), 'trainingKb'), { id: 'trainingKb', text: k.text, approved: !!k.approved, updatedAt: Date.now(), updatedBy: actor() }, { merge: true }); },
-    saveSession: async x => { const id = 'ts_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7); await setDoc(doc(col('trainSessions'), id), { id, ...x, employeeId: state.me?.id || '', employee: actor(), date: cairoDate(), createdAt: Date.now() }); },
-    listSessions: async () => { const mgrView = accessOf(state.me) !== 'employee'; const q = mgrView ? col('trainSessions') : query(col('trainSessions'), where('employeeId', '==', state.me?.id || '')); const snap = await getDocs(q); const a = snap.docs.map(d => d.data()); return a.sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0)); },
-    onShow: f => { window._trShow = f; f(); } }));
-}
 // ---------------- المساعد الصوتي (تجريبي) ----------------
 let VOICE_ON = false;
 function initVoice() {
@@ -3435,9 +3415,8 @@ function setTab(tab) {
   state.tab = tab;
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   document.body.classList.remove('menu');
-  ['dash', 'kpi', 'reports', 'itasks', 'support', 'accounts', 'today', 'clients', 'log', 'team', 'allclients', 'alllog', 'train'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== tab));
+  ['dash', 'kpi', 'reports', 'itasks', 'support', 'accounts', 'today', 'clients', 'log', 'team', 'allclients', 'alllog'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== tab));
   if (tab === 'team') startTeam(); else { teamUnsubs.forEach(u => u()); teamUnsubs = []; }
-  if (tab === 'train') { initTraining(); (window._trShow || (() => {}))(); }
   if (tab === 'allclients') loadAllClients();
   if (tab === 'dash') loadDash();
   if (tab === 'reports' && !window._keepRep) { $('repOut').classList.add('hidden'); document.querySelector('.repbuilder').classList.remove('hidden'); }
