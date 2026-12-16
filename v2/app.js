@@ -3407,6 +3407,8 @@ $('backdrop').onclick = () => document.body.classList.remove('menu');
 document.querySelectorAll('.tab').forEach(b => { b.onclick = () => setTab(b.dataset.tab); });
 document.querySelectorAll('[data-close]').forEach(b => { b.onclick = () => $(b.dataset.close).classList.add('hidden'); });
 $('newActionBtn').onclick = () => openAction(null);
+$('fabAction').onclick = () => openAction(null);
+setInterval(() => { const f = $('fabAction'); if (f) f.classList.toggle('hidden', !state.me || $('appView').classList.contains('hidden') || !$('actionModal').classList.contains('hidden')); }, 700);
 $('attBtn').onclick = () => { $('attMsg').textContent = ''; renderAttendance(); $('attModal').classList.remove('hidden'); loadAttendance(); };
 $('attIn').onclick = () => attAction('in');
 $('attBreak').onclick = () => attAction('break');
