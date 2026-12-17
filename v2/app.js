@@ -2020,10 +2020,10 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
   return out.sort((x, y) => x.pr - y.pr || String(y.date || '').localeCompare(String(x.date || '')));
 }
 function renderSmartReview() {
-  const mg = !!state.me && accessOf(state.me) !== 'employee';
-  const el = $(mg ? 'smartReviewMgr' : 'smartReview'); if (!el) return;
-  if (!state.me || !feat('reviewer')) { el.classList.add('hidden'); el.innerHTML = ''; return; }
-  if (accessOf(state.me) !== 'employee') { renderTeamReview(el); return; }
+  const el = $('smartReview'), mg = !!state.me && accessOf(state.me) !== 'employee';
+  if (mg) { const m = $('smartReviewMgr'); if (m) { if (feat('reviewer')) renderTeamReview(m); else { m.classList.add('hidden'); m.innerHTML = ''; } } }
+  if (!el) return;
+  if (!state.me || !feat('reviewer') || state.me.id === 'manager') { el.classList.add('hidden'); el.innerHTML = ''; return; }
   if (!(state.synced.tasks && state.synced.clients)) { el.classList.add('hidden'); return; }
   const list = reviewFindings(liveClients(), [...state.tasks.values()]); REV.list = list;
   if (!list.length) { el.classList.remove('hidden'); el.innerHTML = '<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي</h3></div><div class="empty small">لا توجد ملاحظات — ما سجّلته مكتمل.</div>'; return; }
