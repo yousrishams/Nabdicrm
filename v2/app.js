@@ -235,7 +235,7 @@ function renderToday() {
   fill('listLate', 'cLate', late, t => `· كان موعدها ${esc(t.nextFollowUpDate)}`);
   fill('listToday', 'cToday', due, t => t.nextFollowUpTime ? `· الساعة ${esc(t.nextFollowUpTime)}` : '');
   fill('listNoAnswer', 'cNoAnswer', noAns, t => `· آخر محاولة ${esc(t.date || '')}`);
-  renderMyItasks(); updateBell(); renderActionCenter(); loadFinanceAll(); loadMeetings(); loadContracts();
+  renderMyItasks(); updateBell(); renderActionCenter(); try { renderSmartReview(); } catch (e) {} loadFinanceAll(); loadMeetings(); loadContracts();
   renderAssistant({ late, due, noAns });
   renderSupDaily();
   fill('listNext', 'cNext', next, t => `· ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}`);
@@ -344,6 +344,7 @@ const FEAT_LIST = [
   ['assistant', 'المساعد اليومي', 'كارت «خطة يومك» أعلى صفحة اليوم: المتابعات المتأخرة، واجتماعات اليوم، والعملاء المهملون'],
   ['meetings', 'الاجتماعات', 'زر «حجز اجتماع» في بطاقة العميل، وعرض اجتماعات العميل والبريف والخطوة التالية'],
   ['autoRead', 'القراءة التلقائية للمستندات', 'عند رفع السجل التجاري أو الشهادة الضريبية تُكتب أرقامهما تلقائيًا'],
+  ['reviewer', 'المراجع الذكي', 'لوحة في صفحة اليوم تبيّن للموظف ما كان يجب تسجيله وما ينقص من إجراءاته وعملائه مع زر «استكمال»، وتنبيه عند الحفظ بلا ملاحظة'],
   ['actionCenter', 'لوحة «مطلوب الآن»', 'لوحة في صفحة اليوم: عملاء يحتاجون عقدًا، ومتابعة التعاقدات حتى الرفع على المنصة'],
   ['contract', 'زر إنشاء العقد', 'زر «إنشاء عقد الانضمام» في بطاقة العميل يفتح نظام العقود بالبيانات جاهزة'],
   ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
@@ -471,6 +472,7 @@ function openAction(client = null) {
   $('aNameWarn').innerHTML = ''; $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
   state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء'; $('aLossWrap').classList.remove('hidden'); fillLossList();
   setChosen(client);
+  try { updateActionGuide(); } catch (e) {}
   $('actionModal').classList.remove('hidden');
 }
 function searchMatches() {
@@ -512,6 +514,10 @@ async function saveAction() {
   msg.className = 'msg err';
   if (nextTime && !nextDate) { msg.textContent = 'يرجى تحديد تاريخ المتابعة أولًا'; return; }
   if (nextDate && nextDate < today) { msg.textContent = 'لا يمكن أن يكون تاريخ المتابعة قبل اليوم'; return; }
+  if (feat('reviewer')) {
+    const lack = (category === 'مكالمة هاتفية' && !notes && !statusNote) ? 'لم تكتب ملخص المكالمة' : (REV_NOTE_STAGES.includes(category) && (!notes && !statusNote || !nextDate)) ? `ينقص: ${[!notes && !statusNote ? 'الملاحظة' : '', !nextDate ? 'موعد المتابعة' : ''].filter(Boolean).join(' و')}` : (category === 'مكالمة لم يتم الرد عليها' && !nextDate) ? 'لم تحدد موعد المتابعة' : '';
+    if (lack && !confirm(`${lack}.\nالمطلوب: ${REV_GUIDE[category]}\n\nاضغط «إلغاء» لتستكملها، أو «موافق» للحفظ كما هو.`)) return;
+  }
   btn.disabled = true; btn.textContent = 'جارٍ الحفظ…'; msg.textContent = '';
   try {
     let client = state.actionClient ? { ...state.actionClient } : null;
@@ -1954,7 +1960,94 @@ async function loadAllClientsQuiet() {
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) {}
   AC.loadingAll = false; renderMgrActionCenter();
 }
-function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
+function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); try { renderSmartReview(); } catch (e) {} if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
+
+// ---------- المراجع الذكي: ما كان يجب تسجيله وما ينقص من إجراءات الموظف وعملائه ----------
+// القواعد مأخوذة من ملف «مراجعة الجودة والمتابعة» المعتمد (قواعد 1 و2 و5 و7 و8 و10 و12 و13 و14) إضافة إلى فحص البيانات وجاهزية العقد
+const REV_NOTE_STAGES = ['عميل مهتم', 'الاتفاق على الاجتماع', 'الاتفاق على التعاقد', 'إرسال العقد'];
+const REV_PRIOR = { 'عقد اجتماع': 'الاتفاق على الاجتماع', 'الاتفاق على التعاقد': 'عقد اجتماع', 'إرسال العقد': 'الاتفاق على التعاقد', 'توقيع العقد': 'إرسال العقد' };
+const REV_GUIDE = {
+  'مكالمة هاتفية': 'اكتب ملخص المكالمة: مع مَن تحدثت، وماذا قال العميل، وما الخطوة التالية.',
+  'مكالمة لم يتم الرد عليها': 'حدّد موعد المتابعة التالية للاتصال بالعميل مرة أخرى.',
+  'عميل مهتم': 'اكتب سبب اهتمام العميل وما طلبه، وحدّد موعد المتابعة.',
+  'الاتفاق على الاجتماع': 'اكتب موعد الاجتماع ومع مَن، وحدّد موعد المتابعة.',
+  'الاتفاق على التعاقد': 'اكتب ما اتُّفق عليه مع العميل وما تبقّى من بياناته، وحدّد موعد المتابعة.',
+  'إرسال العقد': 'اكتب طريقة إرسال العقد وموعد استلام الرد، وحدّد موعد المتابعة.'
+};
+const REV_KINDS = {
+  overdue: ['متابعة متأخرة', 1], follow: ['موعد متابعة ناقص', 2], note: ['ملاحظة ناقصة', 3], skip: ['مرحلة ناقصة', 4], stage: ['المرحلة لا تطابق الواقع', 5],
+  ready: ['بيانات العقد', 6], bad: ['بيانات غير صحيحة', 7], cold: ['عميل برد', 8], contact: ['اسم المسؤول', 9], info: ['بيانات العميل', 10]
+};
+const REV = { list: [], filter: '' };
+function reviewFindings(clients, tasks, today = cairoDate()) {
+  const out = [], from = cairoDate(new Date(Date.now() - 30 * 864e5));
+  const tk = tasks.filter(t => !t.deletedAt && t.category && t.taskType !== 'internal' && t.category !== 'مهمة داخلية');
+  const byC = new Map();
+  tk.forEach(t => { const k = t.clientId || normName(t.customer); if (!byC.has(k)) byC.set(k, []); byC.get(k).push(t); });
+  byC.forEach(a => a.sort((x, y) => (+x.createdAt || 0) - (+y.createdAt || 0) || String(x.date).localeCompare(String(y.date))));
+  const cmap = new Map(clients.map(c => [c.id, c]));
+  const tnote = t => !String(t.notes || '').trim() && !String(t.clientStatusNote || '').trim();
+  const add = (kind, o) => out.push({ kind, pr: REV_KINDS[kind][1], label: REV_KINDS[kind][0], ...o });
+  const cl = t => cmap.get(t.clientId) || null;
+  byC.forEach(a => {
+    const latest = a[a.length - 1];
+    a.forEach(t => {
+      if (t.date < from) return;
+      const c = t.category, miss = [];
+      if (c === 'مكالمة هاتفية' && tnote(t)) miss.push('ملخص المكالمة');
+      if (REV_NOTE_STAGES.includes(c)) { if (tnote(t)) miss.push('الملاحظة'); if (t === latest && !t.nextFollowUpDate) miss.push('موعد المتابعة'); }
+      if (c === 'مكالمة لم يتم الرد عليها' && t === latest && !t.nextFollowUpDate) { add('follow', { name: t.customer, miss: ['موعد المتابعة'], guide: REV_GUIDE[c], fix: { type: 'task', id: t._docId || t.id }, date: t.date }); return; }
+      if (miss.length) add(miss.includes('موعد المتابعة') && miss.length === 1 ? 'follow' : 'note', { name: t.customer, miss, guide: REV_GUIDE[c] || '', fix: { type: 'task', id: t._docId || t.id }, date: t.date, stage: c });
+    });
+    if (latest.nextFollowUpDate && latest.nextFollowUpDate < today) {
+      const d = Math.round((Date.parse(today) - Date.parse(latest.nextFollowUpDate)) / 864e5);
+      const c = cl(latest); if (c) add('overdue', { name: latest.customer, miss: [`موعد المتابعة مرّ منذ ${d} يوم ولم تُسجَّل حركة بعده`], guide: 'اتصل بالعميل وسجّل نتيجة الاتصال.', fix: { type: 'new', id: c._docId || c.id } });
+    }
+  });
+  clients.filter(c => !c.deletedAt).forEach(c => {
+    const id = c._docId || c.id, a = byC.get(c.id) || byC.get(normName(c.name)) || [];
+    const seen = new Set(a.map(t => normStage(t.category))); (Array.isArray(c.stageHistory) ? c.stageHistory : []).forEach(x => seen.add(normStage(typeof x === 'string' ? x : x?.stage))); seen.add(normStage(c.stage));
+    Object.keys(REV_PRIOR).forEach(st => { if (seen.has(st) && !seen.has(REV_PRIOR[st])) add('skip', { name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] } }); });
+    if ((c.contractNo || c.supportPackage) && jSI(c) < SI('توقيع العقد')) add('stage', { name: c.name, miss: [`مرحلة العميل «${jStage(c)}» بينما للعميل عقد أو ملف دعم فني`], guide: 'حدّث مرحلة العميل بتسجيل إجراء «توقيع العقد».', fix: { type: 'new', id, cat: 'توقيع العقد' } });
+    if (needsReadiness(c) && contractMissing(c).length) add('ready', { name: c.name, miss: contractMissing(c), guide: 'استكمل بيانات العقد من بطاقة العميل.', fix: { type: 'client', id } });
+    const di = dataIssues(c); if (di.length) add('bad', { name: c.name, miss: di, guide: 'صحّح البيان المكتوب.', fix: { type: 'client', id } });
+    if (isCold(c)) add('cold', { name: c.name, miss: [`لا نشاط منذ ${daysIdle(c)} يوم`], guide: 'تواصل مع العميل المهتم وسجّل النتيجة.', fix: { type: 'new', id } });
+    if (jSI(c) >= SI('عميل مهتم') && !String(c.contactPerson || '').trim()) add('contact', { name: c.name, miss: ['اسم المسؤول / جهة الاتصال'], guide: 'اسأل العميل عن اسم المسؤول واكتبه.', fix: { type: 'client', id } });
+    const im = []; if (!String(c.specialty || '').trim()) im.push('التخصص'); const ci = String(c.city || '').trim(); if (!ci) im.push('المدينة'); else if (ci === 'مدينة أخرى') im.push('المدينة الفعلية (مكتوب «مدينة أخرى»)');
+    if (im.length) add('info', { name: c.name, miss: im, guide: 'استكمل البيانات من بطاقة العميل.', fix: { type: 'client', id } });
+  });
+  return out.sort((x, y) => x.pr - y.pr || String(y.date || '').localeCompare(String(x.date || '')));
+}
+function renderSmartReview() {
+  const el = $('smartReview'); if (!el) return;
+  if (!state.me || !feat('reviewer') || !(state.synced.tasks && state.synced.clients)) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  const list = reviewFindings(liveClients(), [...state.tasks.values()]); REV.list = list;
+  if (!list.length && accessOf(state.me) !== 'employee') { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  if (!list.length) { el.classList.remove('hidden'); el.innerHTML = '<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي</h3></div><div class="empty small">لا توجد ملاحظات — ما سجّلته مكتمل.</div>'; return; }
+  const counts = {}; list.forEach(f => { counts[f.kind] = (counts[f.kind] || 0) + 1; });
+  const shown = list.filter(f => !REV.filter || f.kind === REV.filter);
+  const chips = Object.keys(REV_KINDS).filter(k => counts[k]).map(k => `<button class="btn ${REV.filter === k ? 'primary' : 'line'} sm" data-revf="${k}">${REV_KINDS[k][0]} (${counts[k]})</button>`).join(' ');
+  el.classList.remove('hidden');
+  el.innerHTML = `<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي <span class="pill">${list.length}</span></h3><span class="small muted">ما كان يجب تسجيله، وما ينقص من إجراءاتك وعملائك</span></div>
+  <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REV.filter ? `<button class="btn line sm" data-revf="">الكل</button> ` : ''}${chips}</div>
+  <div class="aclist">${shown.slice(0, 40).map(f => { const i = list.indexOf(f); return `<div class="acrow"><div><b>${esc(f.name || 'بدون اسم')}</b> <span class="tag">${esc(f.label)}</span>${f.date ? ` <span class="small muted">${esc(f.date)}</span>` : ''}<div class="small muted">ينقص: ${f.miss.map(esc).join('، ')}</div>${f.guide ? `<div class="small" style="color:#0369a1">المطلوب: ${esc(f.guide)}</div>` : ''}</div><button class="btn line sm" data-rev="${i}"><i class="fa-solid fa-pen-to-square"></i> استكمال</button></div>`; }).join('')}${shown.length > 40 ? `<div class="small muted">و${shown.length - 40} ملاحظة أخرى — أكملها وستظهر البقية</div>` : ''}</div>`;
+}
+function reviewGo(f) {
+  const x = f.fix;
+  if (x.type === 'task') { const t = state.tasks.get(x.id); if (t) editTask({ ...t, _docId: t._docId || x.id }); return; }
+  const c = state.clients.get(x.id); if (!c) return;
+  if (x.type === 'client') { openClientForm(c); return; }
+  openAction(c); if (x.cat) { $('aCategory').value = x.cat; updateActionGuide(); }
+}
+function updateActionGuide() {
+  const g = $('aGuide'); if (!g) return;
+  const t = feat('reviewer') && REV_GUIDE[$('aCategory').value];
+  g.textContent = t ? 'المطلوب: ' + t : ''; g.classList.toggle('hidden', !t);
+}
+document.addEventListener('click', e => {
+  const f = e.target.closest('[data-revf]'); if (f) { REV.filter = f.dataset.revf; renderSmartReview(); return; }
+  const b = e.target.closest('[data-rev]'); if (b) { const it = REV.list[+b.dataset.rev]; if (it) reviewGo(it); }
+});
 function findAnyClient(id) { return state.clients.get(id) || all.clients.get(id); }
 document.addEventListener('click', e => {
   const ct = e.target.closest('[data-acontract]'); if (ct) { e.stopPropagation(); const c = findAnyClient(ct.dataset.acontract); if (c) openContractFor(c); return; }
@@ -2822,7 +2915,7 @@ function editTask(t) {
   $('aStatus').value = STATUSES.includes(t.status) ? t.status : STATUSES[0];
   $('aPriority').value = PRIORITIES.includes(t.priority) ? t.priority : PRIORITIES[0];
   $('aNotes').value = t.notes || ''; $('aStatusNote').value = t.clientStatusNote || ''; $('aNextDate').value = t.nextFollowUpDate || ''; $('aNextTime').value = t.nextFollowUpTime || '';
-  $('clientModal').classList.add('hidden');
+  $('clientModal').classList.add('hidden'); try { updateActionGuide(); } catch (e) {}
 }
 async function saveEditedTask() {
   const t = state.editTask, msg = $('aMsg'); msg.className = 'msg err';
@@ -3585,7 +3678,7 @@ function setTab(tab) {
   render();
 }
 
-fillCityList(); fillSelect('aEntity', ENTITIES); fillSelect('aCategory', STAGES); fillSelect('aChannel', CHANNELS); fillSelect('aStatus', STATUSES); fillSelect('aPriority', PRIORITIES);
+fillCityList(); fillSelect('aEntity', ENTITIES); fillSelect('aCategory', STAGES); $('aCategory').addEventListener('change', () => updateActionGuide()); fillSelect('aChannel', CHANNELS); fillSelect('aStatus', STATUSES); fillSelect('aPriority', PRIORITIES);
 $('loginBtn').onclick = login;
 $('lockCheck').onclick = checkLockReady;
 $('lockWipe').onclick = wipePins;
