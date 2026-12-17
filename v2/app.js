@@ -3829,6 +3829,8 @@ document.addEventListener('click', e => {
     try {
       const h = await fetch('./?u=' + Date.now(), { cache: 'no-store' }).then(r => r.text());
       const v = (h.match(/app\.js\?v=([\w.-]+)/) || [])[1];
+      const busy = () => !!document.querySelector('.modal:not(.hidden)') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+      if (v && cur && v !== cur && !busy() && sessionStorage.getItem('auto_upd') !== v) { sessionStorage.setItem('auto_upd', v); location.href = location.pathname + '?v=' + v; return; }
       if (v && cur && v !== cur && !document.getElementById('updBar')) {
         const b = document.createElement('div'); b.id = 'updBar';
         b.style.cssText = 'position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:9999;background:#5b2a86;color:#fff;padding:12px 18px;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-weight:700;display:flex;gap:12px;align-items:center;direction:rtl';
@@ -3838,6 +3840,6 @@ document.addEventListener('click', e => {
       }
     } catch (e) {}
   };
-  setTimeout(check, 20000); setInterval(check, 5 * 60 * 1000);
+  setTimeout(check, 3000); setInterval(check, 2 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
 })();
