@@ -515,7 +515,7 @@ async function saveAction() {
   if (nextTime && !nextDate) { msg.textContent = 'يرجى تحديد تاريخ المتابعة أولًا'; return; }
   if (nextDate && nextDate < today) { msg.textContent = 'لا يمكن أن يكون تاريخ المتابعة قبل اليوم'; return; }
   if (feat('reviewer')) {
-    const lack = (category === 'مكالمة هاتفية' && !notes && !statusNote) ? 'لم تكتب ملخص المكالمة' : (REV_NOTE_STAGES.includes(category) && (!notes && !statusNote || !nextDate)) ? `ينقص: ${[!notes && !statusNote ? 'الملاحظة' : '', !nextDate ? 'موعد المتابعة' : ''].filter(Boolean).join(' و')}` : (category === 'مكالمة لم يتم الرد عليها' && !nextDate) ? 'لم تحدد موعد المتابعة' : '';
+    const lack = (category === 'مكالمة هاتفية' && !notes && !statusNote) ? 'لم تكتب ملخص المكالمة' : (REV_NOTE_STAGES.includes(category) && (!notes && !statusNote || !nextDate)) ? `ينقص: ${[!notes && !statusNote ? 'الملاحظة' : '', !nextDate ? 'موعد المتابعة' : ''].filter(Boolean).join(' و')}` : '';
     if (lack && !confirm(`${lack}.\nالمطلوب: ${REV_GUIDE[category]}\n\nاضغط «إلغاء» لتستكملها، أو «موافق» للحفظ كما هو.`)) return;
   }
   btn.disabled = true; btn.textContent = 'جارٍ الحفظ…'; msg.textContent = '';
@@ -1969,7 +1969,6 @@ const REV_NOTE_STAGES = ['عميل مهتم', 'الاتفاق على الاجت�
 const REV_PRIOR = { 'عقد اجتماع': 'الاتفاق على الاجتماع', 'الاتفاق على التعاقد': 'عقد اجتماع', 'إرسال العقد': 'الاتفاق على التعاقد', 'توقيع العقد': 'إرسال العقد' };
 const REV_GUIDE = {
   'مكالمة هاتفية': 'اكتب ملخص المكالمة: مع مَن تحدثت، وماذا قال العميل، وما الخطوة التالية.',
-  'مكالمة لم يتم الرد عليها': 'حدّد موعد المتابعة التالية للاتصال بالعميل مرة أخرى.',
   'عميل مهتم': 'اكتب سبب اهتمام العميل وما طلبه، وحدّد موعد المتابعة.',
   'الاتفاق على الاجتماع': 'اكتب موعد الاجتماع ومع مَن، وحدّد موعد المتابعة.',
   'الاتفاق على التعاقد': 'اكتب ما اتُّفق عليه مع العميل وما تبقّى من بياناته، وحدّد موعد المتابعة.',
@@ -1997,7 +1996,6 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
       const c = t.category, miss = [];
       if (c === 'مكالمة هاتفية' && tnote(t)) miss.push('ملخص المكالمة');
       if (REV_NOTE_STAGES.includes(c)) { if (tnote(t)) miss.push('الملاحظة'); if (t === latest && !t.nextFollowUpDate) miss.push('موعد المتابعة'); }
-      if (c === 'مكالمة لم يتم الرد عليها' && t === latest && !t.nextFollowUpDate) { add('follow', { who: t.agent, name: t.customer, miss: ['موعد المتابعة'], guide: REV_GUIDE[c], fix: { type: 'task', id: t._docId || t.id }, date: t.date }); return; }
       if (miss.length) add(miss.includes('موعد المتابعة') && miss.length === 1 ? 'follow' : 'note', { who: t.agent, name: t.customer, miss, guide: REV_GUIDE[c] || '', fix: { type: 'task', id: t._docId || t.id }, date: t.date, stage: c });
     });
     if (latest.nextFollowUpDate && latest.nextFollowUpDate < today) {
