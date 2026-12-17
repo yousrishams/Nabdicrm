@@ -1949,6 +1949,7 @@ function renderActionCenter() {
   el.innerHTML = actionCenterHtml(liveClients(), false);
 }
 function renderMgrActionCenter() {
+  try { renderSmartReview(); } catch (e) {}
   const el = $('mgrActionCenter'); if (!el) return;
   if (!state.me || accessOf(state.me) === 'employee') { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.classList.remove('hidden');
@@ -2019,7 +2020,8 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
   return out.sort((x, y) => x.pr - y.pr || String(y.date || '').localeCompare(String(x.date || '')));
 }
 function renderSmartReview() {
-  const el = $('smartReview'); if (!el) return;
+  const mg = !!state.me && accessOf(state.me) !== 'employee';
+  const el = $(mg ? 'smartReviewMgr' : 'smartReview'); if (!el) return;
   if (!state.me || !feat('reviewer')) { el.classList.add('hidden'); el.innerHTML = ''; return; }
   if (accessOf(state.me) !== 'employee') { renderTeamReview(el); return; }
   if (!(state.synced.tasks && state.synced.clients)) { el.classList.add('hidden'); return; }
