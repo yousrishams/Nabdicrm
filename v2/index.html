@@ -217,6 +217,7 @@
       <div class="card hidden" id="supDaily"></div>
       <div class="card daily" id="dailyAssist"></div>
       <div class="card actioncenter" id="actionCenter"></div>
+      <div class="card actioncenter hidden" id="smartReview"></div>
       <div class="kpis" id="kpis"></div>
       <div class="card chkcard">
         <h3><i class="fa-solid fa-magnifying-glass-check"></i> التحقق من عميل قبل التواصل (برقم الجوال أو بالاسم)</h3>
@@ -325,7 +326,7 @@
       <div><label>التخصص</label><input id="aSpecialty"></div>
     </div>
     <div class="grid2">
-      <div><label>الإجراء *</label><select id="aCategory"></select></div>
+      <div><label>الإجراء *</label><select id="aCategory"></select><div id="aGuide" class="small hidden" style="color:#0369a1;margin-top:4px"></div></div>
       <div><label>القناة</label><select id="aChannel"></select></div>
       <div><label>الحالة</label><select id="aStatus"></select></div>
       <div><label>الأولوية</label><select id="aPriority"></select></div>
@@ -581,6 +582,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=289"></script>
+<script type="module" src="./app.js?v=290"></script>
 </body>
 </html>
