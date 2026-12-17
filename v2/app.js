@@ -1980,7 +1980,7 @@ const REV_KINDS = {
   ready: ['بيانات العقد', 6], bad: ['بيانات غير صحيحة', 7], cold: ['عميل برد', 8], contact: ['اسم المسؤول', 9], info: ['بيانات العميل', 10]
 };
 const REV_SINCE = '2026-12-17'; // المراجعة على الإجراءات تبدأ من هذا التاريخ، وما قبله لا يُحتسب
-const REV = { list: [], filter: '' };
+const REV = { list: [], filter: '', loaded: false };
 function reviewFindings(clients, tasks, today = cairoDate()) {
   const out = [], from = REV_SINCE;
   const tk = tasks.filter(t => !t.deletedAt && t.category && t.taskType !== 'internal' && t.category !== 'مهمة داخلية');
@@ -2025,13 +2025,15 @@ function renderSmartReview() {
   if (!el) return;
   if (!state.me || !feat('reviewer') || state.me.id === 'manager') { el.classList.add('hidden'); el.innerHTML = ''; return; }
   if (!(state.synced.tasks && state.synced.clients)) { el.classList.add('hidden'); return; }
-  const list = reviewFindings(liveClients(), [...state.tasks.values()]); REV.list = list;
-  if (!list.length) { el.classList.remove('hidden'); el.innerHTML = '<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي</h3></div><div class="empty small">لا توجد ملاحظات — ما سجّلته مكتمل.</div>'; return; }
+  const head = n => `<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي ${n == null ? '' : `<span class="pill">${n}</span>`}</h3><button class="btn line sm" id="revMyLoad"><i class="fa-solid fa-rotate"></i> ${REV.loaded ? 'تحديث' : 'عرض المراجعة'}</button></div>`;
+  el.classList.remove('hidden');
+  if (!REV.loaded) { el.innerHTML = head(null) + '<div class="small muted">اضغط «عرض المراجعة» لمعرفة ما كان يجب تسجيله وما ينقص من إجراءاتك وعملائك.</div>'; return; }
+  const list = REV.list;
+  if (!list.length) { el.innerHTML = head(0) + '<div class="empty small">لا توجد ملاحظات — ما سجّلته مكتمل.</div>'; return; }
   const counts = {}; list.forEach(f => { counts[f.kind] = (counts[f.kind] || 0) + 1; });
   const shown = list.filter(f => !REV.filter || f.kind === REV.filter);
   const chips = Object.keys(REV_KINDS).filter(k => counts[k]).map(k => `<button class="btn ${REV.filter === k ? 'primary' : 'line'} sm" data-revf="${k}">${REV_KINDS[k][0]} (${counts[k]})</button>`).join(' ');
-  el.classList.remove('hidden');
-  el.innerHTML = `<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي <span class="pill">${list.length}</span></h3><span class="small muted">ما كان يجب تسجيله، وما ينقص من إجراءاتك وعملائك</span></div>
+  el.innerHTML = head(list.length) + `
   <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REV.filter ? `<button class="btn line sm" data-revf="">الكل</button> ` : ''}${chips}</div>
   <div class="aclist">${shown.slice(0, 40).map(f => { const i = list.indexOf(f); return `<div class="acrow"><div><b>${esc(f.name || 'بدون اسم')}</b> <span class="tag">${esc(f.label)}</span>${f.date ? ` <span class="small muted">${esc(f.date)}</span>` : ''}<div class="small muted">ينقص: ${f.miss.map(esc).join('، ')}</div>${f.guide ? `<div class="small" style="color:#0369a1">المطلوب: ${esc(f.guide)}</div>` : ''}</div><button class="btn line sm" data-rev="${i}"><i class="fa-solid fa-pen-to-square"></i> استكمال</button></div>`; }).join('')}${shown.length > 40 ? `<div class="small muted">و${shown.length - 40} ملاحظة أخرى — أكملها وستظهر البقية</div>` : ''}</div>`;
 }
@@ -2091,6 +2093,7 @@ function updateActionGuide() {
   g.textContent = t ? 'المطلوب: ' + t : ''; g.classList.toggle('hidden', !t);
 }
 document.addEventListener('click', e => {
+  if (e.target.closest('#revMyLoad')) { REV.list = reviewFindings(liveClients(), [...state.tasks.values()]); REV.loaded = true; REV.filter = ''; renderSmartReview(); return; }
   const f = e.target.closest('[data-revf]'); if (f) { REV.filter = f.dataset.revf; renderSmartReview(); return; }
   const b = e.target.closest('[data-rev]'); if (b) { const it = REV.list[+b.dataset.rev]; if (it) reviewGo(it); }
 });
