@@ -1996,33 +1996,34 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
       const c = t.category, miss = [];
       if (c === 'مكالمة هاتفية' && tnote(t)) miss.push('ملخص المكالمة');
       if (REV_NOTE_STAGES.includes(c)) { if (tnote(t)) miss.push('الملاحظة'); if (t === latest && !t.nextFollowUpDate) miss.push('موعد المتابعة'); }
-      if (c === 'مكالمة لم يتم الرد عليها' && t === latest && !t.nextFollowUpDate) { add('follow', { name: t.customer, miss: ['موعد المتابعة'], guide: REV_GUIDE[c], fix: { type: 'task', id: t._docId || t.id }, date: t.date }); return; }
-      if (miss.length) add(miss.includes('موعد المتابعة') && miss.length === 1 ? 'follow' : 'note', { name: t.customer, miss, guide: REV_GUIDE[c] || '', fix: { type: 'task', id: t._docId || t.id }, date: t.date, stage: c });
+      if (c === 'مكالمة لم يتم الرد عليها' && t === latest && !t.nextFollowUpDate) { add('follow', { who: t.agent, name: t.customer, miss: ['موعد المتابعة'], guide: REV_GUIDE[c], fix: { type: 'task', id: t._docId || t.id }, date: t.date }); return; }
+      if (miss.length) add(miss.includes('موعد المتابعة') && miss.length === 1 ? 'follow' : 'note', { who: t.agent, name: t.customer, miss, guide: REV_GUIDE[c] || '', fix: { type: 'task', id: t._docId || t.id }, date: t.date, stage: c });
     });
     if (latest.nextFollowUpDate && latest.nextFollowUpDate < today) {
       const d = Math.round((Date.parse(today) - Date.parse(latest.nextFollowUpDate)) / 864e5);
-      const c = cl(latest); if (c) add('overdue', { name: latest.customer, miss: [`موعد المتابعة مرّ منذ ${d} يوم ولم تُسجَّل حركة بعده`], guide: 'اتصل بالعميل وسجّل نتيجة الاتصال.', fix: { type: 'new', id: c._docId || c.id } });
+      const c = cl(latest); if (c) add('overdue', { who: latest.agent, name: latest.customer, miss: [`موعد المتابعة مرّ منذ ${d} يوم ولم تُسجَّل حركة بعده`], guide: 'اتصل بالعميل وسجّل نتيجة الاتصال.', fix: { type: 'new', id: c._docId || c.id } });
     }
   });
   clients.filter(c => !c.deletedAt).forEach(c => {
     const id = c._docId || c.id, a = byC.get(c.id) || byC.get(normName(c.name)) || [];
     const seen = new Set(a.map(t => normStage(t.category))); (Array.isArray(c.stageHistory) ? c.stageHistory : []).forEach(x => seen.add(normStage(typeof x === 'string' ? x : x?.stage))); seen.add(normStage(c.stage));
-    Object.keys(REV_PRIOR).forEach(st => { if (seen.has(st) && !seen.has(REV_PRIOR[st])) add('skip', { name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] } }); });
-    if ((c.contractNo || c.supportPackage) && jSI(c) < SI('توقيع العقد')) add('stage', { name: c.name, miss: [`مرحلة العميل «${jStage(c)}» بينما للعميل عقد أو ملف دعم فني`], guide: 'حدّث مرحلة العميل بتسجيل إجراء «توقيع العقد».', fix: { type: 'new', id, cat: 'توقيع العقد' } });
-    if (needsReadiness(c) && contractMissing(c).length) add('ready', { name: c.name, miss: contractMissing(c), guide: 'استكمل بيانات العقد من بطاقة العميل.', fix: { type: 'client', id } });
-    const di = dataIssues(c); if (di.length) add('bad', { name: c.name, miss: di, guide: 'صحّح البيان المكتوب.', fix: { type: 'client', id } });
-    if (isCold(c)) add('cold', { name: c.name, miss: [`لا نشاط منذ ${daysIdle(c)} يوم`], guide: 'تواصل مع العميل المهتم وسجّل النتيجة.', fix: { type: 'new', id } });
-    if (jSI(c) >= SI('عميل مهتم') && !String(c.contactPerson || '').trim()) add('contact', { name: c.name, miss: ['اسم المسؤول / جهة الاتصال'], guide: 'اسأل العميل عن اسم المسؤول واكتبه.', fix: { type: 'client', id } });
+    Object.keys(REV_PRIOR).forEach(st => { if (seen.has(st) && !seen.has(REV_PRIOR[st])) add('skip', { who: c.addedBy, name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] } }); });
+    if ((c.contractNo || c.supportPackage) && jSI(c) < SI('توقيع العقد')) add('stage', { who: c.addedBy, name: c.name, miss: [`مرحلة العميل «${jStage(c)}» بينما للعميل عقد أو ملف دعم فني`], guide: 'حدّث مرحلة العميل بتسجيل إجراء «توقيع العقد».', fix: { type: 'new', id, cat: 'توقيع العقد' } });
+    if (needsReadiness(c) && contractMissing(c).length) add('ready', { who: c.addedBy, name: c.name, miss: contractMissing(c), guide: 'استكمل بيانات العقد من بطاقة العميل.', fix: { type: 'client', id } });
+    const di = dataIssues(c); if (di.length) add('bad', { who: c.addedBy, name: c.name, miss: di, guide: 'صحّح البيان المكتوب.', fix: { type: 'client', id } });
+    if (isCold(c)) add('cold', { who: c.addedBy, name: c.name, miss: [`لا نشاط منذ ${daysIdle(c)} يوم`], guide: 'تواصل مع العميل المهتم وسجّل النتيجة.', fix: { type: 'new', id } });
+    if (jSI(c) >= SI('عميل مهتم') && !String(c.contactPerson || '').trim()) add('contact', { who: c.addedBy, name: c.name, miss: ['اسم المسؤول / جهة الاتصال'], guide: 'اسأل العميل عن اسم المسؤول واكتبه.', fix: { type: 'client', id } });
     const im = []; if (!String(c.specialty || '').trim()) im.push('التخصص'); const ci = String(c.city || '').trim(); if (!ci) im.push('المدينة'); else if (ci === 'مدينة أخرى') im.push('المدينة الفعلية (مكتوب «مدينة أخرى»)');
-    if (im.length) add('info', { name: c.name, miss: im, guide: 'استكمل البيانات من بطاقة العميل.', fix: { type: 'client', id } });
+    if (im.length) add('info', { who: c.addedBy, name: c.name, miss: im, guide: 'استكمل البيانات من بطاقة العميل.', fix: { type: 'client', id } });
   });
   return out.sort((x, y) => x.pr - y.pr || String(y.date || '').localeCompare(String(x.date || '')));
 }
 function renderSmartReview() {
   const el = $('smartReview'); if (!el) return;
-  if (!state.me || !feat('reviewer') || !(state.synced.tasks && state.synced.clients)) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  if (!state.me || !feat('reviewer')) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  if (accessOf(state.me) !== 'employee') { renderTeamReview(el); return; }
+  if (!(state.synced.tasks && state.synced.clients)) { el.classList.add('hidden'); return; }
   const list = reviewFindings(liveClients(), [...state.tasks.values()]); REV.list = list;
-  if (!list.length && accessOf(state.me) !== 'employee') { el.classList.add('hidden'); el.innerHTML = ''; return; }
   if (!list.length) { el.classList.remove('hidden'); el.innerHTML = '<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي</h3></div><div class="empty small">لا توجد ملاحظات — ما سجّلته مكتمل.</div>'; return; }
   const counts = {}; list.forEach(f => { counts[f.kind] = (counts[f.kind] || 0) + 1; });
   const shown = list.filter(f => !REV.filter || f.kind === REV.filter);
@@ -2032,6 +2033,47 @@ function renderSmartReview() {
   <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REV.filter ? `<button class="btn line sm" data-revf="">الكل</button> ` : ''}${chips}</div>
   <div class="aclist">${shown.slice(0, 40).map(f => { const i = list.indexOf(f); return `<div class="acrow"><div><b>${esc(f.name || 'بدون اسم')}</b> <span class="tag">${esc(f.label)}</span>${f.date ? ` <span class="small muted">${esc(f.date)}</span>` : ''}<div class="small muted">ينقص: ${f.miss.map(esc).join('، ')}</div>${f.guide ? `<div class="small" style="color:#0369a1">المطلوب: ${esc(f.guide)}</div>` : ''}</div><button class="btn line sm" data-rev="${i}"><i class="fa-solid fa-pen-to-square"></i> استكمال</button></div>`; }).join('')}${shown.length > 40 ? `<div class="small muted">و${shown.length - 40} ملاحظة أخرى — أكملها وستظهر البقية</div>` : ''}</div>`;
 }
+// عرض المدير: مراجعة الفريق كله (تُحمَّل عند الطلب: إجراءات آخر 30 يومًا وكل العملاء)
+const REVM = { loaded: false, loading: false, tasks: new Map(), list: [], who: '', kind: '', err: '' };
+async function loadTeamReview() {
+  if (REVM.loading) return; REVM.loading = true; REVM.err = ''; renderSmartReview();
+  try {
+    const from = cairoDate(new Date(Date.now() - 30 * 864e5));
+    const [ts, cs] = await Promise.all([getDocs(query(col('tasks'), where('date', '>=', from))), all.loaded ? Promise.resolve(null) : getDocs(col('clients'))]);
+    REVM.tasks.clear(); ts.forEach(d => { const t = d.data(); REVM.tasks.set(d.id, { ...t, _docId: d.id }); });
+    if (cs) { cs.forEach(d => putDoc(all.clients, d)); all.loaded = true; }
+    REVM.list = reviewFindings([...all.clients.values()], [...REVM.tasks.values()]); REVM.loaded = true;
+  } catch (e) { REVM.err = e.message || String(e); }
+  REVM.loading = false; renderSmartReview();
+}
+function renderTeamReview(el) {
+  el.classList.remove('hidden');
+  const head = `<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي — مراجعة الفريق ${REVM.loaded ? `<span class="pill">${REVM.list.length}</span>` : ''}</h3><button class="btn line sm" id="revLoad"${REVM.loading ? ' disabled' : ''}><i class="fa-solid fa-rotate"></i> ${REVM.loaded ? 'تحديث' : 'تحميل المراجعة'}</button></div>`;
+  if (REVM.loading) { el.innerHTML = head + '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ مراجعة إجراءات الفريق وعملائه…</div>'; return; }
+  if (REVM.err) { el.innerHTML = head + `<div class="msg err">تعذّر التحميل: ${esc(REVM.err)}</div>`; return; }
+  if (!REVM.loaded) { el.innerHTML = head + '<div class="small muted">اضغط «تحميل المراجعة» لمراجعة إجراءات آخر 30 يومًا وكل العملاء، موزّعة على الموظفين.</div>'; return; }
+  const list = REVM.list, byWho = {}, byKind = {}; list.forEach(f => { const w = f.who || 'غير محدد'; byWho[w] = (byWho[w] || 0) + 1; });
+  const sub = list.filter(f => !REVM.who || (f.who || 'غير محدد') === REVM.who); sub.forEach(f => { byKind[f.kind] = (byKind[f.kind] || 0) + 1; });
+  const shown = sub.filter(f => !REVM.kind || f.kind === REVM.kind);
+  const whoChips = Object.entries(byWho).sort((a, b) => b[1] - a[1]).map(([w, n]) => `<button class="btn ${REVM.who === w ? 'primary' : 'line'} sm" data-revmw="${esc(w)}">${esc(w)} (${n})</button>`).join(' ');
+  const kindChips = Object.keys(REV_KINDS).filter(k => byKind[k]).map(k => `<button class="btn ${REVM.kind === k ? 'primary' : 'line'} sm" data-revmk="${k}">${REV_KINDS[k][0]} (${byKind[k]})</button>`).join(' ');
+  el.innerHTML = head + `<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REVM.who ? '<button class="btn line sm" data-revmw="">كل الموظفين</button> ' : ''}${whoChips}</div>
+  <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REVM.kind ? '<button class="btn line sm" data-revmk="">كل الأنواع</button> ' : ''}${kindChips}</div>
+  <div class="aclist">${shown.slice(0, 60).map(f => `<div class="acrow"><div><b>${esc(f.name || 'بدون اسم')}</b> <span class="tag">${esc(f.label)}</span> <span class="small muted">${esc(f.who || 'غير محدد')}${f.date ? ' · ' + esc(f.date) : ''}</span><div class="small muted">ينقص: ${f.miss.map(esc).join('، ')}</div></div><button class="btn line sm" data-revm="${REVM.list.indexOf(f)}"><i class="fa-solid fa-pen-to-square"></i> فتح</button></div>`).join('') || '<div class="empty small">لا توجد ملاحظات</div>'}${shown.length > 60 ? `<div class="small muted">و${shown.length - 60} ملاحظة أخرى — اختر موظفًا أو نوعًا لتضييق القائمة</div>` : ''}</div>`;
+}
+function reviewGoMgr(f) {
+  const x = f.fix;
+  if (x.type === 'task') { const t = REVM.tasks.get(x.id); if (t) editTask(t); return; }
+  const c = all.clients.get(x.id) || findAnyClient(x.id); if (!c) return;
+  if (x.type === 'client') { openClientForm(c); return; }
+  openAction(c); if (x.cat) { $('aCategory').value = x.cat; updateActionGuide(); }
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('#revLoad')) { loadTeamReview(); return; }
+  const w = e.target.closest('[data-revmw]'); if (w) { REVM.who = w.dataset.revmw; REVM.kind = ''; renderSmartReview(); return; }
+  const k = e.target.closest('[data-revmk]'); if (k) { REVM.kind = k.dataset.revmk; renderSmartReview(); return; }
+  const g = e.target.closest('[data-revm]'); if (g) { const it = REVM.list[+g.dataset.revm]; if (it) reviewGoMgr(it); }
+});
 function reviewGo(f) {
   const x = f.fix;
   if (x.type === 'task') { const t = state.tasks.get(x.id); if (t) editTask({ ...t, _docId: t._docId || x.id }); return; }
