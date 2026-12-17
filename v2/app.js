@@ -1870,6 +1870,7 @@ function briefClient(b, clients) {
   return (m && meetClientOf(m, clients)) || clients.find(c => nmExact(c.name, b.client) || nmExact(c.contractTradeName, b.client)) || null;
 }
 function briefOwner(b, clients) {
+  if (b.ownerId) { const o = state.employees.find(x => x.id === b.ownerId); if (o) return o; }
   const e = staffEmp(b.staff); if (e) return e;
   const c = briefClient(b, clients); if (!c) return null;
   return state.employees.find(x => (c.addedById && x.id === c.addedById) || (!c.addedById && normName(x.name) === normName(c.addedBy))) || null;
