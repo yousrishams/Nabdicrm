@@ -784,6 +784,17 @@ async function repExport() { const r = ERP.S.rep, res = repBody(r.id, r.from, r.
 async function listExport(kind) { try { await N.loadJS(N.XLSX_URL); const L = openDocs(kind), aoa = [['الرقم', 'الطرف', 'الشركة', 'التاريخ', 'الاستحقاق', 'الإجمالي', 'المدفوع', 'المتبقي', 'العملة', 'الحالة'], ...L.map(d => { const i = payInfo(d.x); return [d.x.no, d.x.party, coName(d.company_id), d.x.date, d.x.due, i.tot, i.paid, i.bal, d.x.cur, i.st]; })]; const ws = XLSX.utils.aoa_to_sheet(aoa); const wb = XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; XLSX.utils.book_append_sheet(wb, ws, 'الفواتير'); XLSX.writeFile(wb, (kind === 'sale' ? 'فواتير-المبيعات' : 'فواتير-المشتريات') + '.xlsx'); } catch (e) { N.alertMsg(e.message || 'تعذّر التصدير'); } }
 // ---------- التهيئة والأحداث ----------
 const wrap = fn => () => fn() + modalHtml() + pvHtml();
+// نسخ قيود شركة نبضي إلى تبويب «قيود البوابة» في شيت «قيود نبضي المتكامل»، والنقل الليلي يُدخل الجديد منها في وافق كمسودات (عمولات الحجوزات مستثناة لأنها تُنقل من الشيت مباشرة)
+const GW = { t: 0, busy: 0, sig: '' };
+export function gwPayload() { return entries('nabdi').filter(e => e.src !== 'نبضي').map(e => ({ id: String(e.id), date: e.date, src: e.src || '', ref: e.ref || '', desc: e.desc || '', lines: e.lines.map(l => ({ a: String(l.a), d: Math.round((+l.d || 0) * 100) / 100, c: Math.round((+l.c || 0) * 100) / 100 })).filter(l => l.d || l.c) })).filter(e => e.lines.length && /^\d{4}-\d{2}-\d{2}$/.test(e.date || '')); }
+const gwHash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return s.length + ':' + h; };
+function gwReady() { if (!N.DC.list || N.DC.err || !N.allowedCos().includes('nabdi')) return false; if (N.canPayRead() && !N.HR.payAll) { N.loadPayAll(); return false; } return true; }
+function gwSchedule() { if (GW.busy) return; clearTimeout(GW.t); GW.t = setTimeout(gwPush, 5000); }
+async function gwPush() {
+  if (GW.busy || !gwReady()) return; let es; try { es = gwPayload(); } catch (e) { return; } if (!es.length) return;
+  const sig = gwHash(JSON.stringify(es)); let last = GW.sig; try { last = last || localStorage.getItem('gwSig') || ''; } catch (e) {} if (sig === last) return;
+  GW.busy = 1; try { await N.aiCall('gwJournals', { entries: es }); GW.sig = sig; try { localStorage.setItem('gwSig', sig); } catch (e) {} } catch (e) { console.warn('نسخ قيود البوابة:', e.message); } finally { GW.busy = 0; }
+}
 export function init(NG) {
   N = NG; ({ esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar } = N);
   const P = N.PAGES, i = P.findIndex(p => p[0] === 'finance');
@@ -798,7 +809,7 @@ export function init(NG) {
   { const oc = N.V.companies; if (oc) N.V.companies = () => oc() + modalHtml(); }
   N.V.finance = wrap(finDash); N.V.f_sales = wrap(() => docPage('sale')); N.V.f_buy = wrap(() => docPage('buy')); N.V.f_parties = wrap(partiesPage); N.V.f_adv = wrap(advPage); N.V.f_exp = wrap(expPage); N.V.f_bank = wrap(bankPage); N.V.f_assets = wrap(assetsPage); N.V.f_nabdi = wrap(nabdiPage); N.V.f_gl = wrap(glPage); N.V.f_cc = wrap(() => ccPage('cc')); N.V.f_mkt = wrap(() => ccPage('mkt')); N.V.f_recon = wrap(reconPage); N.V.f_inbox = wrap(inboxPage); N.V.f_rep = wrap(repPage); N.V.f_bud = wrap(budgetPage); N.V.f_imp = () => '<div class="card" style="padding:0;overflow:hidden"><iframe src="import-calc.html?v=20261209b" title="حاسبة قرار الاستيراد" style="width:100%;height:calc(100vh - 120px);min-height:640px;border:0;display:block"></iframe></div>';
   const loadCustom = () => { migAll(); ERP.custom = (N.DC.list || []).filter(d => d.erp === 'acct' && !d.void && d.x).map(d => ({ ...d.x, id: d.id })); rebuild(); };
-  const origRender = N.render; N.onBeforeRender = () => { if (ERP.S.pe) bSync(); loadCustom(); };
+  const origRender = N.render; N.onBeforeRender = () => { if (ERP.S.pe) bSync(); loadCustom(); gwSchedule(); };
   window.addEventListener('unhandledrejection', e => { if (e.reason && e.reason.erpErr) { e.preventDefault(); N.alertMsg(e.reason.message); } });
   document.addEventListener('click', async ev => {
     const el = ev.target.closest('[data-e]'); if (!el) return; const [a, ...rest] = el.dataset.e.split(':'), arg = rest.join(':'), S2 = ERP.S;
@@ -888,4 +899,4 @@ export function init(NG) {
     if (t.id === 'frFrom' || t.id === 'frTo') { const f = $('frFrom').value, t2 = $('frTo').value; if (okDate(f) && okDate(t2) && f <= t2) { ERP.S.fr = { from: f, to: t2, m: N.FIN.month }; N.render(); } else N.alertMsg('تحقق من التاريخين'); return; }
     if (t.dataset && t.dataset.dk) { const [id, f] = t.dataset.dk.split(':'), d = N.DC.list.find(z => z.id === id); if (d) { const x = { ...d.x }; x[f] = ['net', 'vatRate'].includes(f) ? +t.value || 0 : t.value; if (f === 'k') x.acc = sugAcc(x.k, x.party, x.desc || ''); if (f === 'party' && !d.x.accTouched) x.acc = sugAcc(x.k, x.party, (x.desc || '') + ' ' + x.party); if (f === 'acc') x.accTouched = true; if (f === 'co') d.company_id = x.co; await updRec(d, { x, company_id: x.co }); N.render(); } return; } if (t.id === 'f_par' && M() && M().t === 'acct') { const c = $('f_code'); if (c) c.value = nextCode(t.value); const f = $('f_inf'); if (f) f.innerHTML = accInfo(t.value); } if (t.id === 'f_vat') calcTot(); if (t.id === 'f_co' && M() && (M().t === 'sale' || M().t === 'buy')) { const n = $('f_no'); if (n) n.value = nextNo(M().t, t.value, M().t === 'sale' ? 'INV' : 'BILL'); } if (t.id === 'rFrom') { ERP.S.rep.from = t.value; if (ERP.S.rep.to < t.value) ERP.S.rep.to = t.value; N.render(); } if (t.id === 'rTo') { ERP.S.rep.to = t.value; if (ERP.S.rep.from > t.value) ERP.S.rep.from = t.value; N.render(); } if (t.id === 'eLed') { ERP.S.led = t.value; N.render(); } if (t.id === 'eBudFile' && t.files[0]) { bImport(t.files[0]); t.value = ''; } });
 }
-export const api = { items, entries, budgetPerf, get modalHtml() { return modalHtml; } };
+export const api = { items, entries, budgetPerf, gwPayload, get modalHtml() { return modalHtml; } };
