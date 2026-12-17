@@ -2044,7 +2044,9 @@ async function loadTeamReview() {
     const [ts, cs] = await Promise.all([getDocs(query(col('tasks'), where('date', '>=', from))), all.loaded ? Promise.resolve(null) : getDocs(col('clients'))]);
     REVM.tasks.clear(); ts.forEach(d => { const t = d.data(); REVM.tasks.set(d.id, { ...t, _docId: d.id }); });
     if (cs) { cs.forEach(d => putDoc(all.clients, d)); all.loaded = true; }
-    REVM.list = reviewFindings([...all.clients.values()], [...REVM.tasks.values()]); REVM.loaded = true;
+    REVM.list = reviewFindings([...all.clients.values()], [...REVM.tasks.values()]);
+    if (accessOf(state.me) === 'supervisor') { const mine = new Set(supTeamOf(state.me).map(e => normName(e.name))); REVM.list = REVM.list.filter(f => mine.has(normName(f.who))); }
+    REVM.loaded = true;
   } catch (e) { REVM.err = e.message || String(e); }
   REVM.loading = false; renderSmartReview();
 }
