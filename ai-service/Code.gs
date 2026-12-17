@@ -26,14 +26,14 @@ const json = o => ContentService.createTextOutput(JSON.stringify(o)).setMimeType
 function doPost(e) {
   try {
     const body = JSON.parse(e.postData.contents || '{}');
-    const user = verifyUser_(body.idToken);
+    const user = verifyUser_(body.idToken); user.idToken = body.idToken;
     if (body.action === 'review') return json({ ok: true, result: reviewDoc_(body, user) });
     if (body.action === 'remind') return json({ ok: true, result: sendReminder_(body) });
     if (body.action === 'finance') return json({ ok: true, result: financeFor_(body) });
     if (body.action === 'financeAll') return json({ ok: true, result: financeAll_() });
     if (body.action === 'financeMonthly') return json({ ok: true, result: financeMonthly_() });
     if (body.action === 'contractsAll') return json({ ok: true, result: contractsData_() });
-    if (body.action === 'meetingsAll') return json({ ok: true, result: meetingsData_() });
+    if (body.action === 'meetingsAll') return json({ ok: true, result: meetingsFor_(user, body) });
     if (body.action === 'analyze') return json({ ok: true, result: analyzeDoc_(body, user) });
     if (body.action === 'voiceMeetingParse') return json({ ok: true, result: voiceMeetingParse_(body) });
     if (body.action === 'voiceMeetingCreate') return json({ ok: true, result: voiceMeetingCreate_(body, user) });
@@ -325,6 +325,57 @@ function financeMonthly_() {
     const r = m[k] || (m[k] = { month: k, count: 0, sales: 0, commission: 0, commNet: 0, unpaid: 0 });
     r.count++; r.sales += x.total; r.commission += x.comm; r.commNet += x.comm / 1.15; if (!x.paid) r.unpaid += x.due; });
   return { months: Object.keys(m).sort().map(k => { const r = m[k]; ['sales', 'commission', 'commNet', 'unpaid'].forEach(f => r[f] = Math.round(r[f] * 100) / 100); return r; }) };
+}
+
+// ===== قفل بريفات الاجتماعات: كل موظفة تتسلّم بريفاتها فقط، والمشرف بريفات فريقه، والمدير الكل =====
+// تُقرأ بيانات الموظفين بصلاحية حساب المستخدم نفسه (قواعد قاعدة البيانات)، ولا يُرسل للمتصفح إلا المسموح له
+const MGR_EMAIL_ = 'yousri.shams@gmail.com', STAFF_DOMAIN_ = 'staff.nabdicrm.app';
+const nn_ = v => String(v || '').normalize('NFKC').replace(/[\u064B-\u0670\u065F\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim().toLowerCase();
+function fsGet_(path, idToken) {
+  const base = `https://firestore.googleapis.com/v1/projects/${CFG.projectId}/databases/(default)/documents/artifacts/${CFG.appId}/public/data/`;
+  const r = UrlFetchApp.fetch(base + path, { headers: { Authorization: 'Bearer ' + idToken }, muteHttpExceptions: true });
+  if (r.getResponseCode() === 404) return null;
+  if (r.getResponseCode() !== 200) throw new Error('تعذّرت قراءة بيانات الموظفين');
+  return JSON.parse(r.getContentText());
+}
+const fsObj_ = d => { const o = {}; const f = (d && d.fields) || {}; for (const k in f) o[k] = fsValue_(f[k]); return o; };
+function meetEmployees_(idToken) {
+  let out = [], token = '';
+  do {
+    const j = fsGet_('employees?pageSize=300' + (token ? '&pageToken=' + encodeURIComponent(token) : ''), idToken) || {};
+    (j.documents || []).forEach(d => { const o = fsObj_(d); o.id = o.id || d.name.split('/').pop(); if (!o.deletedAt && o.name) out.push(o); });
+    token = j.nextPageToken || '';
+  } while (token);
+  return out;
+}
+const lvl_ = e => e && e.accessLevel === 'manager' ? 'manager' : (e && (e.accessLevel === 'supervisor' || e.isSupervisor === true)) ? 'supervisor' : 'employee';
+const staffEmail_ = e => String(e.id || '').toLowerCase().replace(/[^a-z0-9_.-]/g, '_') + '@' + STAFF_DOMAIN_;
+function briefOwnerId_(staff, emps, map) {
+  const s = nn_(staff); if (!s || s === '—' || s === '-') return '';
+  if (map[s]) return emps.some(e => e.id === map[s]) ? map[s] : '';
+  const ex = emps.filter(e => nn_(e.name) === s); if (ex.length === 1) return ex[0].id;
+  const f = s.split(' ')[0], fm = emps.filter(e => nn_(e.name).split(' ')[0] === f); return fm.length === 1 ? fm[0].id : '';
+}
+function meetingsFor_(user, body) {
+  const data = meetingsData_(), email = String(user.email || '').toLowerCase();
+  const emps = meetEmployees_(user.idToken);
+  const ms = fsGet_('settings/meetStaff', user.idToken), map = (ms && fsObj_(ms).map) || {};
+  const tag = b => Object.assign({}, b, { ownerId: briefOwnerId_(b.staff, emps, map) });
+  let me = null;
+  if (email === MGR_EMAIL_) {
+    // معاينة المدير بعين موظف معيّن (للتجربة فقط)
+    if (!body.asEmp) return { meetings: data.meetings, briefs: data.briefs.map(tag), at: data.at, scope: 'all' };
+    me = emps.find(e => e.id === body.asEmp); if (!me) throw new Error('الموظف غير موجود');
+  } else me = emps.find(e => staffEmail_(e) === email);
+  if (!me) return { meetings: data.meetings, briefs: [], at: data.at, scope: 'none' };
+  const lvl = lvl_(me); if (lvl === 'manager') return { meetings: data.meetings, briefs: data.briefs.map(tag), at: data.at, scope: 'all' };
+  const ids = new Set([me.id]);
+  if (lvl === 'supervisor') {
+    let extra = ''; try { const sc = fsGet_('supScope/' + encodeURIComponent(me.id), user.idToken); extra = (sc && fsObj_(sc).dept) || ''; } catch (e) {}
+    const depts = [me.department, extra].filter(Boolean);
+    emps.forEach(e => { if (e.id !== me.id && lvl_(e) === 'employee' && depts.indexOf(e.department) >= 0) ids.add(e.id); });
+  }
+  return { meetings: data.meetings, briefs: data.briefs.map(tag).filter(b => b.ownerId && ids.has(b.ownerId)), at: data.at, scope: lvl === 'supervisor' ? 'team' : 'own', me: me.id };
 }
 
 // ================= (4) برنامج اجتماعات نبضي (قراءة فقط) =================
