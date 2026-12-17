@@ -1646,16 +1646,17 @@ function finOf(c) {
 // ===== ربط برنامج الاجتماعات (قراءة فقط) =====
 const MT = { meetings: [], briefs: [], loaded: false, loading: null };
 function loadMeetings(force) {
-  if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous || !feat('meetings')) return Promise.resolve();
+  if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous || !(feat('meetings') || briefsOn())) return Promise.resolve();
   if (MT.loading && !force) return MT.loading;
   MT.loading = (async () => {
     try {
+      if (!MTMAP.loaded) await loadMeetStaffMap();
       const idToken = await auth.currentUser.getIdToken();
       const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'meetingsAll', idToken }) }).then(r => r.json()), 30000, 'تأخر التحميل');
       if (!res.ok) throw new Error(res.error);
       MT.meetings = res.result.meetings || []; MT.briefs = res.result.briefs || []; MT.loaded = true; MT.err = null;
-      refreshActionCenters();
-    } catch (e) { MT.err = e.message; }
+      refreshActionCenters(); updateBell();
+    } catch (e) { MT.err = e.message; try { renderBriefs(); } catch (e2) {} }
     setTimeout(() => { MT.loading = null; }, 5 * 60 * 1000);
   })();
   return MT.loading;
@@ -1844,6 +1845,106 @@ function meetClientBox(c) {
   };
   draw(); if (!MT.loaded) loadMeetings().then(draw);
 }
+// ===== بريفات الاجتماعات: تصل للموظفة صاحبة الاجتماع ومشرفتها =====
+// المصدر: سجل بريفات اجتماعات نبضي (عبر خدمة نبضي الذكية). صاحبة البريف = الموظفة المكتوب اسمها في الاجتماع،
+// وإن تعذّر التعرف عليها فصاحب العميل في الـCRM. الموظفة ترى بريفاتها فقط، والمشرف يرى بريفات فريقه، والمدير يرى الكل.
+const BRF_DAYS = 30;
+const MTMAP = { map: {}, loaded: false };
+function briefsOn() { return !!state.me; }
+async function loadMeetStaffMap() {
+  try { const s = await getDoc(doc(col('settings'), 'meetStaff')); MTMAP.map = s.exists() ? (s.data().map || {}) : {}; } catch (e) {}
+  MTMAP.loaded = true;
+}
+const briefKey = b => 'brf:' + (b.ff || (b.date + '|' + normName(b.title || b.client)));
+// تحديد الموظفة من الاسم المكتوب في سجل الاجتماعات: ربط يدوي من المدير أولًا، ثم الاسم الكامل، ثم الاسم الأول إن كان لموظفة واحدة فقط
+function staffEmp(name) {
+  const s = normName(name); if (!s || s === '—' || s === '-') return null;
+  const emps = state.employees.filter(e => !e.deletedAt);
+  const mapped = MTMAP.map[s]; if (mapped) return emps.find(e => e.id === mapped) || null;
+  const ex = emps.filter(e => normName(e.name) === s); if (ex.length === 1) return ex[0];
+  const f = s.split(' ')[0], fm = emps.filter(e => normName(e.name).split(' ')[0] === f); if (fm.length === 1) return fm[0];
+  return null;
+}
+function briefClient(b, clients) {
+  const m = MT.meetings.find(x => briefOfMeeting(b, x));
+  return (m && meetClientOf(m, clients)) || clients.find(c => nmExact(c.name, b.client) || nmExact(c.contractTradeName, b.client)) || null;
+}
+function briefOwner(b, clients) {
+  const e = staffEmp(b.staff); if (e) return e;
+  const c = briefClient(b, clients); if (!c) return null;
+  return state.employees.find(x => (c.addedById && x.id === c.addedById) || (!c.addedById && normName(x.name) === normName(c.addedBy))) || null;
+}
+function briefClients() { return accessOf(state.me) === 'employee' ? liveClients() : (all.clients.size ? [...all.clients.values()] : liveClients()); }
+function myBriefs() {
+  if (!state.me || !MT.loaded || !briefsOn()) return [];
+  const since = cairoDate(new Date(Date.now() - BRF_DAYS * 864e5)), lvl = accessOf(state.me), clients = briefClients();
+  const team = lvl === 'supervisor' ? new Set(supTeamOf(state.me).map(e => e.id)) : null;
+  return MT.briefs.filter(b => b.date >= since).map(b => ({ b, o: briefOwner(b, clients) })).filter(x => {
+    if (lvl === 'manager') return true;
+    if (!x.o) return false;
+    return x.o.id === state.me.id || (team && team.has(x.o.id));
+  }).sort((a, b) => (b.b.date + arTimeKey(b.b.timeEg)).localeCompare(a.b.date + arTimeKey(a.b.timeEg)));
+}
+const arTimeKey = t => { const m = arTimeMin(t); return m == null ? '0000' : String(m).padStart(4, '0'); };
+const isEmptyBrief = b => /فاضي|لم يُسجَّل|بدون تسجيل/.test(b.rec || '') || /^التسجيل فاضي/.test(b.brief || '');
+const briefHtml = t => esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
+function briefsCardHtml(list, showOwner) {
+  const read = getRead(), fresh = list.filter(x => !read.has(briefKey(x.b))).length;
+  const lvl = accessOf(state.me);
+  const head = lvl === 'employee' ? 'بريفات اجتماعاتي' : lvl === 'supervisor' ? 'بريفات اجتماعات الفريق' : 'بريفات الاجتماعات';
+  const row = (x, i) => { const b = x.b, empty = isEmptyBrief(b), nw = !read.has(briefKey(b));
+    return `<div class="acrow" data-brf="${i}"><div><b>${esc(b.client || b.title)}</b>${nw ? ' <span class="tag" style="background:#dcfce7;color:#166534">جديد</span>' : ''}${empty ? ' <span class="tag" style="background:#fef3c7;color:#92400e">بدون تسجيل</span>' : ''}${showOwner ? ` <span class="muted small">· ${esc(x.o ? x.o.name : (b.staff || '—'))}</span>` : ''}
+      <div class="small muted">${esc(fmtDate(b.date))}${b.timeEg ? ' · ' + esc(b.timeEg) + ' (مصر)' : ''}${b.next ? ' · <b>الخطوة التالية:</b> ' + esc(b.next) : ''}</div></div><button class="btn line sm" data-brf="${i}"><i class="fa-solid fa-file-lines"></i> عرض البريف</button></div>`; };
+  return `<div class="ac-head"><h3><i class="fa-solid fa-file-lines"></i> ${head} ${fresh ? `<span class="pill">${fresh} جديد</span>` : ''}</h3><span class="small muted">آخر ${BRF_DAYS} يومًا · من تسجيلات الاجتماعات</span></div>
+    <div class="aclist" style="max-height:340px;overflow:auto">${list.length ? list.slice(0, 60).map(row).join('') : '<div class="empty small">لا توجد بريفات اجتماعات في هذه الفترة</div>'}</div>`;
+}
+const BRF = { list: [] };
+function renderBriefs() {
+  const targets = [['briefsCard', false], ['briefsCardMgr', true]];
+  const lvl = state.me ? accessOf(state.me) : '';
+  for (const [id, mgrBox] of targets) {
+    const el = $(id); if (!el) continue;
+    const show = briefsOn() && (!mgrBox || lvl !== 'employee') && (mgrBox || lvl !== 'manager');
+    if (!show) { el.classList.add('hidden'); el.innerHTML = ''; continue; }
+    el.classList.remove('hidden');
+    if (!MT.loaded) { el.innerHTML = MT.err ? `<div class="small muted">تعذّر تحميل بريفات الاجتماعات: ${esc(MT.err)}</div>` : '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تحميل بريفات الاجتماعات…</div>'; continue; }
+    BRF.list = myBriefs();
+    el.innerHTML = briefsCardHtml(BRF.list, lvl !== 'employee') + (mgrBox && lvl === 'manager' ? staffMapHtml() : '');
+  }
+}
+function openBrief(x) {
+  const b = x.b, c = briefClient(b, briefClients());
+  $('brfTitle').textContent = b.client || b.title || '';
+  $('brfBody').innerHTML = `<div class="small muted" style="margin-bottom:8px">${esc(fmtDate(b.date))}${b.timeEg ? ' · ' + esc(b.timeEg) + ' (مصر)' : ''} · الموظفة: <b>${esc(x.o ? x.o.name : (b.staff || '—'))}</b>${b.title ? ' · ' + esc(b.title) : ''}</div>
+    ${isEmptyBrief(b) ? '<div class="small" style="margin-bottom:8px;color:#92400e;background:#fef3c7;border-radius:8px;padding:6px 10px;font-weight:700">لم يُسجَّل محتوى لهذا الاجتماع؛ يُرجى التأكد من انعقاده مع العميل.</div>' : ''}
+    <div style="white-space:pre-wrap;line-height:1.9;background:#faf9fd;border:1px solid #eee;border-radius:10px;padding:10px">${b.brief ? briefHtml(b.brief) : '—'}</div>
+    ${b.next ? `<div style="margin-top:10px"><b>الخطوة التالية:</b> ${esc(b.next)}</div>` : ''}
+    <p style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${c ? `<button class="btn primary sm" data-aopen="${esc(c._docId)}"><i class="fa-solid fa-user"></i> فتح بطاقة العميل</button>` : ''}${/^https:\/\/app\.fireflies\.ai\//.test(b.ff || '') ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(b.ff)}"><i class="fa-solid fa-headphones"></i> التسجيل الكامل</a>` : ''}</p>`;
+  $('brfModal').classList.remove('hidden');
+  markRead(briefKey(b)); renderBriefs();
+}
+// ربط الأسماء المكتوبة في سجل الاجتماعات بحسابات الموظفين (للمدير فقط، يظهر عند وجود اسم لم يُتعرَّف عليه)
+function staffMapHtml() {
+  const since = cairoDate(new Date(Date.now() - 60 * 864e5));
+  const names = [...new Set(MT.briefs.concat(MT.meetings).filter(b => b.date >= since).map(b => String(b.staff || '').trim()).filter(n => n && n !== '—' && n !== '-'))];
+  const rows = names.map(n => ({ n, k: normName(n), e: staffEmp(n) })).filter(x => !x.e || MTMAP.map[x.k]);
+  if (!rows.length) return '';
+  const emps = state.employees.filter(e => !e.deletedAt);
+  return `<div class="fdbox" style="margin-top:10px"><div class="fsec" style="margin-top:0"><i class="fa-solid fa-link"></i> ربط أسماء الموظفات في برنامج الاجتماعات</div>
+    <div class="small muted" style="margin-bottom:6px">هذه الأسماء مكتوبة في الاجتماعات ولم يتعرف النظام على صاحبتها تلقائيًا (أو رُبطت يدويًا). اختر الموظفة لكل اسم حتى يصلها بريف اجتماعها ويصل لمشرفها.</div>
+    ${rows.map(x => `<div class="frow" style="align-items:center;gap:8px;margin:4px 0"><b style="min-width:110px">${esc(x.n)}</b><select data-mtmap="${esc(x.k)}"><option value="">— اختر —</option>${emps.map(e => `<option value="${esc(e.id)}" ${MTMAP.map[x.k] === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></div>`).join('')}</div>`;
+}
+document.addEventListener('change', async e => {
+  const s = e.target.closest('[data-mtmap]'); if (!s) return;
+  if (!isMgr()) { toast('هذا الإعداد للمدير فقط', 'err'); return; }
+  const map = { ...MTMAP.map }; if (s.value) map[s.dataset.mtmap] = s.value; else delete map[s.dataset.mtmap];
+  try { await withTimeout(setDoc(doc(col('settings'), 'meetStaff'), { map, updatedAt: Date.now(), updatedBy: actor() }), 10000, 'تأخر الحفظ'); MTMAP.map = map; toast('✓ تم الحفظ', 'ok'); refreshActionCenters(); updateBell(); }
+  catch (err) { toast(err.message, 'err'); }
+});
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-brf]'); if (!t) return;
+  const x = BRF.list[+t.dataset.brf]; if (x) openBrief(x);
+});
 // العملاء الذين وقّعوا قبل هذا التاريخ سبق التعامل معهم ورفعهم، فلا يظهرون في «وقّع ولم يُحَل»
 const HANDOFF_SINCE = '2026-12-05';
 // ---------- جاهزية بيانات العقد + اختناقات القمع ----------
@@ -1962,7 +2063,7 @@ async function loadAllClientsQuiet() {
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) {}
   AC.loadingAll = false; renderMgrActionCenter();
 }
-function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); try { renderSmartReview(); } catch (e) {} if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
+function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); try { renderSmartReview(); } catch (e) {} try { renderBriefs(); } catch (e) {} if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
 
 // ---------- المراجع الذكي: ما كان يجب تسجيله وما ينقص من إجراءات الموظف وعملائه ----------
 // القواعد مأخوذة من ملف «مراجعة الجودة والمتابعة» المعتمد (قواعد 1 و2 و5 و7 و8 و10 و12 و13 و14) إضافة إلى فحص البيانات وجاهزية العقد
@@ -2103,7 +2204,7 @@ document.addEventListener('click', e => {
   const rd = e.target.closest('[data-aready]'); if (rd) { e.stopPropagation(); const c = findAnyClient(rd.dataset.aready); if (c) { if (canEditClient(c)) openClientForm(c); else (state.clients.has(rd.dataset.aready) ? openClient(c) : openAnyClient(c)); } return; }
   const ho = e.target.closest('[data-ahandoff]'); if (ho) { e.stopPropagation(); const c = findAnyClient(ho.dataset.ahandoff); if (c) openHandoff(c); return; }
   const fm = e.target.closest('[data-afin]'); if (fm) { e.stopPropagation(); const c = findAnyClient(fm.dataset.afin); if (c) openFinanceDetails(c); return; }
-  const op = e.target.closest('[data-aopen]'); if (op && op.closest('#finModal')) $('finModal').classList.add('hidden');
+  const op = e.target.closest('[data-aopen]'); if (op && op.closest('#finModal')) $('finModal').classList.add('hidden'); if (op && op.closest('#brfModal')) $('brfModal').classList.add('hidden');
   if (op) { const c = findAnyClient(op.dataset.aopen); if (c) (state.clients.has(op.dataset.aopen) ? openClient(c) : openAnyClient(c)); }
 }, true);
 
@@ -3282,6 +3383,7 @@ function bellItems() {
   const out = [];
   if (state.me?.id !== 'manager') for (const t of myInternalTasks()) if (itState(t) !== 'مكتملة') out.push({ key: 'it:' + t._docId, title: `مهمة مسندة: ${t.title || ''}`, sub: `من ${t.assignedBy || 'الإدارة'} · التسليم ${fmtDate(t.date)}`, at: t.createdAt || 0, go: () => { setTab('today'); openItDetail(t._docId); } });
   if (isMgr() || isSup()) for (const t of IT.map.values()) if (isInternal(t)) { const l = (t.activityLog || []).slice(-1)[0]; if (l && !['تعديل الإسناد', 'إعادة إسناد المهمة'].includes(l.type) && Date.now() - Date.parse(l.at) < 7 * 864e5) out.push({ key: 'itl:' + t._docId + ':' + l.at, title: `${l.type}: ${t.title || ''}`, sub: `${l.by || ''} — ${l.comment || ''}`, at: Date.parse(l.at), go: () => { setTab('itasks'); openItDetail(t._docId); } }); }
+  try { if (MT.loaded && accessOf(state.me) !== 'manager') { const since = cairoDate(new Date(Date.now() - 3 * 864e5)); for (const x of myBriefs()) if (x.b.date >= since) out.push({ key: briefKey(x.b), title: `بريف اجتماع: ${x.b.client || x.b.title || ''}`, sub: `${fmtDate(x.b.date)}${x.o && x.o.id !== state.me.id ? ' · ' + x.o.name : ''}${x.b.next ? ' — ' + x.b.next : ''}`, at: Date.parse(x.b.date + 'T12:00:00+02:00') + (arTimeMin(x.b.timeEg) || 0) * 6e4, go: () => openBrief(x) }); } } catch (e) {}
   if (canSeeBulletins()) for (const b of BL.list.slice(0, 10)) out.push({ key: 'bul:' + b._docId, title: `تعميم: ${b.title}`, sub: b.assignedBy || '', at: b.createdAt || 0, go: () => setTab('support') });
   if (S.projects.size) {
     const recent = t => Date.now() - (Date.parse(t) || 0) < 3 * 864e5, mineName = normName(actor());
