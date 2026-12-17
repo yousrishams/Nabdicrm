@@ -2007,7 +2007,7 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
   clients.filter(c => !c.deletedAt).forEach(c => {
     const id = c._docId || c.id, a = byC.get(c.id) || byC.get(normName(c.name)) || [];
     const seen = new Set(a.map(t => normStage(t.category))); (Array.isArray(c.stageHistory) ? c.stageHistory : []).forEach(x => seen.add(normStage(typeof x === 'string' ? x : x?.stage))); seen.add(normStage(c.stage));
-    Object.keys(REV_PRIOR).forEach(st => { if (a.some(t => t.date >= from && normStage(t.category) === st) && !seen.has(REV_PRIOR[st])) add('skip', { who: c.addedBy, name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] } }); });
+    Object.keys(REV_PRIOR).forEach(st => { if (seen.has(st) && !seen.has(REV_PRIOR[st])) add('skip', { who: c.addedBy, name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] } }); });
     if ((c.contractNo || c.supportPackage) && jSI(c) < SI('توقيع العقد')) add('stage', { who: c.addedBy, name: c.name, miss: [`مرحلة العميل «${jStage(c)}» بينما للعميل عقد أو ملف دعم فني`], guide: 'حدّث مرحلة العميل بتسجيل إجراء «توقيع العقد».', fix: { type: 'new', id, cat: 'توقيع العقد' } });
     if (needsReadiness(c) && contractMissing(c).length) add('ready', { who: c.addedBy, name: c.name, miss: contractMissing(c), guide: 'استكمل بيانات العقد من بطاقة العميل.', fix: { type: 'client', id } });
     const di = dataIssues(c); if (di.length) add('bad', { who: c.addedBy, name: c.name, miss: di, guide: 'صحّح البيان المكتوب.', fix: { type: 'client', id } });
