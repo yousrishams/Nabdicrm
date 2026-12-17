@@ -1090,7 +1090,7 @@ const NG = { aiRead: aiReadFile,
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, aiCall, transcribe: async (blob, hints) => { const { blobToBase64 } = await import('./stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; }, voiceOk: () => lv('meetings') >= 2 && !$('app').classList.contains('hidden'), meName: () => ME.name, onMeetingCreated: () => { delete X.meetingsAll; render(); }, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
-ERPM = await import('./erp.js?v=20261217w'); ERPM.init(NG);
+ERPM = await import('./erp.js?v=20261217x'); ERPM.init(NG);
 try { const VOICEM = await import('./voice.js?v=20261216d'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }

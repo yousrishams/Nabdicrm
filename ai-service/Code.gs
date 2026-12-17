@@ -41,6 +41,7 @@ function doPost(e) {
     if (body.action === 'trainTurn') return json({ ok: true, result: trainTurn_(body) });
     if (body.action === 'trainEval') return json({ ok: true, result: trainEval_(body) });
     if (body.action === 'voiceCrmParse') return json({ ok: true, result: voiceCrmParse_(body) });
+    if (body.action === 'gwJournals') return json({ ok: true, result: gwJournals_(body) });
     return json({ ok: false, error: 'طلب غير معروف' });
   } catch (err) {
     return json({ ok: false, error: String(err.message || err) });
@@ -538,6 +539,55 @@ function wafeqSyncNow() {
 /** تشغيل مرة واحدة: مزامنة تلقائية كل 15 دقيقة */
 function wafeqAutoOn() { ownerOnly_(); wafeqAutoOff(); ScriptApp.newTrigger('wafeqSyncNow').timeBased().everyMinutes(15).create(); }
 function wafeqAutoOff() { ownerOnly_(); ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'wafeqSyncNow').forEach(t => ScriptApp.deleteTrigger(t)); }
+
+// ================= (5ب) قيود البوابة الإدارية ← تبويب «قيود البوابة» =================
+// البوابة الإدارية ترسل قيود شركة نبضي (عدا عمولات الحجوزات) إلى هذا التبويب، والنقل الليلي يُدخل ما حالته «جديد» في وافِق كمسودات.
+// الحالات: جديد (يُنقل) | أُرسل (أُدخل في وافِق) | سابق — لا يُنقل (عولج قبل تشغيل الربط) | تغيّر بعد الإرسال — راجع | تغيّر بعد الإرسال — أُبلغ
+const GW_TAB = 'قيود البوابة';
+const GW_HEAD = ['رقم القيد', 'التاريخ', 'نوع القيد', 'كود الحساب', 'البيان', 'مدين', 'دائن', 'الحالة', 'البصمة', 'آخر تحديث'];
+function gwCanRead_(idToken) {
+  const r = UrlFetchApp.fetch(`https://firestore.googleapis.com/v1/projects/${CFG.projectId}/databases/(default)/documents/artifacts/${CFG.appId}/public/data/adm_docs?pageSize=1&mask.fieldPaths=id`, {
+    headers: { Authorization: 'Bearer ' + idToken }, muteHttpExceptions: true });
+  return r.getResponseCode() === 200;
+}
+function gwJournals_(b) {
+  if (!gwCanRead_(b.idToken)) throw new Error('هذه العملية متاحة لمن يملك صلاحية المالية في البوابة فقط');
+  const list = Array.isArray(b.entries) ? b.entries : []; if (list.length > 5000) throw new Error('عدد القيود أكبر من المسموح');
+  const r2 = n => Math.round((Number(n) || 0) * 100) / 100, txt = (s, n) => String(s == null ? '' : s).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
+  const inc = [], seen = {};
+  list.forEach(e => {
+    if (!e) return; const id = 'GW-' + txt(e.id, 80), date = txt(e.date, 10);
+    if (id === 'GW-' || seen[id] || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return; seen[id] = 1;
+    const lines = (Array.isArray(e.lines) ? e.lines : []).slice(0, 60).map(l => ({ a: txt(l && l.a, 20), d: r2(l && l.d), c: r2(l && l.c) })).filter(l => l.a && (l.d || l.c));
+    if (!lines.length) return;
+    const desc = txt(e.desc, 180) + (txt(e.ref, 40) ? ' — ' + txt(e.ref, 40) : '');
+    inc.push({ id, date, src: txt(e.src, 60), desc, lines, h: wqHash_({ date, lines }) });
+  });
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const ss = SpreadsheetApp.openById(QUYOOD_ID); let sh = ss.getSheetByName(GW_TAB);
+    if (!sh) {
+      if (!b.backfill) throw new Error('لم يُجهَّز تبويب «' + GW_TAB + '» بعد');
+      sh = ss.insertSheet(GW_TAB); sh.setRightToLeft(true); sh.getRange('A:E').setNumberFormat('@'); sh.getRange(1, 1, 1, GW_HEAD.length).setValues([GW_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1);
+    }
+    const v = sh.getDataRange().getValues(), order = [], ex = {};
+    v.slice(1).forEach(r => { const id = String(r[0] || '').trim(); if (!id) return; if (!ex[id]) { ex[id] = { rows: [], status: String(r[7] || ''), hash: String(r[8] || '') }; order.push(id); } ex[id].rows.push(r.slice(0, GW_HEAD.length)); });
+    const now = new Date(), res = { added: 0, updated: 0, flagged: 0, same: 0 }, rowsOf = (e, st) => e.lines.map(l => [e.id, e.date, e.src, l.a, e.desc, l.d || '', l.c || '', st, e.h, now]);
+    inc.forEach(e => {
+      const cur = ex[e.id];
+      if (!cur) { ex[e.id] = { rows: rowsOf(e, b.backfill ? 'سابق — لا يُنقل' : 'جديد') }; order.push(e.id); res.added++; return; }
+      if (cur.hash === e.h) { res.same++; return; }
+      const st = cur.status === 'جديد' || cur.status === 'سابق — لا يُنقل' ? cur.status : 'تغيّر بعد الإرسال — راجع';
+      cur.rows = rowsOf(e, st); if (st === cur.status) res.updated++; else res.flagged++;
+    });
+    if (res.added || res.updated || res.flagged) {
+      const out = []; order.forEach(id => ex[id].rows.forEach(r => out.push(r)));
+      if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, GW_HEAD.length).clearContent();
+      if (out.length) { sh.getRange(2, 1, out.length, 5).setNumberFormat('@'); sh.getRange(2, 1, out.length, GW_HEAD.length).setValues(out); }
+    }
+    return res;
+  } finally { lock.releaseLock(); }
+}
 
 // ================= (6) المساعد الصوتي — الاجتماعات =================
 // الكلام ← خانات اجتماع (Claude) ← تأكيد من المستخدم ← إنشاء الاجتماع في «برنامج اجتماعات نبضي»
