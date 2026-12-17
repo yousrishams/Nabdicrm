@@ -1978,9 +1978,10 @@ const REV_KINDS = {
   overdue: ['متابعة متأخرة', 1], follow: ['موعد متابعة ناقص', 2], note: ['ملاحظة ناقصة', 3], skip: ['مرحلة ناقصة', 4], stage: ['المرحلة لا تطابق الواقع', 5],
   ready: ['بيانات العقد', 6], bad: ['بيانات غير صحيحة', 7], cold: ['عميل برد', 8], contact: ['اسم المسؤول', 9], info: ['بيانات العميل', 10]
 };
+const REV_SINCE = '2026-12-17'; // المراجعة على الإجراءات تبدأ من هذا التاريخ، وما قبله لا يُحتسب
 const REV = { list: [], filter: '' };
 function reviewFindings(clients, tasks, today = cairoDate()) {
-  const out = [], from = cairoDate(new Date(Date.now() - 30 * 864e5));
+  const out = [], from = REV_SINCE;
   const tk = tasks.filter(t => !t.deletedAt && t.category && t.taskType !== 'internal' && t.category !== 'مهمة داخلية');
   const byC = new Map();
   tk.forEach(t => { const k = t.clientId || normName(t.customer); if (!byC.has(k)) byC.set(k, []); byC.get(k).push(t); });
@@ -1998,7 +1999,7 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
       if (REV_NOTE_STAGES.includes(c)) { if (tnote(t)) miss.push('الملاحظة'); if (t === latest && !t.nextFollowUpDate) miss.push('موعد المتابعة'); }
       if (miss.length) add(miss.includes('موعد المتابعة') && miss.length === 1 ? 'follow' : 'note', { who: t.agent, name: t.customer, miss, guide: REV_GUIDE[c] || '', fix: { type: 'task', id: t._docId || t.id }, date: t.date, stage: c });
     });
-    if (latest.nextFollowUpDate && latest.nextFollowUpDate < today) {
+    if (latest.date >= from && latest.nextFollowUpDate && latest.nextFollowUpDate < today) {
       const d = Math.round((Date.parse(today) - Date.parse(latest.nextFollowUpDate)) / 864e5);
       const c = cl(latest); if (c) add('overdue', { who: latest.agent, name: latest.customer, miss: [`موعد المتابعة مرّ منذ ${d} يوم ولم تُسجَّل حركة بعده`], guide: 'اتصل بالعميل وسجّل نتيجة الاتصال.', fix: { type: 'new', id: c._docId || c.id } });
     }
@@ -2006,7 +2007,7 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
   clients.filter(c => !c.deletedAt).forEach(c => {
     const id = c._docId || c.id, a = byC.get(c.id) || byC.get(normName(c.name)) || [];
     const seen = new Set(a.map(t => normStage(t.category))); (Array.isArray(c.stageHistory) ? c.stageHistory : []).forEach(x => seen.add(normStage(typeof x === 'string' ? x : x?.stage))); seen.add(normStage(c.stage));
-    Object.keys(REV_PRIOR).forEach(st => { if (seen.has(st) && !seen.has(REV_PRIOR[st])) add('skip', { who: c.addedBy, name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] } }); });
+    Object.keys(REV_PRIOR).forEach(st => { if (a.some(t => t.date >= from && normStage(t.category) === st) && !seen.has(REV_PRIOR[st])) add('skip', { who: c.addedBy, name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] } }); });
     if ((c.contractNo || c.supportPackage) && jSI(c) < SI('توقيع العقد')) add('stage', { who: c.addedBy, name: c.name, miss: [`مرحلة العميل «${jStage(c)}» بينما للعميل عقد أو ملف دعم فني`], guide: 'حدّث مرحلة العميل بتسجيل إجراء «توقيع العقد».', fix: { type: 'new', id, cat: 'توقيع العقد' } });
     if (needsReadiness(c) && contractMissing(c).length) add('ready', { who: c.addedBy, name: c.name, miss: contractMissing(c), guide: 'استكمل بيانات العقد من بطاقة العميل.', fix: { type: 'client', id } });
     const di = dataIssues(c); if (di.length) add('bad', { who: c.addedBy, name: c.name, miss: di, guide: 'صحّح البيان المكتوب.', fix: { type: 'client', id } });
@@ -2033,12 +2034,12 @@ function renderSmartReview() {
   <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REV.filter ? `<button class="btn line sm" data-revf="">الكل</button> ` : ''}${chips}</div>
   <div class="aclist">${shown.slice(0, 40).map(f => { const i = list.indexOf(f); return `<div class="acrow"><div><b>${esc(f.name || 'بدون اسم')}</b> <span class="tag">${esc(f.label)}</span>${f.date ? ` <span class="small muted">${esc(f.date)}</span>` : ''}<div class="small muted">ينقص: ${f.miss.map(esc).join('، ')}</div>${f.guide ? `<div class="small" style="color:#0369a1">المطلوب: ${esc(f.guide)}</div>` : ''}</div><button class="btn line sm" data-rev="${i}"><i class="fa-solid fa-pen-to-square"></i> استكمال</button></div>`; }).join('')}${shown.length > 40 ? `<div class="small muted">و${shown.length - 40} ملاحظة أخرى — أكملها وستظهر البقية</div>` : ''}</div>`;
 }
-// عرض المدير: مراجعة الفريق كله (تُحمَّل عند الطلب: إجراءات آخر 30 يومًا وكل العملاء)
+// عرض المدير: مراجعة الفريق كله (تُحمَّل عند الطلب: إجراءات الفترة منذ بدء المراجعة وكل العملاء)
 const REVM = { loaded: false, loading: false, tasks: new Map(), list: [], who: '', kind: '', err: '' };
 async function loadTeamReview() {
   if (REVM.loading) return; REVM.loading = true; REVM.err = ''; renderSmartReview();
   try {
-    const from = cairoDate(new Date(Date.now() - 30 * 864e5));
+    const from = REV_SINCE;
     const [ts, cs] = await Promise.all([getDocs(query(col('tasks'), where('date', '>=', from))), all.loaded ? Promise.resolve(null) : getDocs(col('clients'))]);
     REVM.tasks.clear(); ts.forEach(d => { const t = d.data(); REVM.tasks.set(d.id, { ...t, _docId: d.id }); });
     if (cs) { cs.forEach(d => putDoc(all.clients, d)); all.loaded = true; }
@@ -2051,7 +2052,7 @@ function renderTeamReview(el) {
   const head = `<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي — مراجعة الفريق ${REVM.loaded ? `<span class="pill">${REVM.list.length}</span>` : ''}</h3><button class="btn line sm" id="revLoad"${REVM.loading ? ' disabled' : ''}><i class="fa-solid fa-rotate"></i> ${REVM.loaded ? 'تحديث' : 'تحميل المراجعة'}</button></div>`;
   if (REVM.loading) { el.innerHTML = head + '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ مراجعة إجراءات الفريق وعملائه…</div>'; return; }
   if (REVM.err) { el.innerHTML = head + `<div class="msg err">تعذّر التحميل: ${esc(REVM.err)}</div>`; return; }
-  if (!REVM.loaded) { el.innerHTML = head + '<div class="small muted">اضغط «تحميل المراجعة» لمراجعة إجراءات آخر 30 يومًا وكل العملاء، موزّعة على الموظفين.</div>'; return; }
+  if (!REVM.loaded) { el.innerHTML = head + '<div class="small muted">اضغط «تحميل المراجعة» لمراجعة إجراءات الفترة منذ بدء المراجعة وكل العملاء، موزّعة على الموظفين.</div>'; return; }
   const list = REVM.list, byWho = {}, byKind = {}; list.forEach(f => { const w = f.who || 'غير محدد'; byWho[w] = (byWho[w] || 0) + 1; });
   const sub = list.filter(f => !REVM.who || (f.who || 'غير محدد') === REVM.who); sub.forEach(f => { byKind[f.kind] = (byKind[f.kind] || 0) + 1; });
   const shown = sub.filter(f => !REVM.kind || f.kind === REVM.kind);
