@@ -307,11 +307,65 @@ async function renderSupDaily(force) {
   } catch (e) { el.innerHTML = '<div class="small muted">تعذّر تحميل التقرير اليومي: ' + esc(e.message) + '</div>'; }
   finally { SD.busy = false; }
 }
-// ===== المساعد اليومي =====
-const DA = { last: null };
+// ===== المساعد اليومي: قائمة واحدة بمن يُتواصل معه اليوم، مرتبة حسب القرب من التعاقد =====
+// المصادر: آخر إجراء لكل عميل (متابعة متأخرة أو مستحقة اليوم، أو مكالمة لم يتم الرد عليها بلا موعد فتعود تلقائيًا)،
+// والعملاء المهتمون الذين لم يُتواصل معهم منذ عدد أيام يحدده المدير من «إطلاق المميزات» (DA_CFG.days).
+const DA = { last: null, all: false };
+const DA_CFG = { days: 5 }; // القيمة المعمول بها سابقًا في الكارت، ويعدّلها المدير
+const DA_RS = { late: { t: 'متابعة متأخرة', c: '#dc2626', p: 0 }, due: { t: 'متابعة اليوم', c: '#7c3aed', p: 1 }, quiet: { t: 'بلا تواصل', c: '#ea580c', p: 2 }, noans: { t: 'لم يرد — أعد الاتصال', c: '#64748b', p: 3 } };
+const daDays = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
+function dailyPlan(clients, tasks, today = cairoDate(), quietDays = DA_CFG.days) {
+  const live = clients.filter(c => !c.deletedAt);
+  const ck = new Map(); live.forEach(c => { [c.id, c._docId, ...(c._duplicateIds || [])].filter(Boolean).forEach(k => ck.set('id:' + k, c)); ck.set('n:' + plain(c.name), c); });
+  const latest = new Map();
+  for (const t of tasks) {
+    if (t.deletedAt || t.taskType === 'internal' || t.category === 'مهمة داخلية' || t.affectsFollowUp === false) continue;
+    const c = (t.clientId && ck.get('id:' + t.clientId)) || ck.get('n:' + plain(t.customer));
+    const k = c ? 'c:' + (c._docId || c.id) : clientKeyOfTask(t); const cur = latest.get(k);
+    if (!cur || (t.createdAt || 0) > (cur.t.createdAt || 0)) latest.set(k, { t, c });
+  }
+  const items = new Map();
+  const put = (k, c, t, r) => { let it = items.get(k); if (!it) { const st = c ? jStage(c) : normStage(t && t.category); it = { key: k, c, t, name: (c && c.name) || (t && t.customer) || 'بدون اسم', stage: st, si: STAGES.indexOf(st), reasons: [] }; items.set(k, it); } it.reasons.push(r); };
+  latest.forEach(({ t, c }, k) => {
+    if (c && c.supportPackage) return;
+    const d = t.nextFollowUpDate;
+    if (d && d < today) put(k, c, t, { k: 'late', n: daDays(d, today), txt: `كان موعدها ${d}` });
+    else if (d === today) put(k, c, t, { k: 'due', time: t.nextFollowUpTime || '', txt: t.nextFollowUpTime ? `الساعة ${t.nextFollowUpTime}` : 'اليوم' });
+    else if (!d && t.category === 'مكالمة لم يتم الرد عليها') put(k, c, t, { k: 'noans', txt: `آخر محاولة ${t.date || ''}` });
+  });
+  if (quietDays > 0) {
+    const iA = SI('عميل مهتم'), iS = SI('توقيع العقد');
+    live.forEach(c => {
+      const i = jSI(c); if (i < iA || i >= iS || c.supportPackage) return;
+      const k = 'c:' + (c._docId || c.id); if (items.has(k)) return;
+      const t = latest.get(k)?.t; if (t && t.nextFollowUpDate && t.nextFollowUpDate >= today) return;
+      const last = t ? (t.date || '') : (c.createdAt ? cairoDate(new Date(+c.createdAt)) : '');
+      const n = last ? daDays(last, today) : null;
+      if (n == null || n >= quietDays) put(k, c, t || null, { k: 'quiet', n, txt: n == null ? 'لم يُسجَّل أي تواصل' : t ? `آخر تواصل منذ ${n} يوم` : `مسجّل منذ ${n} يوم ولم يُسجَّل معه أي إجراء` });
+    });
+  }
+  const iS = SI('توقيع العقد'), pr = it => Math.min(...it.reasons.map(r => DA_RS[r.k].p));
+  const list = [...items.values()];
+  list.forEach(it => { it.pr = pr(it); it.after = it.si >= iS; it.age = Math.max(0, ...it.reasons.map(r => r.n || 0)); });
+  // قبل التوقيع: الأعلى مرحلة (الأقرب للتعاقد) أولًا، ثم العملاء بعد التوقيع (استكمال البيانات)
+  return list.sort((a, b) => (a.after - b.after) || (b.si - a.si) || (a.pr - b.pr) || (b.age - a.age) || String((a.reasons[0] || {}).time || '99').localeCompare(String((b.reasons[0] || {}).time || '99')) || String(a.name).localeCompare(String(b.name), 'ar'));
+}
+function daSummary(list) { const n = {}; list.forEach(it => it.reasons.forEach(r => { n[r.k] = (n[r.k] || 0) + 1; })); return Object.keys(DA_RS).filter(k => n[k]).map(k => `<span class="tag" style="background:#fff;border:1px solid ${DA_RS[k].c};color:${DA_RS[k].c}">${DA_RS[k].t}: ${n[k]}</span>`).join(' '); }
+function daRowsHtml(list, opts = {}) {
+  const max = opts.all ? 300 : (opts.max || 15), iS = SI('توقيع العقد');
+  let out = '', sep = false;
+  list.slice(0, max).forEach((it, i) => {
+    if (it.after && !sep) { sep = true; out += `<div class="small muted" style="margin:10px 0 4px;font-weight:700">عملاء بعد التوقيع (استكمال البيانات والإحالة)</div>`; }
+    const open = it.c ? `data-aopen="${esc(it.c._docId || it.c.id)}"` : (opts.team || !it.t ? '' : `data-task="${esc(it.t.id)}"`);
+    out += `<div class="acrow" ${open}><div><b>${i + 1}. ${esc(it.name)}</b> <span class="tag">${esc(it.stage)}</span>
+      <div class="small" style="margin-top:3px;display:flex;flex-wrap:wrap;gap:6px">${it.reasons.map(r => `<span style="color:${DA_RS[r.k].c};font-weight:700">${DA_RS[r.k].t}</span><span class="muted">${esc(r.txt)}</span>`).join(' · ')}</div></div></div>`;
+  });
+  if (list.length > max) out += `<div class="small muted" style="margin-top:6px">و${list.length - max} عميل آخر في القائمة.</div>`;
+  return out;
+}
 function renderAssistant(d) {
   const el = $('dailyAssist'); if (!el) return;
-  DA.last = d;
+  DA.last = d || DA.last || {};
   if (!feat('assistant')) { el.classList.add('hidden'); return; }
   const today = cairoDate();
   let hidden = false; try { hidden = localStorage.getItem('nb_da_hide') === today; } catch (e) {}
@@ -319,29 +373,74 @@ function renderAssistant(d) {
   const greet = h < 12 ? 'صباح الخير' : h < 17 ? 'نهارك سعيد' : 'مساء الخير';
   const name = String(state.me?.name || '').trim().split(' ')[0];
   const meet = feat('meetings') && MT.loaded ? MT.meetings.filter(m => m.date === today && myMeeting(m) && !meetEnded(m) && !/ملغ/.test(m.status || '')).sort((a, b) => String(a.timeEg).localeCompare(String(b.timeEg))) : [];
-  const hot = ['عميل مهتم', 'الاتفاق على الاجتماع', 'ما قبل عقد الاجتماع', 'عقد اجتماع', 'الاتفاق على التعاقد', 'ما قبل كتابة العقد'];
-  const lbc = latestByClient();
-  const stuck = liveClients().filter(c => hot.includes(jStage(c))).filter(c => {
-    const t = lbc.get('id:' + c.id) || lbc.get('n:' + plain(c.name));
-    if (t && t.nextFollowUpDate && t.nextFollowUpDate >= today) return false;
-    const last = t ? (t.date || '') : '';
-    return !last || daysSince(new Date(last + 'T12:00:00+02:00').getTime()) >= 5;
-  }).sort((a, b) => (stageAge(b) || 0) - (stageAge(a) || 0));
-  const names = (arr, f, n = 3) => arr.slice(0, n).map(f).join('، ') + (arr.length > n ? ` و${arr.length - n} غيرهم` : '');
-  const steps = [];
-  if (d.late.length) steps.push({ i: 'fa-triangle-exclamation', c: '#dc2626', t: `ابدأ بالمتابعات المتأخرة (${d.late.length})`, s: names(d.late, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>`) });
-  if (meet.length) steps.push({ i: 'fa-video', c: '#0891b2', t: `اجتماعاتك اليوم (${meet.length})`, s: meet.map(m => `<b>${esc(m.timeEg)}</b> ${esc(m.org)}${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">دخول</a>` : ''}`).join(' · ') });
-  if (d.due.length) steps.push({ i: 'fa-phone', c: '#7c3aed', t: `متابعات اليوم (${d.due.length})`, s: names(d.due, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>${t.nextFollowUpTime ? ' ' + esc(t.nextFollowUpTime) : ''}`, 5) });
-  if (stuck.length) steps.push({ i: 'fa-hourglass-half', c: '#ea580c', t: `عملاء مهتمون بلا تواصل منذ 5 أيام أو أكثر (${stuck.length})`, s: names(stuck, c => `<a data-aopen="${esc(c._docId)}">${esc(c.name)}</a> <span class="muted">(${esc(normStage(c.stage))})</span>`) });
-  if (d.noAns.length) steps.push({ i: 'fa-phone-slash', c: '#64748b', t: `أعد الاتصال بمن لم يرد (${d.noAns.length})`, s: names(d.noAns, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>`) });
+  const list = dailyPlan(liveClients(), [...state.tasks.values()], today);
   el.classList.remove('hidden');
-  if (hidden) { el.innerHTML = `<div class="frow" style="justify-content:space-between"><span class="small muted"><i class="fa-solid fa-wand-magic-sparkles"></i> خطة اليوم مخفية</span><button class="btn line sm" id="daShow">إظهار</button></div>`; $('daShow').onclick = () => { try { localStorage.removeItem('nb_da_hide'); } catch (e) {} renderAssistant(d); }; return; }
-  el.innerHTML = `<div class="frow" style="justify-content:space-between;align-items:center"><h3 style="margin:0"><i class="fa-solid fa-wand-magic-sparkles"></i> ${greet} يا ${esc(name)} — خطة يومك</h3><button class="btn line sm" id="daHide">إخفاء اليوم</button></div>
-    ${steps.length ? `<ol class="daplan">${steps.map(x => `<li><div><i class="fa-solid ${x.i}" style="color:${x.c}"></i> <b>${x.t}</b></div><div class="small">${x.s}</div></li>`).join('')}</ol>` : '<div class="empty small">لا توجد مهام عاجلة اليوم — وقت مناسب للتواصل مع عملاء جدد.</div>'}`;
-  $('daHide').onclick = () => { try { localStorage.setItem('nb_da_hide', today); } catch (e) {} renderAssistant(d); };
+  if (hidden) { el.innerHTML = `<div class="frow" style="justify-content:space-between"><span class="small muted"><i class="fa-solid fa-wand-magic-sparkles"></i> خطة اليوم مخفية (${list.length} عميل)</span><button class="btn line sm" id="daShow">إظهار</button></div>`; $('daShow').onclick = () => { try { localStorage.removeItem('nb_da_hide'); } catch (e) {} renderAssistant(); }; return; }
+  el.innerHTML = `<div class="frow" style="justify-content:space-between;align-items:center"><h3 style="margin:0"><i class="fa-solid fa-wand-magic-sparkles"></i> ${greet} يا ${esc(name)} — خطة يومك ${list.length ? `<span class="pill">${list.length}</span>` : ''}</h3><button class="btn line sm" id="daHide">إخفاء اليوم</button></div>
+    ${meet.length ? `<div class="small" style="margin:8px 0"><i class="fa-solid fa-video" style="color:#0891b2"></i> <b>اجتماعاتك اليوم:</b> ${meet.map(m => `<b>${esc(m.timeEg)}</b> ${esc(m.org)}${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">دخول</a>` : ''}`).join(' · ')}</div>` : ''}
+    ${list.length ? `<div class="small muted" style="margin:6px 0">تواصلي مع العملاء بهذا الترتيب: الأقرب للتعاقد أولًا. ${daSummary(list)}</div><div class="aclist">${daRowsHtml(list, { all: DA.all })}</div>${list.length > 15 ? `<button class="btn line sm" id="daAll" style="margin-top:6px">${DA.all ? 'عرض أول 15 فقط' : `عرض الكل (${list.length})`}</button>` : ''}`
+      : '<div class="empty small">لا يوجد عملاء مطلوب التواصل معهم اليوم — وقت مناسب للتواصل مع عملاء جدد.</div>'}`;
+  $('daHide').onclick = () => { try { localStorage.setItem('nb_da_hide', today); } catch (e) {} renderAssistant(); };
+  if ($('daAll')) $('daAll').onclick = () => { DA.all = !DA.all; renderAssistant(); };
 }
+// عرض المشرف والمدير: خطة اليوم لأي موظفة في فريقه (تُحمَّل عند الطلب)
+const DAT = { emp: '', loading: false, loaded: false, list: [], err: '', all: false, at: 0 };
+function daTeamEmps() {
+  if (!state.me) return [];
+  if (isMgr()) return state.employees.filter(e => !e.deletedAt && ['employee', 'supervisor'].includes(accessOf(e)));
+  if (accessOf(state.me) === 'supervisor') return supTeamOf(state.me);
+  return [];
+}
+function ownsAs(emp, name, d) {
+  if (name === 'tasks') return (d.agentId && d.agentId === emp.id) || normName(d.agent) === normName(emp.name);
+  return (d.addedById && d.addedById === emp.id) || normName(d.addedBy) === normName(emp.name) || (d._ownerRefs || []).some(o => o.id === emp.id || normName(o.name) === normName(emp.name));
+}
+async function loadTeamAssist() {
+  const emp = daTeamEmps().find(e => e.id === DAT.emp); if (!emp || DAT.loading) return;
+  DAT.loading = true; DAT.err = ''; renderTeamAssist();
+  try {
+    const qs = [['agentId', emp.id], ['agent', emp.name]].filter(p => p[1]).map(([k, v]) => getDocs(query(col('tasks'), where(k, '==', v))));
+    const [cs, ...ts] = await Promise.all([all.loaded ? Promise.resolve(null) : getDocs(col('clients')), ...qs]);
+    if (cs) { cs.forEach(d => putDoc(all.clients, d)); all.loaded = true; }
+    const tm = new Map(); ts.forEach(sn => sn.forEach(d => { const t = d.data(); if (ownsAs(emp, 'tasks', t)) tm.set(d.id, { ...t, id: t.id || d.id, _docId: d.id }); }));
+    const clients = [...all.clients.values()].filter(c => ownsAs(emp, 'clients', c));
+    DAT.list = dailyPlan(clients, [...tm.values()]); DAT.loaded = true; DAT.at = Date.now();
+  } catch (e) { DAT.err = e.message || String(e); }
+  DAT.loading = false; renderTeamAssist();
+}
+function renderTeamAssist() {
+  const el = $('assistTeam'); if (!el) return;
+  const emps = daTeamEmps();
+  if (!state.me || accessOf(state.me) === 'employee' || !emps.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  if (document.activeElement && document.activeElement.id === 'datEmp') return;
+  el.classList.remove('hidden');
+  const emp = emps.find(e => e.id === DAT.emp);
+  const head = `<div class="ac-head"><h3><i class="fa-solid fa-wand-magic-sparkles"></i> خطة اليوم لكل موظفة ${DAT.loaded && emp ? `<span class="pill">${DAT.list.length}</span>` : ''}</h3></div>
+    <div class="frow" style="margin:4px 0 8px"><label>الموظفة</label><select id="datEmp"><option value="">— اختر الموظفة —</option>${emps.map(e => `<option value="${esc(e.id)}" ${e.id === DAT.emp ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select><button class="btn line sm" id="datLoad" ${!emp || DAT.loading ? 'disabled' : ''}><i class="fa-solid fa-rotate"></i> ${DAT.loaded && emp ? 'تحديث' : 'عرض الخطة'}</button></div>`;
+  if (!emp) { el.innerHTML = head + '<div class="small muted">اختر موظفة لعرض قائمة العملاء المطلوب أن تتواصل معهم اليوم، مرتبة حسب القرب من التعاقد، كما تظهر لها في صفحة اليوم.</div>'; return; }
+  if (DAT.loading) { el.innerHTML = head + '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تجهيز خطة اليوم…</div>'; return; }
+  if (DAT.err) { el.innerHTML = head + `<div class="msg err">تعذّر التحميل: ${esc(DAT.err)}</div>`; return; }
+  if (!DAT.loaded) { el.innerHTML = head + '<div class="small muted">اضغط «عرض الخطة».</div>'; return; }
+  const list = DAT.list;
+  el.innerHTML = head + (list.length ? `<div class="small muted" style="margin-bottom:6px">${daSummary(list)}</div><div class="aclist">${daRowsHtml(list, { all: DAT.all, team: true })}</div>${list.length > 15 ? `<button class="btn line sm" id="datAll" style="margin-top:6px">${DAT.all ? 'عرض أول 15 فقط' : `عرض الكل (${list.length})`}</button>` : ''}`
+    : '<div class="empty small">لا يوجد عملاء مطلوب التواصل معهم اليوم لهذه الموظفة.</div>');
+}
+document.addEventListener('change', e => { if (e.target && e.target.id === 'datEmp') { DAT.emp = e.target.value; DAT.loaded = false; DAT.list = []; DAT.all = false; e.target.blur(); if (DAT.emp) loadTeamAssist(); else renderTeamAssist(); } });
+document.addEventListener('click', e => {
+  if (e.target.closest('#datLoad')) { loadTeamAssist(); return; }
+  if (e.target.closest('#datAll')) { DAT.all = !DAT.all; renderTeamAssist(); return; }
+  if (e.target.closest('#daCfgSave')) {
+    if (!isMgr()) { toast('هذا الإعداد للمدير فقط', 'err'); return; }
+    const v = Math.round(Number(enDigitsDa($('daCfgDays').value)));
+    if (!(v >= 1 && v <= 90)) { toast('اكتب عدد أيام من 1 إلى 90', 'err'); return; }
+    setDoc(doc(col('settings'), 'features'), { id: 'features', assistantDays: v, updatedAt: Date.now(), updatedBy: actor() }, { merge: true })
+      .then(() => { DA_CFG.days = v; toast('✓ تم حفظ عدد الأيام', 'ok'); applyFeatures(); if (state.tab === 'today') renderAssistant(); if (DAT.loaded) loadTeamAssist(); })
+      .catch(err => toast('تعذّر الحفظ: ' + err.message, 'err'));
+  }
+});
+const enDigitsDa = v => String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
 const FEAT_LIST = [
-  ['assistant', 'المساعد اليومي', 'كارت «خطة يومك» أعلى صفحة اليوم: المتابعات المتأخرة، واجتماعات اليوم، والعملاء المهملون'],
+  ['assistant', 'المساعد اليومي', 'كارت «خطة يومك» أعلى صفحة اليوم: قائمة واحدة بالعملاء المطلوب التواصل معهم اليوم (متابعات متأخرة ومستحقة، ومهتمون بلا تواصل، ومن لم يرد) مرتبة حسب القرب من التعاقد، واجتماعات اليوم. ويرى المشرف والمدير خطة كل موظفة من لوحة التحكم'],
   ['meetings', 'الاجتماعات', 'زر «حجز اجتماع» في بطاقة العميل، وعرض اجتماعات العميل والبريف والخطوة التالية'],
   ['autoRead', 'القراءة التلقائية للمستندات', 'عند رفع السجل التجاري أو الشهادة الضريبية تُكتب أرقامهما تلقائيًا'],
   ['reviewer', 'المراجع الذكي', 'لوحة في صفحة اليوم تبيّن للموظف ما كان يجب تسجيله وما ينقص من إجراءاته وعملائه مع زر «استكمال» وتحديد الفترة من تاريخ إلى تاريخ، وتنبيه عند الحفظ بلا ملاحظة'],
@@ -364,7 +463,7 @@ const SUP_LIST = [
 function supFeat(k) { return !!state.me && (accessOf(state.me) === 'manager' || (accessOf(state.me) === 'supervisor' && FEAT['sup_' + k] === true)); }
 function feat(k) { return !state.me || accessOf(state.me) !== 'employee' || FEAT[k] === true; }
 async function loadFeatures() {
-  try { const s = await getDoc(doc(col('settings'), 'features')); Object.assign(FEAT, s.exists() ? (s.data().flags || {}) : {}); } catch (e) {}
+  try { const s = await getDoc(doc(col('settings'), 'features')); Object.assign(FEAT, s.exists() ? (s.data().flags || {}) : {}); const dd = s.exists() ? Number(s.data().assistantDays) : 0; if (dd >= 1) DA_CFG.days = dd; } catch (e) {}
   applyFeatures();
 }
 function applyFeatures() {
@@ -374,7 +473,7 @@ function applyFeatures() {
   const box = $('featList'); if (!box) return;
   const sw = on => `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${on ? 'background:#dcfce7;color:#166534' : 'background:#f1f5f9;color:#64748b'}">${on ? '✓ ظاهرة للموظفين' : 'مخفية عن الموظفين'}</span>`;
   const supTbl = `<h4 style="margin:16px 0 6px">أدوات المشرفين <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي</span></h4><div class="small muted" style="margin-bottom:6px">تظهر لك دائمًا للتجربة، ولا تظهر للمشرفين إلا بعد وضع علامة ✓.</div><table class="tbl" style="width:100%"><tr><th style="text-align:right">الأداة</th><th style="text-align:right">ماذا تفعل</th><th>المدير</th><th>المشرفون</th></tr>${SUP_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="sup_${k}" ${FEAT['sup_' + k] ? 'checked' : ''}> <span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${FEAT['sup_' + k] ? 'background:#dcfce7;color:#166534">✓ ظاهرة للمشرفين' : 'background:#f1f5f9;color:#64748b">مخفية عن المشرفين'}</span></label></td></tr>`).join('')}</table>`;
-  box.innerHTML = `<table class="tbl" style="width:100%"><tr><th style="text-align:right">الميزة</th><th style="text-align:right">ماذا تفعل</th><th>الإدارة والمشرفون</th><th>الموظفون</th></tr>${FEAT_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> ${sw(FEAT[k])}</label></td></tr>`).join('')}</table>` + supTbl;
+  box.innerHTML = `<table class="tbl" style="width:100%"><tr><th style="text-align:right">الميزة</th><th style="text-align:right">ماذا تفعل</th><th>الإدارة والمشرفون</th><th>الموظفون</th></tr>${FEAT_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> ${sw(FEAT[k])}</label></td></tr>`).join('')}</table>` + supTbl + `<div class="fdbox small" style="margin-top:12px"><b><i class="fa-solid fa-wand-magic-sparkles"></i> إعداد المساعد اليومي</b><div class="frow" style="margin-top:6px"><label>يظهر العميل المهتم في «خطة يومك» إذا لم يُتواصل معه منذ</label><input id="daCfgDays" type="number" min="1" max="90" style="width:80px" value="${esc(DA_CFG.days)}"><label>يوم أو أكثر</label><button class="btn line sm" id="daCfgSave">حفظ</button></div></div>`;
 }
 document.addEventListener('change', async e => {
   const c = e.target.closest('[data-feat]'); if (!c) return;
@@ -2053,6 +2152,7 @@ function renderActionCenter() {
 }
 function renderMgrActionCenter() {
   try { renderSmartReview(); } catch (e) {}
+  try { renderTeamAssist(); } catch (e) {}
   const el = $('mgrActionCenter'); if (!el) return;
   if (!state.me || accessOf(state.me) === 'employee') { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.classList.remove('hidden');
