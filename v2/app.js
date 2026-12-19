@@ -8,6 +8,7 @@ import {
   query, where, serverTimestamp, getDocsFromCache, Timestamp, CACHE_SIZE_UNLIMITED,
   updatePassword, getStorage, storageRef, uploadBytesResumable, getDownloadURL
 } from '../firebase-11.6.1-b3.bundle.js';
+import { phoneCheck, crCheck, vatCheck, ibanCheck, stageGaps, gapLabels, toEn } from './guard.js?v=20261219a';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDI1SJ696IKaAk8567rXWeyDRz6Yjv94Nc',
@@ -449,6 +450,7 @@ const FEAT_LIST = [
   ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
   ['coldClients', 'عملاء بردوا (لم يُتابَعوا)', 'صندوق في «مطلوب الآن» بالعملاء المهتمين الذين مرّ على آخر نشاط معهم 10 أيام أو أكثر'],
   ['dataCheck', 'فحص صحة البيانات', 'تنبيه في بطاقة العميل و«مطلوب الآن» عند وجود رقم جوال أو سجل تجاري أو رقم ضريبي أو آيبان غير صحيح، قبل كتابة العقد'],
+  ['guard', 'منع أخطاء الإدخال', 'لا يُنقل العميل إلى مرحلة جديدة قبل استكمال بياناتها، ويوقف البرنامج حفظ رقم جوال أو سجل تجاري أو رقم ضريبي أو آيبان غير صحيح أو سجل تجاري مكرر، ويذكّر بنواقص العملاء القدامى دون منعهم'],
   ['readiness', 'جاهزية بيانات العقد', 'شريط في بطاقة العميل وصندوق في «مطلوب الآن» يوضّحان ما ينقص من بيانات التعاقد قبل إنشاء العقد'],
   ['voiceCrm', 'التسجيل الصوتي للإجراءات والعملاء (تجريبي)', 'زر ميكروفون داخل «تسجيل إجراء» و«تسجيل عميل جديد»: يتكلم الموظف فتُملأ الخانات للمراجعة، ولا يُحفظ شيء إلا بعد ضغطه زر الحفظ'],
   ['voice', 'المساعد الصوتي (تجريبي)', 'زر ميكروفون: يقول الموظف «اعملي اجتماع…» فيُجهَّز الاجتماع للمراجعة، ولا يُنشأ إلا بعد ضغط «تأكيد وإنشاء»'],
@@ -565,11 +567,12 @@ function setChosen(c) {
   $('clientPick').classList.toggle('hidden', Boolean(c));
   if (c) $('chosenClient').innerHTML = `<span>${esc(c.name)} — ${esc(c.phone || '')} <span class="tag">${esc(normStage(c.stage))}</span></span><button class="btn line sm" id="unchoose">تغيير</button>`;
   if (c) $('unchoose').onclick = () => setChosen(null);
+  try { updateGuardBox(); } catch (e) {}
 }
 function openAction(client = null) {
-  ['aSearch', 'aName', 'aPhone', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
+  ['aSearch', 'aName', 'aPhone', 'aContact', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
   $('aCity').value = ''; $('aEntity').value = ENTITIES[0]; $('aCategory').value = STAGES[0]; $('aChannel').value = CHANNELS[0]; $('aStatus').value = STATUSES[0]; $('aPriority').value = PRIORITIES[0];
-  $('aNameWarn').innerHTML = ''; $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
+  $('aNameWarn').innerHTML = ''; gMark('a', []); $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
   state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء'; $('aLossWrap').classList.remove('hidden'); fillLossList();
   setChosen(client);
   try { updateActionGuide(); } catch (e) {}
@@ -605,6 +608,59 @@ function wireNameWarn(inputId, warnId, selfOf) {
   el.addEventListener('input', () => { clearTimeout(tm); const my = ++seq, w = $(warnId); const v = el.value.trim(); if (keyFields(v, '').nameKey.length < 4) { w.innerHTML = ''; return; }
     tm = setTimeout(async () => { try { const self = selfOf && selfOf(); const r = (await findExistingClient(v, '')).filter(c => !self || c._docId !== self._docId); if (my === seq) w.innerHTML = r.length ? dupWarnHtml(r) : ''; } catch (e) {} }, 500); });
 }
+// ---------- منع أخطاء الإدخال (يعمل للمدير والمشرفين دائمًا، وللموظفين بعد تفعيله من «الميزات») ----------
+const gOn = () => feat('guard');
+const G_IDS = {
+  a: { name: 'aName', phone: 'aPhone', city: 'aCity', realCity: 'aCity', specialty: 'aSpecialty', contactPerson: 'aContact' },
+  cf: { name: 'cfName', phone: 'cfPhone', city: 'cfCity', realCity: 'cfCity', specialty: 'cfSpecialty', contactPerson: 'cfContact', contractCrNumber: 'cfCr', contractVatNumber: 'cfVat', contractSignerName: 'cfSigner', iban: 'cfIban', commission: 'cfCommission' }
+};
+class GuardStop extends Error { constructor(html, text) { super(text); this.html = html; } }
+function gMark(form, keys) {
+  const box = $(form === 'a' ? 'actionModal' : 'cfModal'); if (box) box.querySelectorAll('.gerr').forEach(x => x.classList.remove('gerr'));
+  keys.forEach(k => { const el = $(G_IDS[form][k]); if (el) el.classList.add('gerr'); });
+}
+function freshClient(c) { const id = c && (c._docId || c.id); return (id && (state.clients.get(id) || all.clients.get(id))) || c; }
+const gItems = list => list.map(g => g.items.map(i => `<li>${esc(i.label)}${i.invalid ? ' — المكتوب غير صحيح' : ''}</li>`).join('')).join('');
+function gBlockHtml(block, c, stage) {
+  const fix = c && canEditClient(c) ? `<button type="button" class="btn primary sm" data-gfix="${esc(c._docId || c.id)}"><i class="fa-solid fa-pen-to-square"></i> استكمال بيانات العميل</button>` : '';
+  return `<div class="gbox stop"><b><i class="fa-solid fa-ban"></i> لا يمكن نقل العميل إلى «${esc(stage)}» قبل استكمال هذه البيانات:</b><ul>${gItems(block)}</ul>${fix || (c ? '<div class="small">العميل تابع لموظف آخر؛ يرجى الرجوع إلى المشرف.</div>' : '<div class="small">أكملها في الخانات المحددة باللون الأحمر ثم اضغط «حفظ الإجراء».</div>')}</div>`;
+}
+// صندوق تنبيه داخل «تسجيل إجراء» يبيّن قبل الحفظ ما يلزم للمرحلة المختارة
+function aNewData() { return { name: $('aName').value.trim(), phone: $('aPhone').value.trim(), city: $('aCity').value.trim(), specialty: $('aSpecialty').value.trim(), contactPerson: ($('aContact').value || '').trim() }; }
+function updateGuardBox() {
+  const b = $('aGuardBox'); if (!b) return;
+  const hide = () => { b.innerHTML = ''; b.classList.add('hidden'); };
+  if (!state.me || !gOn() || state.editTask) return hide();
+  const cat = $('aCategory').value, c = state.actionClient ? freshClient(state.actionClient) : null;
+  const to = STAGES.indexOf(stageFor(cat, c ? c.stage : STAGES[0]));
+  const g = stageGaps(c || aNewData(), STAGES, c ? jSI(c) : -1, to);
+  const block = c ? g.block : g.block.filter(x => x.stage); // العميل الجديد: الخانات الأساسية تُفحص عند الحفظ
+  const fix = c && canEditClient(c) ? `<button type="button" class="btn line sm" data-gfix="${esc(c._docId || c.id)}"><i class="fa-solid fa-pen-to-square"></i> استكمال بيانات العميل</button>` : '';
+  if (block.length) { b.className = 'gbox warn'; b.innerHTML = `<b><i class="fa-solid fa-clipboard-list"></i> للانتقال إلى «${esc(STAGES[to])}» يلزم أولًا:</b><ul>${gItems(block)}</ul>${fix}`; return; }
+  if (c && g.remind.length) { b.className = 'gbox info'; b.innerHTML = `<b><i class="fa-solid fa-circle-info"></i> تذكير: بيانات ناقصة لهذا العميل (لا تمنع الحفظ):</b><ul>${gItems(g.remind)}</ul>${fix}`; return; }
+  hide();
+}
+// بحث عن السجل التجاري في كل العملاء (لمنع تكراره)
+async function findByCr(cr) {
+  const found = new Map(), add = s => s.forEach(d => { const x = d.data(); if (!x.deletedAt && !found.has(d.id)) found.set(d.id, { ...x, id: x.id || d.id, _docId: d.id }); });
+  const ar = cr.replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
+  add(await getDocs(query(col('clients'), where('cr10', '==', cr))));
+  add(await getDocs(query(col('clients'), where('contractCrNumber', 'in', [cr, ar]))));
+  [...state.clients.values(), ...all.clients.values()].forEach(x => { if (!x.deletedAt && x._docId && !found.has(x._docId) && digits(toEn(x.contractCrNumber)) === cr) found.set(x._docId, x); });
+  return [...found.values()];
+}
+// فحص فوري للخانة عند الخروج منها
+function wireLiveCheck(id, fn) {
+  const el = $(id); if (!el || el._gl) return; el._gl = 1;
+  let out = $(id + 'Chk'); if (!out) { out = document.createElement('div'); out.id = id + 'Chk'; out.className = 'small gchk'; el.insertAdjacentElement('afterend', out); }
+  const run = () => { if (!gOn() || !el.value.trim()) { out.textContent = ''; return; } const r = fn(el.value); out.textContent = r.ok ? '' : '⛔ ' + r.msg; if (!r.ok) el.classList.add('gerr'); };
+  el.addEventListener('blur', run); el.addEventListener('input', () => { clearTimeout(el._glt); el._glt = setTimeout(run, 900); });
+}
+document.addEventListener('input', e => { const t = e.target; if (t && t.classList && t.classList.contains('gerr')) t.classList.remove('gerr'); if (t && ['aContact', 'aSpecialty', 'aCity', 'aName', 'aPhone'].includes(t.id)) { clearTimeout(window._ggb); window._ggb = setTimeout(() => { try { updateGuardBox(); } catch (er) {} }, 400); } }, true);
+document.addEventListener('click', e => {
+  const f = e.target.closest('[data-gfix]'); if (!f) return;
+  const c = findAnyClient(f.dataset.gfix) || freshClient(state.actionClient); if (c) openClientForm(c);
+});
 async function saveAction() {
   if (state.editTask) return saveEditedTask();
   const btn = $('aSave'), msg = $('aMsg');
@@ -625,6 +681,7 @@ async function saveAction() {
     if (!client) {
       const name = $('aName').value.trim(), phone = $('aPhone').value.trim();
       if (!name || digits(phone).length < 8) throw new Error('يرجى إدخال اسم الجهة ورقم جوال صحيح، أو اختيار عميل من قائمتك');
+      if (gOn()) { const pc = phoneCheck(phone); if (!pc.ok) { gMark('a', ['phone']); throw new Error(pc.msg); } }
       const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
       const k0 = keyFields(name, phone), byPhone = existing.filter(c => k0.phone9 && keyFields(c.name, c.phone).phone9 === k0.phone9), nameOnly = existing.filter(c => !byPhone.includes(c));
       if (!byPhone.length && nameOnly.length && !confirm(`يوجد في البرنامج عميل بنفس الاسم:\n${nameOnly.slice(0, 3).map(c => `«${c.name}» · ${c.phone || 'بلا جوال'} · باسم ${c.addedBy || 'موظف'}`).join('\n')}\n\nهل هو عميل مختلف فعلًا وتريد تسجيله كعميل جديد؟`)) throw new Error('لم يُسجَّل العميل. اختره من قائمتك أو راجع الاسم.');
@@ -636,8 +693,17 @@ async function saveAction() {
         isNew = true;
         const city = $('aCity').value.trim();
         if (!city) throw new Error('اختر المدينة من القائمة أو اكتب اسمها');
-        client = { id: canonicalClientId(name, phone, city), ...keyFields(name, phone), name, phone, contactPerson: '', city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
+        client = { id: canonicalClientId(name, phone, city), ...keyFields(name, phone), name, phone, contactPerson: ($('aContact').value || '').trim(), city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
       }
+    }
+    // منع النقل إلى مرحلة جديدة قبل استكمال بياناتها
+    let gRemind = [];
+    if (gOn()) {
+      const cur = isNew ? client : freshClient(client);
+      const to = STAGES.indexOf(isNew ? client.stage : stageFor(category, cur.stage));
+      const g = stageGaps(cur, STAGES, isNew ? -1 : jSI(cur), to);
+      if (g.block.length) { gMark('a', g.block.flatMap(x => x.items.map(i => i.key))); throw new GuardStop(gBlockHtml(g.block, isNew ? null : cur, STAGES[to]), 'بيانات العميل ناقصة'); }
+      gRemind = gapLabels(g.remind);
     }
     const taskId = 'task_' + now;
     const task = { id: taskId, clientId: client.id, time: cairoTime(), date: today, shift: me.shift || '', agent: me.name, agentId: me.id, customer: client.name, phone: client.phone || '', entityType: client.entityType || '', specialty: client.specialty || '', city: client.city || '', category, channel: $('aChannel').value, priority: $('aPriority').value, status: $('aStatus').value, notes, clientStatusNote: statusNote, nextFollowUpDate: nextDate, nextFollowUpTime: nextTime, ...(($('aLoss').value || '').trim() ? { lossReason: $('aLoss').value.trim().slice(0, 80) } : {}), createdAt: now, updatedAt: now, source: 'v2' };
@@ -661,10 +727,10 @@ async function saveAction() {
       try { await withTimeout(setDoc(doc(col('tasks'), wid), wa), 12000, 'timeout'); state.tasks.set(wid, { ...wa, _docId: wid }); } catch (e) { toast('تم حفظ المكالمة، لكن لم يُحفظ إجراء الواتساب الإضافي، يرجى تسجيله مرة أخرى', 'err'); }
     }
     $('actionModal').classList.add('hidden');
-    toast(clientOk ? '✓ تم حفظ الإجراء' : '✓ تم حفظ الإجراء، ولم تُحدَّث مرحلة العميل وستُحدَّث مع الإجراء التالي', 'ok');
+    toast((clientOk ? '✓ تم حفظ الإجراء' : '✓ تم حفظ الإجراء، ولم تُحدَّث مرحلة العميل وستُحدَّث مع الإجراء التالي') + (gRemind.length ? `. تذكير: ينقص من بيانات العميل ${gRemind.join('، ')}` : ''), 'ok');
     render();
   } catch (e) {
-    msg.textContent = e.message || 'تعذّر الحفظ، والبيانات ما زالت في النموذج، يرجى المحاولة مرة أخرى';
+    if (e.html) msg.innerHTML = e.html; else msg.textContent = e.message || 'تعذّر الحفظ، والبيانات ما زالت في النموذج، يرجى المحاولة مرة أخرى';
   } finally { btn.disabled = false; btn.textContent = 'حفظ الإجراء'; }
 }
 
@@ -2320,6 +2386,7 @@ function updateActionGuide() {
   const g = $('aGuide'); if (!g) return;
   const t = feat('reviewer') && REV_GUIDE[$('aCategory').value];
   g.textContent = t ? 'المطلوب: ' + t : ''; g.classList.toggle('hidden', !t);
+  try { updateGuardBox(); } catch (e) {}
 }
 document.addEventListener('click', e => {
   if (e.target.closest('#revMyLoad')) {
@@ -2952,7 +3019,7 @@ const CF = { client: null, docs: {}, files: {} };
 const canEditClient = c => !c || isMgr() || owns('clients', c);
 function openClientForm(c = null) {
   if (c && !canEditClient(c)) { toast('هذا العميل تابع لموظف آخر ولا يمكن تعديله من حسابك', 'err'); return; }
-  CF.client = c; { const w = $('cfNameWarn'); if (w) w.innerHTML = ''; } CF.docs = JSON.parse(JSON.stringify(c?.docs || {})); CF.files = {};
+  CF.client = c; { const w = $('cfNameWarn'); if (w) w.innerHTML = ''; } gMark('cf', []); document.querySelectorAll('#cfModal .gchk').forEach(x => { x.textContent = ''; }); CF.docs = JSON.parse(JSON.stringify(c?.docs || {})); CF.files = {};
   fillSelect('cfEntity', ENTITIES); fillCityList(); fillSelect('cfStage', STAGES);
   const v = (id, val) => { $(id).value = val || ''; };
   $('cfTitle').textContent = c ? `تعديل بيانات: ${c.name}` : 'تسجيل عميل جديد';
@@ -3010,6 +3077,19 @@ async function saveClientForm() {
   const name = $('cfName').value.trim(), phone = $('cfPhone').value.trim(), nid = digits($('cfNid').value);
   if (!name || digits(phone).length < 8) { msg.textContent = 'يرجى إدخال اسم المنشأة ورقم جوال صحيح'; return; }
   if (nid && !/^[12]\d{9}$/.test(nid)) { msg.textContent = 'رقم الهوية / الإقامة يجب أن يتكون من 10 أرقام ويبدأ بـ 1 أو 2'; return; }
+  // منع أخطاء الإدخال: يُفحص ما كُتب جديدًا أو عُدّل فقط، والقيم القديمة التي لم تتغير لا تمنع الحفظ
+  let gRemind = [];
+  if (gOn()) {
+    const t = v => String(v == null ? '' : v).trim(), chg = (k, v) => !c || t(v) !== t(c[k]);
+    const ibanV = $('cfIban').value.trim().replace(/\s+/g, '').toUpperCase(), errs = [], keys = [];
+    const chk = (k, v, fn) => { if (chg(k, v)) { const r = fn(v); if (!r.ok) { errs.push(r.msg); keys.push(k); } } };
+    chk('phone', phone, phoneCheck); chk('contractCrNumber', $('cfCr').value, crCheck); chk('contractVatNumber', $('cfVat').value, vatCheck); chk('iban', ibanV, ibanCheck);
+    if (errs.length) { gMark('cf', keys); msg.innerHTML = `<div class="gbox stop"><b><i class="fa-solid fa-ban"></i> لم يُحفظ — يرجى تصحيح ما يلي:</b><ul>${errs.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`; return; }
+    const gd = { name, phone, city: $('cfCity').value.trim(), contactPerson: $('cfContact').value.trim(), specialty: $('cfSpecialty').value.trim(), contractCrNumber: $('cfCr').value.trim(), contractVatNumber: $('cfVat').value.trim(), contractSignerName: $('cfSigner').value.trim(), iban: ibanV, commission: $('cfCommission').value.trim() };
+    const to = SI($('cfStage').value), g = stageGaps(gd, STAGES, c ? jSI(c) : -1, to);
+    if (g.block.length) { gMark('cf', g.block.flatMap(x => x.items.map(i => i.key))); msg.innerHTML = `<div class="gbox stop"><b><i class="fa-solid fa-ban"></i> لا يمكن ${c ? 'نقل العميل إلى' : 'تسجيل العميل في'} مرحلة «${esc(STAGES[to])}» قبل استكمال هذه البيانات:</b><ul>${gItems(g.block)}</ul><div class="small">الخانات المطلوبة محددة باللون الأحمر.</div></div>`; return; }
+    gRemind = gapLabels(g.remind);
+  }
   const btn = $('cfSave'); btn.disabled = true; btn.textContent = 'جارٍ الحفظ…';
   try {
     const city = $('cfCity').value.trim();
@@ -3024,11 +3104,21 @@ async function saveClientForm() {
       const ex = (await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى')).filter(x => x._docId !== c._docId);
       if (ex.length) throw new Error(`هذا الرقم مسجّل مسبقًا للعميل «${ex[0].name}» باسم ${ex[0].addedBy || 'موظف آخر'}`);
     }
+    // منع تكرار السجل التجاري: عميل موظف آخر يُمنع، وعميل لنفس الموظف (أو للمدير) يُسأل هل هو فرع آخر
+    if (gOn()) {
+      const crc = crCheck($('cfCr').value);
+      if (crc.ok && !crc.empty && (!c || digits(toEn(c.contractCrNumber)) !== crc.norm)) {
+        const dups = (await withTimeout(findByCr(crc.norm), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى')).filter(x => !c || x._docId !== c._docId);
+        const other = dups.find(x => !owns('clients', x));
+        if (other && accessOf(me) === 'employee') { gMark('cf', ['contractCrNumber']); throw new Error(`السجل التجاري ${crc.norm} مسجّل مسبقًا للعميل «${other.name}» لدى الموظف ${other.addedBy || 'آخر'}، ولا يمكن تسجيله مرة أخرى. يرجى الرجوع إلى المشرف.`); }
+        if (dups.length && !confirm(`السجل التجاري ${crc.norm} مسجّل مسبقًا للعميل «${dups[0].name}» لدى ${dups[0].addedBy || 'موظف'}.\n\nهل هو فرع آخر لنفس المنشأة وتريد الحفظ؟`)) { gMark('cf', ['contractCrNumber']); throw new Error('لم يُحفظ. راجع السجل التجاري.'); }
+      }
+    }
     const id = c?.id || canonicalClientId(name, phone, city), docId = c?._docId || id;
     const docs = { ...CF.docs };
     for (const [k, f] of Object.entries(CF.files)) { btn.textContent = `جارٍ رفع ${f.name}…`; docs[k] = await uploadDoc(f, id, k); }
     const stage = $('cfStage').value;
-    const data = { id, ...keyFields(name, phone), name, contactPerson: $('cfContact').value.trim(), phone, nationalId: nid, entityType: $('cfEntity').value, specialty: $('cfSpecialty').value.trim(), city, stage, address: $('cfAddress').value.trim(), notes: $('cfNotes').value.trim(), statusNote: $('cfStatusNote').value.trim(), accountNumber: $('cfAccount').value.trim(), iban: $('cfIban').value.trim().replace(/\s+/g, '').toUpperCase(), commission: $('cfCommission').value.trim(), contractTradeName: $('cfTrade').value.trim(), contractCrNumber: $('cfCr').value.trim(), contractVatNumber: $('cfVat').value.trim(), contractSignerName: $('cfSigner').value.trim(), docs, updatedAt: now };
+    const data = { id, ...keyFields(name, phone), name, contactPerson: $('cfContact').value.trim(), phone, nationalId: nid, entityType: $('cfEntity').value, specialty: $('cfSpecialty').value.trim(), city, stage, address: $('cfAddress').value.trim(), notes: $('cfNotes').value.trim(), statusNote: $('cfStatusNote').value.trim(), accountNumber: $('cfAccount').value.trim(), iban: $('cfIban').value.trim().replace(/\s+/g, '').toUpperCase(), commission: $('cfCommission').value.trim(), contractTradeName: $('cfTrade').value.trim(), contractCrNumber: $('cfCr').value.trim(), cr10: crCheck($('cfCr').value).norm || '', contractVatNumber: $('cfVat').value.trim(), contractSignerName: $('cfSigner').value.trim(), docs, updatedAt: now };
     if (c && data.statusNote !== String(c.statusNote || '').trim()) { data.statusUpdatedAt = now; data.statusUpdatedBy = actor(); }
     if (c && normStage(c.stage) !== stage) { const h = Array.isArray(c.stageHistory) ? c.stageHistory.slice() : []; h.push({ stage, at: new Date(now).toISOString(), by: actor() }); data.stageHistory = h; data.stageUpdatedAt = new Date(now).toISOString(); }
     if (!c) Object.assign(data, { addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, stageHistory: [{ stage, at: new Date(now).toISOString() }] });
@@ -3042,7 +3132,8 @@ async function saveClientForm() {
       setDoc(doc(col('tasks'), tid), t).then(() => { state.tasks.set(tid, { ...t, _docId: tid }); render(); }).catch(() => {});
     }
     $('cfModal').classList.add('hidden');
-    toast(c ? '✓ تم حفظ بيانات العميل' : '✓ تم تسجيل العميل بنجاح', 'ok');
+    toast((c ? '✓ تم حفظ بيانات العميل' : '✓ تم تسجيل العميل بنجاح') + (gRemind.length ? `. تذكير: ينقص ${gRemind.join('، ')}` : ''), 'ok');
+    if (!$('actionModal').classList.contains('hidden') && state.actionClient && (state.actionClient._docId || state.actionClient.id) === docId) setChosen(merged);
     render(); if (state.tab === 'allclients') renderAllClients();
     fdEnsureFromClient(merged, stage);
     if (stage === 'إرفاق رابط Google Drive بالبيانات' || stage === 'إرسال البيانات إلى الدعم الفني') setTimeout(() => openHandoff(merged), 200);
@@ -3680,6 +3771,7 @@ async function checkByName(box, q) {
 async function checkActionPhone() {
   const el = $('aPhoneChk'), phone = $('aPhone').value.trim();
   if (state.actionClient || digits(phone).length < 9) { el.textContent = ''; return; }
+  if (gOn()) { const pc = phoneCheck(phone); if (!pc.ok) { el.className = 'small'; el.style.color = '#be123c'; el.textContent = '⛔ ' + pc.msg; $('aPhone').classList.add('gerr'); return; } }
   el.className = 'small muted'; el.textContent = 'جارٍ التحقق من الرقم…';
   try {
     const found = await lookupPhone(phone);
@@ -3893,7 +3985,7 @@ function initVoiceCrm() {
     if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
     return r.result;
   };
-  import('./voice-crm.js?v=20261216d').then(m => m.init({ $, esc, aiCall, cairoTime: () => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()),
+  import('./voice-crm.js?v=20261219g').then(m => m.init({ $, esc, aiCall, cairoTime: () => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()),
     transcribe: async (blob, hints) => { const { blobToBase64 } = await import('../admin/stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; },
     hints: () => liveClients().slice(0, 40).map(c => c.name), cairoDate: () => cairoDate(),
     voiceOk: () => !!state.me && !$('appView').classList.contains('hidden') && feat('voiceCrm'),
@@ -3906,6 +3998,7 @@ function startApp(emp) {
   state.me = emp;
   initVoice();
   initVoiceCrm(); wireNameWarn('aName', 'aNameWarn', () => null); wireNameWarn('cfName', 'cfNameWarn', () => CF.client);
+  wireLiveCheck('cfPhone', phoneCheck); wireLiveCheck('cfCr', crCheck); wireLiveCheck('cfVat', vatCheck); wireLiveCheck('cfIban', ibanCheck);
   loadFeatures();
   try { startSupport(); } catch (e) {}
   loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); if (hasSupport(emp)) { document.querySelector('.supnav')?.classList.remove('hidden'); startSupport(); } setTab(state.tab); } catch (e) {} });
