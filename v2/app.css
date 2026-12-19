@@ -311,3 +311,12 @@ h3 i{color:var(--p2)}
 .f-contract{background:#ede9fe;color:#6d28d9}.f-sign{background:#fef3c7;color:#b45309}.f-sup{background:#cffafe;color:#0e7490}.f-money{background:#dcfce7;color:#15803d}
 
 .daily{border-right:4px solid #7c3aed}.daplan{margin:10px 0 0;padding-inline-start:22px}.daplan li{margin:8px 0}.daplan a{cursor:pointer;color:#5b2a86;text-decoration:underline}
+
+/* منع أخطاء الإدخال */
+.gerr{outline:2px solid #dc2626!important;background:#fff7f6!important}
+.gchk{color:#be123c;margin-top:3px}
+.gbox{border-radius:12px;padding:10px 12px;margin:8px 0;font-size:13px;line-height:1.7}
+.gbox ul{margin:4px 0 6px;padding-inline-start:20px}
+.gbox.stop{background:#fff1f2;border:1px solid #fecdd3;color:#9f1239}
+.gbox.warn{background:#fffbeb;border:1px solid #fde68a;color:#92400e}
+.gbox.info{background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af}

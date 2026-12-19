@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=273">
+<link rel="stylesheet" href="./app.css?v=274">
 </head>
 <body>
 
@@ -328,6 +328,7 @@
       <div><label>المدينة</label><input id="aCity" list="cityList" autocomplete="off" placeholder="اختر المدينة أو اكتب اسمها"><datalist id="cityList"></datalist></div>
       <div><label>نوع الجهة</label><select id="aEntity"></select></div>
       <div><label>التخصص</label><input id="aSpecialty"></div>
+      <div><label>اسم الشخص المسؤول</label><input id="aContact"></div>
     </div>
     <div class="grid2">
       <div><label>الإجراء *</label><select id="aCategory"></select><div id="aGuide" class="small hidden" style="color:#0369a1;margin-top:4px"></div></div>
@@ -335,6 +336,7 @@
       <div><label>الحالة</label><select id="aStatus"></select></div>
       <div><label>الأولوية</label><select id="aPriority"></select></div>
     </div>
+    <div id="aGuardBox" class="gbox hidden"></div>
     <label>ملاحظات الإجراء</label><textarea id="aNotes" rows="2"></textarea>
     <label>ملاحظة حالة العميل (اختياري)</label><input id="aStatusNote">
     <div id="aLossWrap"><label>سبب عدم الاستمرار أو الرفض (اختياري — اكتبه فقط إن ذكره العميل)</label><input id="aLoss" list="lossList" autocomplete="off"><datalist id="lossList"></datalist></div>
