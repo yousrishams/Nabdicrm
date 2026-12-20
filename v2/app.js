@@ -8,7 +8,7 @@ import {
   query, where, serverTimestamp, getDocsFromCache, Timestamp, CACHE_SIZE_UNLIMITED,
   updatePassword, getStorage, storageRef, uploadBytesResumable, getDownloadURL
 } from '../firebase-11.6.1-b3.bundle.js';
-import { phoneCheck, crCheck, vatCheck, ibanCheck, stageGaps, gapLabels, toEn } from './guard.js?v=20261219a';
+import { phoneCheck, crCheck, vatCheck, ibanCheck, stageGaps, gapLabels, toEn } from './guard.js?v=20261220a';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDI1SJ696IKaAk8567rXWeyDRz6Yjv94Nc',
@@ -2137,7 +2137,7 @@ const COLD_DAYS = 10;
 const enDigits = v => String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 const phoneNorm = v => { let d = digits(enDigits(v)); if (d.startsWith('00966')) d = d.slice(5); else if (d.startsWith('966')) d = d.slice(3); if (d.startsWith('0')) d = d.slice(1); return d; };
 function ibanOk(v) {
-  const s = enDigits(v).replace(/\s+/g, '').toUpperCase(); if (!/^SA\d{22}$/.test(s)) return false;
+  const s = enDigits(v).replace(/\s+/g, '').toUpperCase(); if (!/^SA\d{4}[A-Z0-9]{18}$/.test(s)) return false;
   const r = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, ch => ch.charCodeAt(0) - 55); let rem = 0;
   for (const ch of r) rem = (rem * 10 + Number(ch)) % 97; return rem === 1;
 }

@@ -41,7 +41,7 @@ export function vatCheck(v) {
 export function ibanCheck(v) {
   const raw = txt(v); if (!raw) return { ok: true, empty: true };
   const s = toEn(raw).replace(/[\s-]+/g, '').toUpperCase();
-  let ok = /^SA\d{22}$/.test(s);
+  let ok = /^SA\d{4}[A-Z0-9]{18}$/.test(s);
   if (ok) { const r = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, ch => ch.charCodeAt(0) - 55); let rem = 0; for (const ch of r) rem = (rem * 10 + Number(ch)) % 97; ok = rem === 1; }
   return ok ? { ok: true, norm: s } : { ok: false, msg: 'الآيبان غير صحيح: يجب أن يبدأ بـ SA ويتكون من 24 خانة صحيحة' };
 }
