@@ -42,14 +42,14 @@ const grid = h => `<div style="display:grid;grid-template-columns:repeat(auto-fi
 const val = id => { const e = $(id); return e ? e.value : ''; };
 const btn = (a, t, cls, dis) => `<button class="btn ${cls || ''}" data-c="${esc(a)}" ${dis ? 'disabled' : ''}>${t}</button>`;
 function tbl(heads, rows, empty) { return `<div class="scroll"><table class="stack"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.length ? rows.map(r => `<tr>${r.map((c, i) => `<td data-l="${esc(heads[i])}" ${typeof c === 'number' ? 'class="num"' : ''}>${typeof c === 'number' ? money(c) : c}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${heads.length}" class="empty">${empty || 'لا توجد بيانات بعد.'}</td></tr>`}</tbody></table></div>`; }
-const head = (t, p, act) => `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${act || ''}</div></div>`;
+const head = (t, p, act) => `<div class="ttl"><div><h1>${t}</h1>${p ? `<p>${p}</p>` : ''}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${act || ''}</div></div>${CAR.S.msg ? `<div class="note" role="status" style="margin:0 0 14px">${esc(CAR.S.msg)}</div>` : ''}`;
 
 // ---------- السجلات ----------
 const all = () => (N.DC.list || []).filter(d => d.erp === 'car' && !d.void && d.x);
 export const deals = () => { const al = N.allowedCos(); return all().filter(d => d.car === 'deal' && al.includes(d.company_id) && (N.CO.cur === 'all' || d.company_id === N.CO.cur)).sort((a, b) => b.at - a.at); };
 const dealById = id => all().find(d => d.car === 'deal' && d.id === id);
 export const cfg = co => (all().find(d => d.car === 'cfg' && d.company_id === co) || { x: { acc: {} } }).x;
-async function save(rec) { await N.setDoc(N.doc(N.col('adm_docs'), rec.id), rec); const L = N.DC.list || []; const i = L.findIndex(d => d.id === rec.id); if (i >= 0) L[i] = rec; else L.unshift(rec); N.DC.list = L; }
+async function save(rec) { rec = JSON.parse(JSON.stringify(rec)); await N.setDoc(N.doc(N.col('adm_docs'), rec.id), rec); const L = N.DC.list || []; const i = L.findIndex(d => d.id === rec.id); if (i >= 0) L[i] = rec; else L.unshift(rec); N.DC.list = L; }
 async function putDeal(d, x, what) { const rec = { ...d, x: { ...x, cv: CV }, upd: Date.now(), updBy: N.ME.name }; await save(rec); if (what) N.audit('استيراد السيارات: ' + what); return rec; }
 
 // ---------- الحسابات ----------
@@ -70,7 +70,7 @@ function split(x, dc, amount) { const L = (x.cars || []).filter(c => !dc.vins ||
   else { const t = L.reduce((a, c) => a + n0(c.price), 0); L.forEach(c => { out[c.vin] = t ? amount * n0(c.price) / t : amount / L.length; }); }
   return out; }
 export function costOf(x, c) { let s = baseSar(x, c); (x.docs || []).filter(dc => isCost(dc.kind) && dc.je).forEach(dc => { s += split(x, dc, docSar(x, dc))[c.vin] || 0; }); return d2(s); }
-export function estCost(x, c) { const b = n0(c.price) * rateOf(x); return d2(b * (1 + n0(x.customsPct) / 100) + n0(x.estOther)); }
+export function estCost(x, c) { if (!(rateOf(x) > 0)) return NaN; const b = n0(c.price) * rateOf(x); return d2(b * (1 + n0(x.customsPct) / 100) + n0(x.estOther)); }
 const gapOf = (market, cost) => n0(market) ? (n0(market) - cost) / n0(market) : NaN;
 export function stage(x) {
   const cars = x.cars || [], sold = cars.filter(c => c.sale), coll = cars.filter(c => c.coll);
@@ -152,14 +152,31 @@ function dealsPage() {
   const STS = [['all', 'الكل'], ['offer', 'بانتظار الاعتماد'], ['adv', 'بانتظار الدفعة'], ['ship', 'قبل الشحن'], ['customs', 'في الطريق والتخليص'], ['sell', 'قيد البيع'], ['final', 'مستحق للمورد'], ['coll', 'بانتظار التحصيل'], ['done', 'جاهزة للإقفال'], ['closed', 'مقفلة']];
   return head('صفقات الاستيراد', 'كل صفقة: سيارات جديدة من مورد واحد، يُدفع له جزء مقدمًا والباقي بعد بيع الصفقة كلها.', canW() ? btn('new', 'صفقة جديدة') : '') + `<div class="chips" style="margin-bottom:12px">${STS.map(s => `<button data-c="st:${s[0]}" class="${CAR.S.st === s[0] ? 'on' : ''}">${s[1]}</button>`).join('')}</div><div class="card">${dealsTable(D)}</div>`;
 }
-function dealForm() { const f = CAR.S.f, v = f.v, co = N.COMPANIES.filter(c => N.allowedCos().includes(c[0]));
-  return `<div class="card">${grid(
-    fl('الشركة المستوردة', sel('c_co', co.map(c => [c[0], c[1]]), v.co)) + fl('رقم الصفقة', ip('c_no', v.no)) + fl('اسم المورد', ip('c_sup', v.supplier)) + fl('دولة المنشأ', ip('c_ctry', v.country, 'text', 'list="c_ctryL" placeholder="اكتب الدولة"') + `<datalist id="c_ctryL">${['اليابان', 'كوريا الجنوبية', 'الصين', 'ألمانيا', 'الولايات المتحدة', 'الإمارات'].map(c => `<option value="${c}">`).join('')}</datalist>`) +
-    fl('عملة الصفقة', sel('c_cur', CURS, v.cur)) + fl('سعر الصرف التقديري (ريال لكل وحدة)', ip('c_rate', v.rate, 'number', 'placeholder="للعملة غير الريال"')) + fl('نسبة الدفعة المقدمة %', ip('c_adv', v.advPct, 'number')) + fl('الفرق المستهدف عن سعر السوق %', ip('c_gap', v.gapPct, 'number')) +
-    fl('نسبة الرسوم الجمركية % (للتقدير)', ip('c_cus', v.customsPct, 'number')) + fl('تكاليف أخرى تقديرية لكل سيارة (ريال)', ip('c_oth', v.estOther, 'number')) + fl('مهلة بيع الصفقة كلها', ip('c_dl', v.deadline, 'date')) + fl('تنبيه إذا بقيت السيارة دون بيع أكثر من (يوم)', ip('c_slow', v.slowDays, 'number')) +
-    fl('أساس توزيع تكاليف الشحنة على السيارات', sel('c_alloc', [['value', 'حسب قيمة كل سيارة'], ['equal', 'بالتساوي بين السيارات']], v.alloc)) + fl('ملاحظات العقد', `<textarea id="c_note" data-cf rows="2" style="${inp}">${esc(v.note || '')}</textarea>`, 1))}
-    <p style="color:var(--mute);font-size:13px">تُضاف السيارات بأرقام هياكلها بعد حفظ الصفقة، يدويًا أو بقراءة فاتورة المورد.</p>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">${btn('dsave', 'حفظ الصفقة')}${btn('fx', 'إلغاء', 'g')}</div></div>`; }
+function dealForm() { const f = CAR.S.f, v = f.v, co = N.COMPANIES.filter(c => N.allowedCos().includes(c[0])), B = f.bad || '', busy = CAR.S.busy === 'dsave';
+  const mark = (id, h) => id === B ? h.replace('style="', 'aria-invalid="true" style="border-color:var(--bad);box-shadow:0 0 0 3px rgba(180,35,24,.12);') : h;
+  const F = (label, id, h, hint, req, span) => `<label style="display:grid;gap:4px;align-content:start;font-size:13px;color:var(--mute)${span ? ';grid-column:1/-1' : ''}"><span>${label}${req ? ' <b style="color:var(--bad)">*</b>' : ''}</span>${mark(id, h)}${hint ? `<small style="font-size:12px;color:var(--mute);line-height:1.5">${hint}</small>` : ''}${id === B && f.err ? `<small style="font-size:12px;color:var(--bad);font-weight:600">${esc(f.err)}</small>` : ''}</label>`;
+  const sec = (t, sub, h) => `<section style="padding:18px 0;border-top:1px solid var(--line)"><h3 style="margin:0 0 2px;font-size:16px">${t}</h3><p style="margin:0 0 14px;color:var(--mute);font-size:13px">${sub}</p>${grid(h)}</section>`;
+  const sarCur = v.cur === 'SAR';
+  return `<div class="card" id="c_form" style="padding-top:6px">
+  ${f.err ? `<div role="alert" class="note" style="margin:14px 0 4px;border-color:var(--bad);color:var(--bad);font-weight:600">لم تُحفظ الصفقة: ${esc(f.err)}</div>` : ''}
+  ${sec('بيانات الصفقة', 'الحقول المعلَّمة بـ * مطلوبة للحفظ، وباقي الحقول يمكن إكمالها لاحقًا من «تعديل البيانات».',
+    F('الشركة المستوردة', 'c_co', sel('c_co', co.map(c => [c[0], c[1]]), v.co), '', 1) +
+    F('رقم الصفقة', 'c_no', ip('c_no', v.no, 'text', 'autocomplete="off"'), 'رقم مرجعي داخلي لا يتكرر داخل الشركة.', 1) +
+    F('اسم المورد', 'c_sup', ip('c_sup', v.supplier), '', 1) +
+    F('دولة المنشأ', 'c_ctry', ip('c_ctry', v.country, 'text', 'list="c_ctryL"') + `<datalist id="c_ctryL">${['اليابان', 'كوريا الجنوبية', 'الصين', 'ألمانيا', 'الولايات المتحدة', 'الإمارات'].map(c => `<option value="${c}">`).join('')}</datalist>`, 'اكتب الدولة أو اخترها من القائمة.') +
+    F('عملة الصفقة', 'c_cur', sel('c_cur', CURS, v.cur), 'العملة التي يُسعِّر بها المورد.', 1) +
+    F('سعر الصرف التقديري', 'c_rate', ip('c_rate', sarCur ? '' : v.rate, 'number', (sarCur ? 'disabled ' : '') + 'min="0" dir="ltr"'), sarCur ? 'لا يلزم للريال السعودي.' : 'كم ريالًا تساوي الوحدة من العملة. للتقدير فقط، ويُسجَّل السعر الفعلي مع كل دفعة.'))}
+  ${sec('الشروط والنسب', 'تُستخدم لحساب الدفعة المقدمة وتقدير التكلفة والتنبيه إذا لم يتحقق الفرق المستهدف.',
+    F('نسبة الدفعة المقدمة للمورد %', 'c_adv', ip('c_adv', v.advPct, 'number', 'min="0" max="100" dir="ltr"'), 'من قيمة الصفقة، ويُسدَّد الباقي بعد بيع السيارات كلها.') +
+    F('الفرق المستهدف عن سعر السوق %', 'c_gap', ip('c_gap', v.gapPct, 'number', 'min="0" max="100" dir="ltr"'), 'الفرق بين سعر السوق وتكلفة السيارة الواصلة.') +
+    F('نسبة الرسوم الجمركية % (للتقدير)', 'c_cus', ip('c_cus', v.customsPct, 'number', 'min="0" dir="ltr"'), 'للتقدير قبل التخليص فقط؛ الرسوم الفعلية تُسجَّل من البيان الجمركي.') +
+    F('تكاليف أخرى تقديرية لكل سيارة (ريال)', 'c_oth', ip('c_oth', v.estOther, 'number', 'min="0" dir="ltr"'), 'شحن وتأمين وتخليص ونقل، للتقدير فقط.') +
+    F('أساس توزيع تكاليف الشحنة على السيارات', 'c_alloc', sel('c_alloc', [['value', 'حسب قيمة كل سيارة'], ['equal', 'بالتساوي بين السيارات']], v.alloc), 'يلزم قبل تسجيل أول تكلفة شحن أو جمارك.'))}
+  ${sec('المتابعة والتنبيهات', 'تظهر التنبيهات في لوحة الاستيراد وصفحة الصفقة.',
+    F('مهلة بيع الصفقة كلها', 'c_dl', ip('c_dl', v.deadline, 'date'), '') +
+    F('تنبيه إذا بقيت السيارة دون بيع أكثر من (يوم)', 'c_slow', ip('c_slow', v.slowDays, 'number', 'min="1" dir="ltr"'), 'يُحسب من تاريخ استلام السيارات.') +
+    F('ملاحظات العقد', 'c_note', `<textarea id="c_note" data-cf rows="2" style="${inp}">${esc(v.note || '')}</textarea>`, '', 0, 1))}
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding-top:16px;border-top:1px solid var(--line)">${btn('dsave', busy ? '<span class="spin"></span> جارٍ الحفظ…' : (f.id ? 'حفظ التعديلات' : 'حفظ الصفقة'), '', busy)}${btn('fx', 'إلغاء', 'g', busy)}<span style="color:var(--mute);font-size:13px">بعد الحفظ تُضاف السيارات بأرقام هياكلها يدويًا أو بقراءة فاتورة المورد.</span></div></div>`; }
 const TABS = [['cars', 'السيارات'], ['flow', 'الدورة والدفعات'], ['docs', 'المستندات والتكاليف'], ['sales', 'البيع والتحصيل'], ['pl', 'الربح والقيود']];
 function dealView(d) { const x = d.x, s = stage(x), AL = alerts(d), S = CAR.S, p = profit(x);
   return head('الصفقة ' + esc(x.no), esc(x.supplier) + (x.country ? ' — ' + esc(x.country) : '') + ' — ' + esc(N.coName(d.company_id)), btn('back', 'كل الصفقات', 'g') + (canW() && !x.closed ? btn('dedit', 'تعديل البيانات', 'g') : '')) + `
@@ -169,14 +186,13 @@ function dealView(d) { const x = d.x, s = stage(x), AL = alerts(d), S = CAR.S, p
    <div class="card kpi"><div class="l">الباقي للمورد بعد البيع</div><div class="v num">${money(remCur(x))}</div><div class="d">${esc(x.cur || '')} — دُفع مقدمًا ${money(advCur(x))}</div></div>
    <div class="card kpi"><div class="l">صافي الربح حتى الآن</div><div class="v num">${money(p.net)}</div><div class="d">ريال سعودي</div></div>
   </div>
-  ${S.msg ? `<div class="note" style="margin-top:14px">${esc(S.msg)}</div>` : ''}
   ${AL.length ? `<div class="card" style="margin-top:14px"><h3>تنبيهات الصفقة</h3><ul class="feed">${AL.map(a => `<li><div><span class="tag ${a[0]}">${a[0] === 'bad' ? 'عاجل' : 'تنبيه'}</span> ${esc(a[1])}</div></li>`).join('')}</ul></div>` : ''}
   <div class="chips" style="margin:16px 0 12px">${TABS.map(t => `<button data-c="tab:${t[0]}" class="${S.tab === t[0] ? 'on' : ''}">${t[1]}</button>`).join('')}</div>
   ${S.f && S.f.k !== 'deal' ? formCard(d) : ''}
   ${{ cars: carsTab, flow: flowTab, docs: docsTab, sales: salesTab, pl: plTab }[S.tab](d)}`; }
 function carsTab(d) { const x = d.x, w = canW() && !x.closed;
   const rows = (x.cars || []).map(c => { const cost = x.own ? costOf(x, c) : estCost(x, c), g = gapOf(c.market, cost), low = n0(x.gapPct) && isFinite(g) && g * 100 < n0(x.gapPct);
-    return [`<b dir="ltr">${esc(c.vin)}</b>`, esc([c.make, c.model].filter(Boolean).join(' ')), esc(c.year || ''), `<span class="num">${money(n0(c.price))} ${esc(x.cur)}</span>`, n0(c.market) ? n0(c.market) : '—', cost, `${isFinite(g) ? tag(pct(g), low ? 'bad' : 'ok') : '—'}${x.own ? '' : '<small style="display:block;color:var(--mute)">تقديري</small>'}`, carSt(x, c), w && !x.approved ? `<button class="btn g" data-c="cdel:${esc(c.vin)}">حذف</button>` : '']; });
+    return [`<b dir="ltr">${esc(c.vin)}</b>`, esc([c.make, c.model].filter(Boolean).join(' ')), esc(c.year || ''), `<span class="num">${money(n0(c.price))} ${esc(x.cur)}</span>`, n0(c.market) ? n0(c.market) : '—', isFinite(cost) ? cost : '—', `${isFinite(g) ? tag(pct(g), low ? 'bad' : 'ok') : '—'}${x.own ? '' : `<small style="display:block;color:var(--mute)">${isFinite(cost) ? 'تقديري' : 'أدخل سعر الصرف التقديري لحساب التقدير'}</small>`}`, carSt(x, c), w && !x.approved ? `<button class="btn g" data-c="cdel:${esc(c.vin)}">حذف</button>` : '']; });
   return `<div class="card"><h3>سيارات الصفقة ${w && !x.approved ? `<span style="display:flex;gap:8px;flex-wrap:wrap">${btn('fcars', 'إضافة سيارات')}<label class="btn g" style="cursor:pointer">${CAR.S.busy === 'inv' ? '<span class="spin"></span> جارٍ القراءة…' : 'قراءة فاتورة المورد'}<input type="file" id="c_invFile" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv" hidden></label></span>` : ''}</h3>
   ${tbl(['رقم الهيكل', 'السيارة', 'سنة الصنع', 'سعر المورد', 'سعر السوق (ريال)', 'التكلفة الواصلة (ريال)', 'الفرق عن السوق', 'الحالة', ''], rows, 'لم تُضف سيارات بعد.')}
   <p style="color:var(--mute);font-size:13px;margin-bottom:0">الفرق عن السوق = (سعر السوق − التكلفة الواصلة) ÷ سعر السوق${n0(x.gapPct) ? '، والمستهدف ' + n0(x.gapPct) + '%' : '. لم يُحدَّد الفرق المستهدف لهذه الصفقة بعد'}. قبل انتقال الملكية تُحسب التكلفة تقديريًا من سعر الصرف ونسبة الجمارك والتكاليف التقديرية.${x.approved ? ' تُضاف السيارات وتُحذف قبل اعتماد الصفقة فقط.' : ''}</p></div>`; }
@@ -322,7 +338,7 @@ async function readInvoice(d, file) { CAR.S.busy = 'inv'; N.render();
 
 // ---------- صفحات عامة ----------
 function carsPage() { if (!N.DC.list) return loading('السيارات');
-  const rows = deals().flatMap(d => (d.x.cars || []).map(c => { const x = d.x, cost = x.own ? costOf(x, c) : estCost(x, c), g = gapOf(c.market, cost); return [`<b dir="ltr">${esc(c.vin)}</b>`, esc([c.make, c.model, c.year].filter(Boolean).join(' ')), `<button class="btn g" data-c="open:${esc(d.id)}">${esc(x.no)}</button>`, cost, n0(c.market) || '—', isFinite(g) ? pct(g) : '—', carSt(x, c), c.sale ? esc(c.sale.showroom) : '—']; }));
+  const rows = deals().flatMap(d => (d.x.cars || []).map(c => { const x = d.x, cost = x.own ? costOf(x, c) : estCost(x, c), g = gapOf(c.market, cost); return [`<b dir="ltr">${esc(c.vin)}</b>`, esc([c.make, c.model, c.year].filter(Boolean).join(' ')), `<button class="btn g" data-c="open:${esc(d.id)}">${esc(x.no)}</button>`, isFinite(cost) ? cost : '—', n0(c.market) || '—', isFinite(g) ? pct(g) : '—', carSt(x, c), c.sale ? esc(c.sale.showroom) : '—']; }));
   return head('السيارات', 'كل السيارات في الصفقات بأرقام هياكلها وحالتها وتكلفتها الواصلة.') + `<div class="card">${tbl(['رقم الهيكل', 'السيارة', 'الصفقة', 'التكلفة الواصلة (ريال)', 'سعر السوق', 'الفرق عن السوق', 'الحالة', 'المعرض'], rows, 'لا توجد سيارات بعد.')}</div>`; }
 function salesPage() { if (!N.DC.list) return loading('المعارض والمبيعات');
   const S = []; deals().forEach(d => (d.x.cars || []).filter(c => c.sale).forEach(c => S.push({ d, c }))); const by = {};
@@ -348,17 +364,21 @@ async function act(a, arg) { const S = CAR.S, d = S.open && dealById(S.open);
   if (a === 'tab') { S.tab = arg; S.f = null; return; }
   if (a === 'fx') { closeForm(); return; }
   if (a === 'dedit') { const x = d.x; S.f = { k: 'deal', id: d.id, v: { co: d.company_id, ...x } }; return; }
-  if (a === 'dsave') { grab(); const v = S.f.v; try {
-      if (!v.co) throw new Error('اختر الشركة المستوردة'); if (!String(v.no || '').trim()) throw new Error('أدخل رقم الصفقة'); if (!String(v.supplier || '').trim()) throw new Error('أدخل اسم المورد'); if (!v.cur) throw new Error('اختر عملة الصفقة');
-      if (v.cur !== 'SAR' && !(n0(v.rate) > 0)) throw new Error('أدخل سعر الصرف التقديري للعملة');
-      if (all().some(z => z.car === 'deal' && z.id !== S.f.id && z.company_id === v.co && String(z.x.no).trim() === String(v.no).trim())) throw new Error('رقم الصفقة مستخدم من قبل');
-      const keep = S.f.id ? dealById(S.f.id) : null, x = { ...(keep ? keep.x : { cars: [], pays: [], docs: [] }), no: v.no.trim(), supplier: v.supplier.trim(), country: (v.country || '').trim(), cur: v.cur, rate: v.cur === 'SAR' ? 1 : n0(v.rate), advPct: v.advPct === '' ? '' : n0(v.advPct), gapPct: v.gapPct === '' ? '' : n0(v.gapPct), customsPct: v.customsPct === '' ? '' : n0(v.customsPct), estOther: v.estOther === '' ? '' : n0(v.estOther), deadline: v.deadline || '', slowDays: v.slowDays === '' || v.slowDays == null ? '' : n0(v.slowDays), alloc: v.alloc || '', note: v.note || '' };
+  if (a === 'dsave') { if (S.busy === 'dsave') return; grab(); const v = S.f.v, bad = (fid, m) => { const e = new Error(m); e.fid = fid; throw e; }; S.f.err = ''; S.f.bad = '';
+    const pctOk = (k, fid, nm, max) => { const z = String(v[k] == null ? '' : v[k]).trim(); if (z === '') return; const n = +z.replace(/,/g, ''); if (!isFinite(n) || n < 0 || (max && n > max)) bad(fid, nm + ' يجب أن تكون رقمًا' + (max ? ' بين 0 و' + max : ' موجبًا')); };
+    try {
+      if (!v.co) bad('c_co', 'اختر الشركة المستوردة'); if (!String(v.no || '').trim()) bad('c_no', 'أدخل رقم الصفقة'); if (!String(v.supplier || '').trim()) bad('c_sup', 'أدخل اسم المورد'); if (!v.cur) bad('c_cur', 'اختر عملة الصفقة');
+      if (v.cur !== 'SAR' && String(v.rate || '').trim() !== '' && !(n0(v.rate) > 0)) bad('c_rate', 'سعر الصرف يجب أن يكون رقمًا أكبر من صفر');
+      pctOk('advPct', 'c_adv', 'نسبة الدفعة المقدمة', 100); pctOk('gapPct', 'c_gap', 'نسبة الفرق المستهدف', 100); pctOk('customsPct', 'c_cus', 'نسبة الرسوم الجمركية'); pctOk('estOther', 'c_oth', 'التكاليف التقديرية');
+      if (String(v.slowDays || '').trim() !== '' && !(n0(v.slowDays) >= 1)) bad('c_slow', 'عدد الأيام يجب أن يكون 1 أو أكثر');
+      if (all().some(z => z.car === 'deal' && z.id !== S.f.id && z.company_id === v.co && String(z.x.no).trim() === String(v.no).trim())) bad('c_no', 'رقم الصفقة مستخدم من قبل في هذه الشركة');
+      const keep = S.f.id ? dealById(S.f.id) : null, x = { ...(keep ? keep.x : { cars: [], pays: [], docs: [] }), no: v.no.trim(), supplier: v.supplier.trim(), country: (v.country || '').trim(), cur: v.cur, rate: v.cur === 'SAR' ? 1 : (n0(v.rate) > 0 ? n0(v.rate) : ''), advPct: v.advPct === '' ? '' : n0(v.advPct), gapPct: v.gapPct === '' ? '' : n0(v.gapPct), customsPct: v.customsPct === '' ? '' : n0(v.customsPct), estOther: v.estOther === '' ? '' : n0(v.estOther), deadline: v.deadline || '', slowDays: v.slowDays === '' || v.slowDays == null ? '' : n0(v.slowDays), alloc: v.alloc || '', note: v.note || '' };
       if (keep && keep.company_id !== v.co && (keep.x.pays || []).length) throw new Error('لا يمكن تغيير الشركة بعد تسجيل دفعات');
       if (keep && (keep.x.alloc || '') !== (v.alloc || '') && (keep.x.docs || []).some(z => z.je && isCost(z.kind))) throw new Error('لا يمكن تغيير أساس توزيع التكاليف بعد تسجيل تكاليف لها قيود');
       if (keep && keep.x.cur !== v.cur && ((keep.x.pays || []).length || keep.x.own)) throw new Error('لا يمكن تغيير العملة بعد تسجيل دفعات');
       const rec = keep ? { ...keep, company_id: v.co } : { id: uid('car_deal'), erp: 'car', car: 'deal', erpLabel: 'صفقة سيارات', company_id: v.co, file: 'صفقة سيارات ' + x.no, type: 'صفقة سيارات', dir: 'none', at: Date.now(), by: N.ME.name, done: true, total: 0, result: '{}' };
-      const r = await putDeal(rec, x, (keep ? 'تعديل' : 'إنشاء') + ' صفقة سيارات ' + x.no); S.f = null; S.open = r.id; S.tab = keep ? S.tab : 'cars'; S.msg = keep ? 'حُفظت التعديلات.' : 'أُنشئت الصفقة. أضف سياراتها الآن.';
-    } catch (e) { S.f.err = e.message; } return; }
+      S.busy = 'dsave'; N.render(); let r; try { r = await putDeal(rec, x, (keep ? 'تعديل' : 'إنشاء') + ' صفقة سيارات ' + x.no); } catch (e) { throw new Error('تعذّر الحفظ في قاعدة البيانات' + (e && e.code === 'permission-denied' ? ': لا تملك صلاحية الحفظ. يلزم صلاحية «يعدّل» في «المستندات الذكية» و«استيراد السيارات».' : (e && e.code ? ' (' + e.code + ')' : '') + '. تحقق من الاتصال وأعد المحاولة.')); } finally { S.busy = ''; } S.f = null; S.open = r.id; S.tab = keep ? S.tab : 'cars'; S.msg = (keep ? 'حُفظت التعديلات.' : 'أُنشئت الصفقة. أضف سياراتها الآن.') + (N.CO.cur !== 'all' && N.CO.cur !== v.co ? ' الصفقة مسجّلة على «' + N.coName(v.co) + '»، ولتظهر في القوائم اختر «' + N.coName(v.co) + '» أو «كل الشركات» من شريط الشركات أعلى الصفحة.' : '');
+    } catch (e) { if (S.f) { S.f.err = e.message || 'تعذّر الحفظ'; S.f.bad = e.fid || ''; } } return; }
   if (!d && ['fxfer', 'pinv', 'pvou', 'porder', 'fcars', 'rowadd', 'fadv', 'fown', 'frecv', 'fdoc', 'fsale', 'fcoll', 'ffinal', 'fpv', 'fsave', 'approve', 'close', 'cdel', 'ddel'].includes(a)) return;
   const A = cfg(d ? d.company_id : '').acc || {};
   if (a === 'fcars') { if (d.x.approved) return; S.f = { k: 'cars', v: { rows: [{}, {}, {}] } }; return; }
@@ -396,7 +416,8 @@ export function init(NG) {
   document.addEventListener('click', async ev => { const el = ev.target.closest('[data-c]'); if (!el || el.disabled) return; const [a, ...r] = el.dataset.c.split(':');
     try { await act(a, r.join(':')); } catch (e) { CAR.S.msg = e.message || 'حدث خطأ'; } N.render();
     if (CAR.S.f && $('c_form')) $('c_form').scrollIntoView({ block: 'start' }); });
-  document.addEventListener('change', ev => { const t = ev.target, d = CAR.S.open && dealById(CAR.S.open); if (!d || !t.files || !t.files[0]) return; const f0 = t.files[0];
+  document.addEventListener('change', ev => { const t = ev.target; if (t.id === 'c_cur' && CAR.S.f && CAR.S.f.k === 'deal') { grab(); N.render(); return; }
+    const d = CAR.S.open && dealById(CAR.S.open); if (!d || !t.files || !t.files[0]) return; const f0 = t.files[0];
     const H = { c_docFile: readDoc, c_invFile: readInvoice, c_dAtt: attachDoc, c_payFile: readPay, c_ctrFile: saveContract, c_bankFile: readBank }[t.id];
     if (H) return H(d, f0).catch(e => { CAR.S.busy = ''; CAR.S.msg = e.message || 'تعذّر رفع الملف'; N.render(); }); });
 }
