@@ -1085,7 +1085,7 @@ function startSupport() {
   S.unsub = onSnapshot(col('supportProjects'), snap => {
     snap.docChanges().forEach(ch => { if (ch.type === 'removed') S.projects.delete(ch.doc.id); else { const d = ch.doc.data(); S.projects.set(ch.doc.id, { ...d, id: d.id || ch.doc.id, _docId: ch.doc.id }); } });
     supBadge(); try { updateBell(); } catch (e) {}
-    if (state.tab === 'support') renderSupport();
+    if (state.tab === 'support') { renderSupport(); if (FD.view === 'acts') renderActs(); }
   }, e => { $('supList').innerHTML = `<div class="card empty">تعذّر تحميل ملفات الدعم: ${esc(e.message)}</div>`; });
 }
 const HS_RANK = { 'تم الرفع بنجاح': 4, 'تم الاستلام': 3, 'تم إرسال رابط البيانات': 2, 'بانتظار الاستلام': 1, 'بانتظار رابط البيانات': 0 };
@@ -1335,6 +1335,7 @@ function startFolders() {
   FD.unsub = onSnapshot(col('clientFolders'), snap => {
     snap.docChanges().forEach(ch => { if (ch.type === 'removed') FD.map.delete(ch.doc.id); else FD.map.set(ch.doc.id, { ...ch.doc.data(), _docId: ch.doc.id }); });
     if (state.tab === 'support' && FD.view === 'folders') renderFolders();
+    if (state.tab === 'support' && FD.view === 'acts') renderActs();
   }, e => { $('fdGrid').innerHTML = `<div class="card empty">تعذّر تحميل ملفات العملاء: ${esc(e.message)}</div>`; });
 }
 function setSupView(v) {
@@ -1342,9 +1343,10 @@ function setSupView(v) {
   FD.view = v;
   $('supView').classList.toggle('hidden', !canSeeFolders());
   $('supView').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  $('supWork').classList.toggle('hidden', v !== 'work'); $('supFolders').classList.toggle('hidden', v !== 'folders');
+  $('supWork').classList.toggle('hidden', v !== 'work'); $('supFolders').classList.toggle('hidden', v !== 'folders'); $('supActs').classList.toggle('hidden', v !== 'acts');
   $('supAddTask').classList.toggle('hidden', v !== 'work' || !canManageSupport());
   if (v === 'folders') { startFolders(); renderFolders(); }
+  if (v === 'acts') { startFolders(); startSupport(); renderActs(); }
 }
 // الفلاتر السريعة من لوحة المتابعة (نفس بنود لوحة التحكم في الشيت)
 let FD_DUP = new Set(), FD_DKEY = new Map();
@@ -1837,7 +1839,12 @@ $('supFolders').addEventListener('click', e => {
   const op = e.target.closest('[data-fdopen]'); if (op) openFolder(op.dataset.fdopen);
 });
 $('fdDocs').addEventListener('change', e => { const inp = e.target.closest('[data-fdup]'); if (inp) { const fl = [...inp.files]; inp.value = ''; fdUpload(inp.dataset.fdup, fl); } });
-$('fdRepStaff').onclick = () => { setTab('reports'); RP.type = 'supstaff'; const b = document.querySelector('#repTypes [data-rtype="supstaff"]'); if (b) b.click(); runReport(); };
+$('fdRepStaff').onclick = () => setSupView('acts');
+$('saEmp').onchange = e => { SA.emp = e.target.value; renderActs(); }; $('saType').onchange = e => { SA.type = e.target.value; renderActs(); };
+$('saRange').onchange = e => { SA.range = e.target.value; renderActs(); }; $('saFrom').onchange = e => { SA.from = e.target.value; renderActs(); }; $('saTo').onchange = e => { SA.to = e.target.value; renderActs(); };
+$('saQ').oninput = e => { SA.q = e.target.value; renderActs(); }; $('saXls').onclick = saExcel;
+$('saClear').onclick = () => { Object.assign(SA, { emp: '', type: '', range: 'month', from: '', to: '', q: '' }); $('saQ').value = ''; renderActs(); };
+$('supActs').addEventListener('click', e => { const t = e.target.closest('[data-satype]'); if (t) { SA.type = t.dataset.satype; renderActs(); return; } const m = e.target.closest('[data-saemp]'); if (m) { SA.emp = SA.emp === m.dataset.saemp ? '' : m.dataset.saemp; renderActs(); } });
 $('fdRep').onclick = () => { setTab('reports'); RP.type = 'folders'; const b = document.querySelector('#repTypes [data-rtype="folders"]'); if (b) b.click(); runReport(); };
 $('fdDocs').addEventListener('click', e => { const ai = e.target.closest('[data-fdai]'); if (ai) { const [k, i] = ai.dataset.fdai.split('|'); fdAiReview(k, +i); return; } });
 $('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
@@ -3055,6 +3062,76 @@ function repSupport(from, to, empId) {
     <div class="rsec"><h3>الملفات المسلّمة للعملاء (${done.length})</h3>${done.length ? `<table class="rtbl">${head}<tbody>${pRows(done)}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>
     <div class="rsec"><h3>الملفات المستلمة (${recv.length})</h3>${recv.length ? `<table class="rtbl">${head}<tbody>${pRows(recv)}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>
     <div class="rsec"><h3>المهام المتأخرة (${late.length})</h3>${late.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th class="l">المهمة</th><th>المسؤول</th><th>تاريخ التسليم</th><th>الحالة</th></tr></thead><tbody>${late.map((t, i) => `<tr><td>${i + 1}</td><td class="l">${esc(t.client)}</td><td class="l">${esc(t.title)}</td><td>${esc(t.agent || '')}</td><td>${fmtDate(t.due)}</td><td>${esc(t.status || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا توجد مهام متأخرة</div>'}</div>`;
+}
+const SA_TYPES = ['رفع مستند', 'خطوة دعم', 'تواصل مع العميل', 'حل بلاغ', 'استلام ملف من المبيعات', 'تسليم الملف للعميل', 'مهمة منجزة', 'تذكير العميل', 'تعطّل', 'تحديث الملف', 'إنشاء ملف', 'بلاغ'];
+// كل إجراءات الدعم الفني المسجلة (بدون تصفية بالتاريخ): [{by, at, client, type, what}]
+function supActsAll() {
+  const acts = [];
+  const ms = v => !v ? 0 : (typeof v === 'number' ? v : (new Date(v).getTime() || 0));
+  const add = (by, at, client, type, what) => { at = ms(at); if (!at) return; acts.push({ by: String(by || '').trim() || 'غير مسجّل', at, client: client || '—', type, what: what || '' }); };
+  for (const f of fdLive()) {
+    const cn = f.clientName;
+    for (const x of (f.log || [])) {
+      const w = String(x.what || '');
+      if (/^إرفاق \d+ ملف/.test(w) || w.startsWith('تواصل مع العميل')) continue;
+      const type = /^خطوة «/.test(w) ? 'خطوة دعم' : /^بلاغ/.test(w) ? 'بلاغ' : /^تعطّل|^زال التعطّل/.test(w) ? 'تعطّل' : /تذكير/.test(w) ? 'تذكير العميل' : w.startsWith('إنشاء') ? 'إنشاء ملف' : 'تحديث الملف';
+      add(x.by, x.at, cn, type, w);
+    }
+    for (const [k, arr] of Object.entries(f.files || {})) {
+      const lab = k === 'other' ? 'ملفات أخرى' : (FD_DOCS.find(z => z[0] === k) || [, k])[1];
+      for (const x of (Array.isArray(arr) ? arr : [])) add(x.by || f.updatedBy, x.uploadedAt, cn, 'رفع مستند', `${lab}: ${x.name || ''}`);
+    }
+    for (const c of (f.contacts || [])) add(c.by, c.at, cn, 'تواصل مع العميل', `${c.way || ''}: ${c.note || ''}`);
+    for (const t of (f.tickets || [])) if (t.status === 'done' && t.doneAt) add(t.doneBy || t.by, t.doneAt, cn, 'حل بلاغ', t.title);
+  }
+  for (const p of liveProjects()) {
+    add(p.receivedBy, p.receivedAt, p.clientName, 'استلام ملف من المبيعات', '');
+    add(p.completedBy || p.receivedBy, p.completedAt, p.clientName, 'تسليم الملف للعميل', '');
+    for (const t of liveSTasks(p)) if (isDoneSt(t.status)) add(t.agent, t.completedAt, p.clientName, 'مهمة منجزة', t.title);
+  }
+  return acts;
+}
+// ---------- شاشة «متابعة الإجراءات» داخل صفحة الدعم الفني ----------
+const SA = { emp: '', type: '', range: 'month', from: '', to: '', q: '' };
+function saPeriod() {
+  const t = cairoDate(), m = t.slice(0, 7);
+  switch (SA.range) {
+    case 'today': return [t, t];
+    case 'yest': { const y = addDays(t, -1); return [y, y]; }
+    case '7': return [addDays(t, -6), t];
+    case 'month': return [m + '-01', t];
+    case 'last': { const d = new Date(m + '-15T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); const lm = d.toISOString().slice(0, 7); const e = new Date(m + '-01T12:00:00Z'); e.setUTCDate(0); return [lm + '-01', e.toISOString().slice(0, 10)]; }
+    case 'custom': return [SA.from || '2000-01-01', SA.to || t];
+    default: return ['2000-01-01', '2999-12-31'];
+  }
+}
+function saFiltered(skip) {
+  const [from, to] = saPeriod(), q = plain(SA.q);
+  return supActsAll().filter(x => { const d = cairoDate(new Date(x.at)); return d >= from && d <= to; })
+    .filter(x => (skip === 'emp' || !SA.emp || x.by === SA.emp) && (skip === 'type' || !SA.type || x.type === SA.type) && (!q || plain(x.client).includes(q) || plain(x.what).includes(q)))
+    .sort((a, b) => b.at - a.at);
+}
+function renderActs() {
+  if (!$('supActs') || $('supActs').classList.contains('hidden')) return;
+  const keep = (id, html, v) => { $(id).innerHTML = html; $(id).value = v; };
+  const base = saFiltered('emp'), byEmp = new Map(); base.forEach(x => byEmp.set(x.by, (byEmp.get(x.by) || 0) + 1));
+  if (SA.emp && !byEmp.has(SA.emp)) byEmp.set(SA.emp, 0);
+  const names = [...byEmp.keys()].sort((x, y) => byEmp.get(y) - byEmp.get(x));
+  keep('saEmp', '<option value="">كل الموظفين</option>' + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join(''), SA.emp);
+  keep('saType', '<option value="">كل أنواع الإجراءات</option>' + SA_TYPES.map(t => `<option>${t}</option>`).join(''), SA.type);
+  $('saRange').value = SA.range; $('saFrom').classList.toggle('hidden', SA.range !== 'custom'); $('saTo').classList.toggle('hidden', SA.range !== 'custom');
+  const noType = saFiltered('type'), list = saFiltered('');
+  $('saKpis').innerHTML = SA_TYPES.map(t => { const n = noType.filter(x => x.type === t).length; return n || SA.type === t ? `<div class="fstat ${SA.type === t ? 'on' : ''}" data-satype="${esc(t)}"><span>${esc(t)}</span><b>${n}</b></div>` : ''; }).join('') + `<div class="fstat tot ${SA.type ? '' : 'on'}" data-satype=""><span>إجمالي الإجراءات</span><b>${noType.length}</b></div>`;
+  $('saEmps').innerHTML = names.length ? names.map(n => `<div class="fstat ${SA.emp === n ? 'on' : ''}" data-saemp="${esc(n)}"><span>${esc(n)}</span><b>${byEmp.get(n)}</b></div>`).join('') : '<div class="empty">لا توجد إجراءات في هذه الفترة</div>';
+  const when = at => `${fmtDate(cairoDate(new Date(at)))} ${fmtTime(at)}`, cap = 400;
+  $('saCount').textContent = `المعروض: ${Math.min(list.length, cap)} من ${list.length}`;
+  $('saTable').innerHTML = list.length ? `<table class="rtbl"><thead><tr><th>#</th><th>التاريخ والوقت</th><th class="l">الموظف</th><th class="l">العميل</th><th>الإجراء</th><th class="l">التفاصيل</th></tr></thead><tbody>${list.slice(0, cap).map((x, i) => `<tr><td>${i + 1}</td><td>${esc(when(x.at))}</td><td class="l">${esc(x.by)}</td><td class="l">${esc(x.client)}</td><td>${esc(x.type)}</td><td class="l note">${esc(x.what)}</td></tr>`).join('')}</tbody></table>${list.length > cap ? '<div class="small muted" style="margin-top:6px">ضيّق الفترة أو اختر موظفًا لعرض باقي الإجراءات</div>' : ''}` : '<div class="card empty">لا توجد إجراءات مطابقة</div>';
+}
+function saExcel() {
+  const list = saFiltered(''), [from, to] = saPeriod();
+  const rows = list.map(x => `<tr><td>${esc(fmtDate(cairoDate(new Date(x.at))))}</td><td>${esc(fmtTime(x.at))}</td><td>${esc(x.by)}</td><td>${esc(x.client)}</td><td>${esc(x.type)}</td><td>${esc(x.what)}</td></tr>`).join('');
+  const html = `<html dir="rtl"><head><meta charset="utf-8"></head><body><table border="1"><tr><td colspan="6"><b>متابعة إجراءات الدعم الفني — ${esc(fmtDate(from))} إلى ${esc(fmtDate(to))}${SA.emp ? ' — ' + esc(SA.emp) : ''}</b></td></tr><tr><th>التاريخ</th><th>الوقت</th><th>الموظف</th><th>العميل</th><th>الإجراء</th><th>التفاصيل</th></tr>${rows}</table></body></html>`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + html], { type: 'application/vnd.ms-excel;charset=utf-8' })); a.download = 'إجراءات-الدعم-الفني.xls'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 function repSupStaff(from, to, empId) {
   RP.sheet = null; RP.rows = null;
