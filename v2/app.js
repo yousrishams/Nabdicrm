@@ -2629,7 +2629,6 @@ const REP_TYPES = [
   { id: 'monthly', icon: 'fa-chart-column', t: 'المقارنة الشهرية', d: 'نفس المؤشرات لعدة شهور جنبًا إلى جنب لمتابعة تطور الفريق' },
   { id: 'clients', icon: 'fa-user-plus', t: 'تقرير العملاء الجدد', d: 'العملاء المسجلون خلال الفترة' },
   { id: 'support', icon: 'fa-headset', t: 'تقرير الدعم الفني', d: 'الملفات المستلمة والمنجزة والمتأخرة' },
-  { id: 'supstaff', icon: 'fa-user-gear', t: 'تقرير إجراءات موظفي الدعم الفني', d: 'تفصيل ما نفّذه كل موظف: المستندات المرفوعة واحدًا واحدًا، الخطوات، التواصل، البلاغات، واستلام الملفات وتسليمها', sup: true },
   { id: 'folders', icon: 'fa-folder-open', t: 'تقرير ملفات العملاء', d: 'العقود والمستندات الناقصة وحالة الرفع لكل عميل، وما تم إنجازه خلال الفترة', sup: true },
   { id: 'contracts', icon: 'fa-file-signature', t: 'تقرير متابعة التعاقدات (تجريبي)', d: 'العقود الموقّعة من الطرفين أو من نبضي فقط، ومرحلة رفع البيانات على المنصة لكل جهة', mgr: true },
   { id: 'kpi', icon: 'fa-trophy', t: 'تقييم الأداء الشهري', d: 'درجات الموظفين والموظف المثالي (اختر موظفًا أو الكل)' }
@@ -2727,7 +2726,6 @@ async function runReport() {
       const pr = prev ? computeDash({ from: addDays(from, -n), to: addDays(from, -1), ...prev }, dept, empId) : null; RP.prev = pr;
       html = repConv(r, rAll, pr);
     } else if (type.id === 'folders') { if (!canSeeFolders()) throw new Error('هذا التقرير متاح للإدارة ومشرفي الدعم الفني'); startFolders(); await new Promise(r => setTimeout(r, FD.map.size ? 0 : 2500)); html = repFolders(from, to, $('repEmp').value); }
-    else if (type.id === 'supstaff') { if (!canSeeFolders()) throw new Error('هذا التقرير متاح للإدارة ومشرفي الدعم الفني'); startFolders(); startSupport(); await new Promise(r => setTimeout(r, (FD.map.size && S.projects.size) ? 0 : 3000)); html = repSupStaff(from, to, empId); }
     else if (type.id === 'support') { startSupport(); await new Promise(r => setTimeout(r, S.projects.size ? 0 : 1500)); html = repSupport(from, to, empId); }
     else {
       const n = daysBetween(from, to).length;
@@ -3073,7 +3071,7 @@ function supActsAll() {
     const cn = f.clientName;
     for (const x of (f.log || [])) {
       const w = String(x.what || '');
-      if (/^إرفاق \d+ ملف/.test(w) || w.startsWith('تواصل مع العميل')) continue;
+      if (/^إرفاق \d+ ملف/.test(w) || w.startsWith('تواصل مع العميل') || w.startsWith('إنشاء الملف تلقائيًا')) continue; // الإنشاء التلقائي من المبيعات ليس إجراءً للدعم
       const type = /^خطوة «/.test(w) ? 'خطوة دعم' : /^بلاغ/.test(w) ? 'بلاغ' : /^تعطّل|^زال التعطّل/.test(w) ? 'تعطّل' : /تذكير/.test(w) ? 'تذكير العميل' : w.startsWith('إنشاء') ? 'إنشاء ملف' : 'تحديث الملف';
       add(x.by, x.at, cn, type, w);
     }
@@ -3089,7 +3087,8 @@ function supActsAll() {
     add(p.completedBy || p.receivedBy, p.completedAt, p.clientName, 'تسليم الملف للعميل', '');
     for (const t of liveSTasks(p)) if (isDoneSt(t.status)) add(t.agent, t.completedAt, p.clientName, 'مهمة منجزة', t.title);
   }
-  return acts;
+  const sup = new Set(state.employees.filter(hasSupport).map(e => normName(e.name)));
+  return acts.filter(x => sup.has(normName(x.by)));
 }
 // ---------- شاشة «متابعة الإجراءات» داخل صفحة الدعم الفني ----------
 const SA = { emp: '', type: '', range: 'month', from: '', to: '', q: '' };
@@ -3132,56 +3131,6 @@ function saExcel() {
   const rows = list.map(x => `<tr><td>${esc(fmtDate(cairoDate(new Date(x.at))))}</td><td>${esc(fmtTime(x.at))}</td><td>${esc(x.by)}</td><td>${esc(x.client)}</td><td>${esc(x.type)}</td><td>${esc(x.what)}</td></tr>`).join('');
   const html = `<html dir="rtl"><head><meta charset="utf-8"></head><body><table border="1"><tr><td colspan="6"><b>متابعة إجراءات الدعم الفني — ${esc(fmtDate(from))} إلى ${esc(fmtDate(to))}${SA.emp ? ' — ' + esc(SA.emp) : ''}</b></td></tr><tr><th>التاريخ</th><th>الوقت</th><th>الموظف</th><th>العميل</th><th>الإجراء</th><th>التفاصيل</th></tr>${rows}</table></body></html>`;
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + html], { type: 'application/vnd.ms-excel;charset=utf-8' })); a.download = 'إجراءات-الدعم-الفني.xls'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-}
-function repSupStaff(from, to, empId) {
-  RP.sheet = null; RP.rows = null;
-  const emp = state.employees.find(e => e.id === empId);
-  const inR = ms => { if (!ms) return false; const d = cairoDate(new Date(ms)); return d >= from && d <= to; };
-  const ms = v => !v ? 0 : (typeof v === 'number' ? v : (new Date(v).getTime() || 0));
-  const acts = [];
-  const add = (by, at, client, type, what) => { at = ms(at); if (!at || !inR(at)) return; acts.push({ by: String(by || '').trim() || 'غير مسجّل', at, client: client || '—', type, what: what || '' }); };
-  const files = fdLive();
-  for (const f of files) {
-    const cn = f.clientName;
-    for (const x of (f.log || [])) {
-      const w = String(x.what || '');
-      if (/^إرفاق \d+ ملف/.test(w) || w.startsWith('تواصل مع العميل')) continue; // تُعرض تفصيليًا من بيانات الملفات والتواصل
-      const type = /^خطوة «/.test(w) ? 'خطوة دعم' : /^بلاغ/.test(w) ? 'بلاغ' : /^تعطّل|^زال التعطّل/.test(w) ? 'تعطّل' : /تذكير/.test(w) ? 'تذكير العميل' : w.startsWith('إنشاء') ? 'إنشاء ملف' : 'تحديث الملف';
-      add(x.by, x.at, cn, type, w);
-    }
-    for (const [k, arr] of Object.entries(f.files || {})) {
-      const lab = k === 'other' ? 'ملفات أخرى' : (FD_DOCS.find(z => z[0] === k) || [, k])[1];
-      for (const x of (Array.isArray(arr) ? arr : [])) add(x.by || f.updatedBy, x.uploadedAt, cn, 'رفع مستند', `${lab}: ${x.name || ''}`);
-    }
-    for (const c of (f.contacts || [])) add(c.by, c.at, cn, 'تواصل مع العميل', `${c.way || ''}: ${c.note || ''}`);
-    for (const t of (f.tickets || [])) if (t.status === 'done' && t.doneAt) add(t.doneBy || t.by, t.doneAt, cn, 'حل بلاغ', t.title);
-  }
-  const ps = liveProjects();
-  for (const p of ps) {
-    add(p.receivedBy, p.receivedAt, p.clientName, 'استلام ملف من المبيعات', '');
-    add(p.completedBy || p.receivedBy, p.completedAt, p.clientName, 'تسليم الملف للعميل', '');
-    for (const t of liveSTasks(p)) if (isDoneSt(t.status)) add(t.agent, t.completedAt, p.clientName, 'مهمة منجزة', t.title);
-  }
-  const mine = emp ? acts.filter(x => normName(x.by) === normName(emp.name)) : acts;
-  const by = new Map();
-  for (const x of mine) { const r = by.get(x.by) || { n: 0, t: {} }; r.n++; r.t[x.type] = (r.t[x.type] || 0) + 1; by.set(x.by, r); }
-  const TY = ['رفع مستند', 'خطوة دعم', 'تواصل مع العميل', 'حل بلاغ', 'استلام ملف من المبيعات', 'تسليم الملف للعميل', 'مهمة منجزة', 'تذكير العميل', 'تعطّل', 'تحديث الملف'];
-  // وضع الملفات الحالي لكل موظف (مسندة إليه)
-  const own = new Map();
-  for (const f of files) { const k = String(f.agent || '').trim(); if (!k) continue; const r = own.get(k) || { n: 0, late: 0, blk: 0, tk: 0 }; r.n++; const s = fdStepState(f, FD.tgt); if (s.late) r.late++; if (fdBlocked(f)) r.blk++; r.tk += fdOpenTk(f).length; own.set(k, r); }
-  const names = [...by.keys()].sort((x, y) => by.get(y).n - by.get(x).n);
-  const tbl = (head, rows, empty = 'لا يوجد') => rows.length ? `<table class="rtbl"><thead><tr>${head.map((h, i) => `<th${i === 1 ? ' class="l"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>` : `<div class="rempty">${empty}</div>`;
-  const cnt = ty => mine.filter(x => x.type === ty).length;
-  const when = at => `${fmtDate(cairoDate(new Date(at)))} ${fmtTime(at)}`;
-  const sum = names.map((n, i) => { const r = by.get(n), o = own.get(n) || { n: 0, late: 0, blk: 0, tk: 0 };
-    return `<tr><td>${i + 1}</td><td class="l">${esc(n)}</td><td><b>${r.n}</b></td>${TY.slice(0, 8).map(t => `<td>${r.t[t] || 0}</td>`).join('')}<td>${o.n}</td><td>${o.late}</td><td>${o.blk}</td><td>${o.tk}</td></tr>`; });
-  const detail = names.map(n => { const list = mine.filter(x => x.by === n).sort((x, y) => y.at - x.at);
-    return `<div class="rsec"><h3>${esc(n)} — ${list.length} إجراء</h3>${tbl(['#', 'التاريخ والوقت', 'العميل', 'نوع الإجراء', 'التفاصيل'], list.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(when(x.at))}</td><td class="l">${esc(x.client)}</td><td>${esc(x.type)}</td><td class="note">${esc(x.what)}</td></tr>`))}</div>`; }).join('');
-  return `<div class="rnote">يعرض هذا التقرير الإجراءات المسجّلة في ملفات العملاء ومتابعة الدعم خلال الفترة المختارة${emp ? ` للموظف ${esc(emp.name)}` : ' لكل موظف'}، مرتبة من الأحدث إلى الأقدم.</div>
-  <div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('إجمالي الإجراءات', mine.length)}${rk('مستندات مرفوعة', cnt('رفع مستند'))}${rk('خطوات دعم منجزة', cnt('خطوة دعم'))}${rk('تواصل مع العملاء', cnt('تواصل مع العميل'))}${rk('بلاغات تم حلها', cnt('حل بلاغ'))}${rk('ملفات مستلمة', cnt('استلام ملف من المبيعات'))}${rk('ملفات مسلّمة للعملاء', cnt('تسليم الملف للعميل'))}${rk('مهام منجزة', cnt('مهمة منجزة'))}</div></div>
-  <div class="rsec"><h3>ملخص الإجراءات لكل موظف</h3>${tbl(['#', 'الموظف', 'الإجمالي', ...TY.slice(0, 8), 'ملفات مسندة', 'متأخرة', 'متعطلة', 'بلاغات مفتوحة'], sum, 'لا توجد إجراءات مسجلة خلال الفترة')}</div>
-  ${detail}
-  <div class="rsign"><div>توقيع مشرف الدعم الفني: ....................</div><div>اعتماد الإدارة: ....................</div></div>`;
 }
 function repFolders(from, to, empId) {
   RP.sheet = null; RP.rows = null;
