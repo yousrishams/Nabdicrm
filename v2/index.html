@@ -160,6 +160,7 @@
         <div class="fdash">
           <div class="card"><h3><i class="fa-solid fa-gauge-high"></i> لوحة متابعة ملفات العملاء</h3><div id="fdStats" class="fstats"></div></div>
           <div class="card"><h3><i class="fa-solid fa-stethoscope"></i> العملاء حسب التخصص</h3><div id="fdSpec" class="fstats spec"></div></div>
+          <div class="card"><h3><i class="fa-solid fa-triangle-exclamation"></i> أسباب تعطّل الملفات</h3><div id="fdBlockRep" class="fstats spec"></div></div>
         </div>
         <div class="card filters">
           <div class="frow fdtools">
@@ -173,6 +174,7 @@
             <button class="btn line sm hidden" id="fdImport"><i class="fa-solid fa-file-import"></i> استيراد من الشيت</button>
             <button class="btn line sm" id="fdRep"><i class="fa-solid fa-file-lines"></i> تقرير ملفات العملاء</button>
             <button class="btn line sm" id="fdXls"><i class="fa-solid fa-file-excel"></i> تصدير Excel</button>
+            <button class="btn line sm hidden" id="fdTgt"><i class="fa-solid fa-stopwatch"></i> مدد الخطوات</button>
             <button class="btn line sm hidden" id="fdTidy"><i class="fa-solid fa-wand-magic-sparkles"></i> توحيد البيانات</button>
             <button class="btn line sm" id="fdClear"><i class="fa-solid fa-filter-circle-xmark"></i> مسح الفلاتر</button>
             <span class="muted small" id="fdCount"></span>
@@ -430,6 +432,13 @@
       <div><label>حالة الرفع</label><select id="fdUpload"></select></div>
       <div><label>تسليم لوحة التحكم (الداش بورد)</label><select id="fdDash"><option value="">لم يتم</option><option value="تم">تم</option></select></div>
     </div>
+    <div class="fsec">خطوات الدعم الفني <span class="muted small" id="fdStepsHint"></span></div>
+    <div id="fdSteps" class="fdsteps"></div>
+    <div class="fsec">تعطّل الملف</div>
+    <div class="grid2">
+      <div><label>سبب التعطّل (اتركه فارغًا إن لم يكن الملف متعطلًا)</label><select id="fdBlock"></select></div>
+      <div><label>تفاصيل السبب</label><input id="fdBlockNote" placeholder="مثال: ينتظر صورة السجل التجاري"></div>
+    </div>
     <label>حالة العميل</label><textarea id="fdStatus" rows="2" placeholder="وصف مختصر لموقف العميل الحالي"></textarea>
     <label>آخر تحديث</label><input id="fdLast" placeholder="آخر ما تم مع العميل">
     <label>الملف (رابط Google Drive أو اسم المجلد)</label><input id="fdFile" placeholder="https://drive.google.com/…">
@@ -444,6 +453,18 @@
       <button id="fdDel" class="btn danger hidden">حذف</button>
     </div>
     <div id="fdMsg" class="msg"></div>
+  </div>
+</div>
+
+<!-- مدد خطوات الدعم الفني -->
+<div id="fdTgtModal" class="modal hidden">
+  <div class="sheet">
+    <button class="x" data-close="fdTgtModal">×</button>
+    <h2><i class="fa-solid fa-stopwatch"></i> المدة المستهدفة لكل خطوة</h2>
+    <p class="small muted">عدد الأيام المسموح بها لإنجاز الخطوة بعد إنجاز التي قبلها. اترك الخانة فارغة إن لم تُرد مدة لها، فلا يُحتسب تأخير عليها.</p>
+    <div id="fdTgtBody"></div>
+    <button id="fdTgtSave" class="btn primary block">حفظ المدد</button>
+    <div id="fdTgtMsg" class="msg"></div>
   </div>
 </div>
 
@@ -595,6 +616,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=305"></script>
+<script type="module" src="./app.js?v=306"></script>
 </body>
 </html>

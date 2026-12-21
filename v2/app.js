@@ -1281,7 +1281,27 @@ async function saveHandoff() {
 const FD_DOCS = [['cr', 'السجل التجاري'], ['vat', 'الشهادة الضريبية'], ['license', 'الترخيص'], ['address', 'العنوان الوطني'], ['iban', 'الآيبان'], ['logo', 'اللوجو'], ['media', 'صور الباقات والعروض والمنتجات'], ['doctors', 'صور الأطباء']];
 const FD_UP = [['done', 'تم الرفع بالكامل', '#16a34a'], ['progress', 'جاري الرفع', '#7c3aed'], ['basic', 'رفع البيانات الأساسية', '#2563eb'], ['none', 'لم يتم الرفع', '#dc2626']];
 const fdUpLabel = k => (FD_UP.find(x => x[0] === k) || FD_UP[3])[1];
-const FD = { map: new Map(), unsub: null, view: 'work', f: { q: '', spec: '', miss: '', up: '', stat: '' }, cur: null, docs: {} };
+const FD = { map: new Map(), unsub: null, view: 'work', f: { q: '', spec: '', miss: '', up: '', stat: '' }, cur: null, docs: {}, steps: {}, tgt: {} };
+// خطوات الدعم الفني الثابتة، والمدة المستهدفة لكل خطوة (يحددها المدير، وتبقى فارغة حتى يحددها)
+const FD_STEPS = [['recv', 'استلام الملف من المبيعات'], ['docs', 'مراجعة المستندات'], ['upload', 'رفع البيانات على المنصة'], ['review', 'مراجعة الرفع'], ['activate', 'تفعيل الجهة'], ['train', 'تدريب العميل'], ['handover', 'التسليم النهائي']];
+const FD_BLOCKS = ['مستند ناقص', 'العميل لا يرد', 'مشكلة في المنصة', 'بانتظار قرار الإدارة', 'أخرى'];
+const DAY_MS = 864e5;
+// التتبع يبدأ فقط حين يُسجَّل «استلام الملف»؛ لذلك لا يظهر تأخير على الملفات القديمة
+const fdTracked = f => !!f?.steps?.recv?.at;
+function fdStepState(f, tgt) {
+  const steps = f?.steps || {}; if (!fdTracked(f)) return { tracked: false };
+  let base = steps.recv.at, cur = null, due = null, late = false;
+  for (let i = 1; i < FD_STEPS.length; i++) {
+    const k = FD_STEPS[i][0];
+    if (steps[k]?.at) { base = steps[k].at; continue; }
+    cur = FD_STEPS[i]; const d = Number(tgt?.[k]);
+    if (d > 0) { due = base + d * DAY_MS; late = Date.now() > due; }
+    break;
+  }
+  return { tracked: true, cur, due, late, finished: !cur };
+}
+const fdBlocked = f => !!f?.block?.reason;
+
 const yes = v => String(v || '').trim() === 'نعم';
 const fdMissing = (f, k) => { const v = String(f.docs?.[k] || '').trim(); return v !== 'نعم' && v !== 'لا يوجد'; };
 const fdNeeded = f => FD_DOCS.filter(([k]) => String(f.docs?.[k] || '').trim() !== 'لا يوجد');
@@ -1294,6 +1314,7 @@ const fdCanDocs = f => canEditFolders() || fdMine(f);
 const canSeeFolders = () => canManageSupport();
 function startFolders() {
   if (FD.unsub) return;
+  getDoc(doc(col('settings'), 'supportSteps')).then(s => { FD.tgt = s.exists() ? (s.data().days || {}) : {}; if (FD.view === 'folders') renderFolders(); }).catch(() => {});
   FD.unsub = onSnapshot(col('clientFolders'), snap => {
     snap.docChanges().forEach(ch => { if (ch.type === 'removed') FD.map.delete(ch.doc.id); else FD.map.set(ch.doc.id, { ...ch.doc.data(), _docId: ch.doc.id }); });
     if (state.tab === 'support' && FD.view === 'folders') renderFolders();
@@ -1344,6 +1365,8 @@ const FD_STATS = [
   ['u_basic', 'رفع البيانات الأساسية', f => f.uploadStatus === 'basic', '#2563eb'],
   ['u_progress', 'جاري الرفع', f => f.uploadStatus === 'progress', '#7c3aed'],
   ['remind', 'تحتاج تذكيرًا الآن', f => fdNeedsRemind(f), '#e11d48'],
+  ['st_late', 'متأخرة عن مدة الخطوة', f => fdStepState(f, FD.tgt).late, '#dc2626'],
+  ['st_block', 'ملفات متعطلة', f => fdBlocked(f), '#e11d48'],
   ['fromsales', 'ملفات جديدة من المبيعات', f => f.source === 'sales' && f.uploadStatus === 'none', '#0891b2'],
   ['expiring', 'مستندات تنتهي خلال 30 يومًا', f => fdExpSoon(f).length > 0, '#d97706'],
   ['dups', 'ملفات متكررة (نفس الاسم أو الجوال)', f => FD_DUP.has(f._docId), '#be123c']
@@ -1408,6 +1431,9 @@ function renderFolders() {
   const specs = new Map();
   for (const f of all) { const k = specKey(f.specialty); if (!k) continue; const r = specs.get(k) || { l: String(f.specialty).trim(), n: 0 }; r.n++; specs.set(k, r); }
   const sl = [...specs.entries()].sort((a, b) => b[1].n - a[1].n);
+  { const br = new Map(); for (const f of all) if (fdBlocked(f)) br.set(f.block.reason, (br.get(f.block.reason) || 0) + 1);
+    $('fdBlockRep').innerHTML = br.size ? [...br.entries()].sort((x, y) => y[1] - x[1]).map(([r, n]) => `<div class="fstat"><span>${esc(r)}</span><b>${n}</b></div>`).join('') : '<div class="empty">لا توجد ملفات متعطلة</div>'; }
+  $('fdTgt').classList.toggle('hidden', !isMgr());
   $('fdSpec').innerHTML = sl.length ? sl.map(([k, r]) => `<div class="fstat ${FD.f.spec === k ? 'on' : ''}" data-fdspec="${esc(k)}"><span>${esc(r.l)}</span><b>${r.n}</b></div>`).join('') + `<div class="fstat tot"><span>الإجمالي</span><b>${all.length}</b></div>` : '<div class="empty">لا توجد بيانات</div>';
   // قوائم الفلاتر
   const keep = (id, html) => { const v = $(id).value; $(id).innerHTML = html; $(id).value = v; };
@@ -1421,6 +1447,13 @@ function renderFolders() {
   $('fdCount').textContent = `المعروض: ${list.length} من ${all.length}`;
   $('fdGrid').innerHTML = list.length ? list.map(fdCard).join('') : `<div class="card empty" style="grid-column:1/-1">${all.length ? 'لا توجد ملفات مطابقة للبحث' : 'لا توجد ملفات بعد. ابدأ بإضافة ملف عميل أو استيراد بيانات الشيت.'}</div>`;
 }
+function fdStepHtml(f) {
+  const s = fdStepState(f, FD.tgt), out = [];
+  if (fdBlocked(f)) out.push(`<div class="small" style="background:#fff1f2;color:#9f1239;border-radius:8px;padding:5px 8px;margin-top:4px"><b>متعطل:</b> ${esc(f.block.reason)}${f.block.note ? ' — ' + esc(f.block.note) : ''}</div>`);
+  if (s.tracked && !s.finished) out.push(`<div class="small ${s.late ? 'red' : 'muted'}" style="font-weight:700;margin-top:3px"><i class="fa-solid fa-list-check"></i> الخطوة الحالية: ${esc(s.cur[1])}${s.late ? ` — متأخرة ${Math.max(1, Math.floor((Date.now() - s.due) / DAY_MS))} يوم` : (s.due ? ` — المطلوب قبل ${esc(new Date(s.due).toLocaleDateString('ar-EG'))}` : '')}</div>`);
+  else if (s.tracked) out.push('<div class="small" style="color:var(--grn);font-weight:700;margin-top:3px"><i class="fa-solid fa-circle-check"></i> اكتملت كل الخطوات</div>');
+  return out.join('');
+}
 function fdCard(f) {
   const need = fdNeeded(f), done = fdDoneDocs(f), p = pct(done, need.length);
   const miss = need.filter(([k]) => fdMissing(f, k)).map(([, l]) => l);
@@ -1432,6 +1465,7 @@ function fdCard(f) {
       <div class="sub">${esc(f.specialty || 'بدون تخصص')}${f.agent ? ` · الموظف: <b>${esc(f.agent)}</b>` : ''}</div></div>${canDeleteFiles() ? `<button class="iconbtn" data-fddel="${esc(f._docId)}" title="حذف الملف (مكرر)"><i class="fa-solid fa-trash" style="color:#dc2626"></i></button>` : ''}</div>
     <div class="tags">${f.source === 'sales' && f.uploadStatus === 'none' ? '<span class="hs ret">جديد من المبيعات</span>' : ''}<span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || 'غير مكتمل')}</span><span class="hs" style="background:${up[2]}1a;color:${up[2]}">${esc(up[1])}</span>${f.dashboard === 'تم' ? '<span class="hs sent">تم تسليم الداش بورد</span>' : ''}</div>
     <div class="prog"><i style="width:${p}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}</div>
+    ${fdStepHtml(f)}
     ${miss.length ? `<div class="miss">${miss.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--grn);font-weight:700"><i class="fa-solid fa-circle-check"></i> جميع المستندات مكتملة</div>'}
     ${FD_DWHY.has(f._docId) ? `<div class="small" style="background:#fff1f2;color:#9f1239;border-radius:8px;padding:5px 8px;margin-top:4px"><b>مشتبه بتكراره:</b> ${esc(FD_DWHY.get(f._docId).join(' | '))}</div>` : ''}
     ${f.lastUpdate ? `<div class="small muted">آخر تحديث: ${esc(f.lastUpdate)}</div>` : ''}
@@ -1455,6 +1489,16 @@ function renderFdDocs() {
   $('fdDocs').innerHTML = sec(['fa-id-card', 'الملف الأساسي — الأوراق الثبوتية'], 'السجل التجاري، الشهادة الضريبية، الترخيص، العنوان الوطني، الآيبان', FD_DOCS.filter(([k]) => FD_BASIC.includes(k)))
     + sec(['fa-layer-group', 'ملف البيانات الإضافية — بيانات العرض على المنصة'], 'الشعار، الخدمات والباقات والأسعار، الأطباء، وأي بيانات ستُرفع على المنصة', FD_DOCS.filter(([k]) => !FD_BASIC.includes(k))) + ''
     + `<div class="fddoc" style="grid-column:1/-1"><b>ملفات أخرى (عقد موقّع، قائمة خدمات، أسعار…)</b>${fdFilesHtml('other')}</div>`;
+}
+function renderFdSteps() {
+  const f = FD.cur ? FD.map.get(FD.cur) : null, ed = fdCanDocs(f) || (!FD.cur && canEditFolders());
+  const tmp = { steps: FD.steps }, s = fdStepState(tmp, FD.tgt), fmt = t => new Date(t).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+  $('fdStepsHint').textContent = s.tracked ? '' : '— يبدأ التتبع عند تسجيل «استلام الملف»';
+  $('fdSteps').innerHTML = FD_STEPS.map(([k, l], i) => {
+    const d = FD.steps[k], isCur = s.tracked && s.cur && s.cur[0] === k, days = Number(FD.tgt[k]);
+    const info = d ? `<span class="muted small">${esc(d.by || '')} · ${esc(fmt(d.at))}</span>` : (isCur && s.due ? `<span class="small ${s.late ? 'red' : 'muted'}">${s.late ? 'متأخرة — ' : ''}المطلوب قبل ${esc(new Date(s.due).toLocaleDateString('ar-EG'))}</span>` : (days > 0 && i > 0 ? `<span class="muted small">المدة: ${days} يوم</span>` : ''));
+    return `<div class="fdstep ${d ? 'done' : ''}" style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 8px;border:1px solid #e5e0f0;border-radius:8px;margin-bottom:4px"><div><b>${i + 1}. ${esc(l)}</b> ${info}</div>${ed ? `<button type="button" class="btn line sm" data-fdstep="${k}">${d ? 'تراجع' : 'تم'}</button>` : ''}</div>`;
+  }).join('');
 }
 function renderFdLog(f) {
   const log = (f?.log || []).slice(-15).reverse();
@@ -1490,7 +1534,7 @@ async function fdRemoveFile(k, i) {
   catch (e) { toast(e.message, 'err'); }
 }
 function openFolder(id) {
-  const f = id ? FD.map.get(id) : null; FD.cur = f ? f._docId : null; FD.docs = { ...(f?.docs || {}) };
+  const f = id ? FD.map.get(id) : null; FD.cur = f ? f._docId : null; FD.docs = { ...(f?.docs || {}) }; FD.steps = JSON.parse(JSON.stringify(f?.steps || {}));
   const ro = !canEditFolders();
   $('fdTitle').innerHTML = `<i class="fa-solid fa-folder-open"></i> ${f ? esc(f.clientName) : 'ملف عميل جديد'}`;
   const set = (i, v) => { $(i).value = v || ''; };
@@ -1507,6 +1551,9 @@ function openFolder(id) {
   $('fdRemind').classList.toggle('hidden', !f || !canEditFolders() || !(fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient)));
   $('fdSave').classList.toggle('hidden', ro && !fdCanDocs(f));
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
+  if (ro && fdCanDocs(f)) ['fdBlock', 'fdBlockNote'].forEach(i => { $(i).disabled = false; });
+  { const cur = f?.block?.reason || ''; $('fdBlock').innerHTML = '<option value="">— غير متعطل —</option>' + [...new Set([...FD_BLOCKS, ...(cur ? [cur] : [])])].map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join(''); $('fdBlock').value = cur; set('fdBlockNote', f?.block?.note); }
+  renderFdSteps();
   $('fdMsg').textContent = ''; renderFdDocs(); renderFdLog(f);
   $('fdModal').classList.remove('hidden');
 }
@@ -1515,6 +1562,8 @@ function fdDiff(a, b) {
   if (a.uploadStatus !== b.uploadStatus) out.push(`حالة الرفع: ${fdUpLabel(b.uploadStatus)}`);
   for (const [k, l] of Object.entries(L)) if (String(a[k] || '') !== String(b[k] || '')) out.push(k === 'clientStatus' || k === 'lastUpdate' ? `تحديث ${l}` : `${l}: ${b[k] || '—'}`);
   for (const [k, l] of FD_DOCS) if (String(a.docs?.[k] || '') !== String(b.docs?.[k] || '')) out.push(`${l}: ${b.docs?.[k] === 'نعم' ? 'متوفر' : b.docs?.[k] === 'لا' ? 'ناقص' : b.docs?.[k] === 'لا يوجد' ? 'غير مطلوب' : '—'}`);
+  for (const [k, l] of FD_STEPS) { const x = a.steps?.[k]?.at, y = b.steps?.[k]?.at; if (!x && y) out.push(`خطوة «${l}»: تمت`); else if (x && !y) out.push(`خطوة «${l}»: تراجع`); }
+  if (String(a.block?.reason || '') !== String(b.block?.reason || '')) out.push(b.block?.reason ? `تعطّل الملف: ${b.block.reason}${b.block.note ? ' — ' + b.block.note : ''}` : 'زال التعطّل');
   return out.length ? out.join(' · ') : 'تعديل البيانات';
 }
 async function saveFolder() {
@@ -1527,7 +1576,9 @@ async function saveFolder() {
     clientName: name, centerName: $('fdCenter').value.trim(), specialty: $('fdSpec1').value.trim(), ownerName: $('fdOwner').value.trim(), ownerPhone: $('fdPhone').value.trim(), agent: $('fdAgent').value.trim(),
     contractStatus: $('fdContract').value, contractSentAt: $('fdSentAt').value.trim(), signClient: $('fdSignC').value, signMgmt: $('fdSignM').value,
     docs: { ...FD.docs }, uploadStatus: $('fdUpload').value, dashboard: $('fdDash').value, clientStatus: $('fdStatus').value.trim(), lastUpdate: $('fdLast').value.trim(), file: $('fdFile').value.trim(), notes: $('fdNotes').value.trim(),
+    steps: FD.steps, block: $('fdBlock').value ? { reason: $('fdBlock').value, note: $('fdBlockNote').value.trim(), at: (old?.block?.reason === $('fdBlock').value ? old.block.at : Date.now()), by: (old?.block?.reason === $('fdBlock').value ? old.block.by : actor()) } : null,
     updatedAt: Date.now(), updatedBy: actor() };
+  if (rec.block?.reason === 'أخرى' && !rec.block.note) { msg.textContent = 'اكتب تفاصيل سبب التعطّل عند اختيار «أخرى»'; return; }
   rec.log = [...(old?.log || []), fdLogEntry(old ? fdDiff(old, rec) : 'إنشاء ملف العميل')].slice(-200);
   if (old && rec.uploadStatus === 'done' && old.uploadStatus !== 'done') rec.uploadDoneAt = Date.now();
   if (old && rec.contractStatus === 'مكتمل' && old.contractStatus !== 'مكتمل') rec.contractDoneAt = Date.now();
@@ -1728,6 +1779,10 @@ $('fdClear').onclick = () => { FD.f = { q: '', spec: '', miss: '', up: '', stat:
 $('fdAdd').onclick = () => openFolder(null);
 $('fdTidy').onclick = async () => { const b = $('fdTidy'); b.disabled = true; try { const n = await fdTidy(); toast(`✓ تم توحيد بيانات ${n} ملف`, 'ok'); } catch (e) { toast(e.message, 'err'); } finally { b.disabled = false; } };
 $('fdSave').onclick = saveFolder;
+$('fdTgt').onclick = () => { $('fdTgtBody').innerHTML = FD_STEPS.slice(1).map(([k, l]) => `<div class="frow" style="justify-content:space-between;margin:6px 0"><span>${esc(l)}</span><input type="number" min="0" step="1" data-tgt="${k}" value="${esc(FD.tgt[k] || '')}" style="width:90px" placeholder="أيام"></div>`).join(''); $('fdTgtMsg').textContent = ''; $('fdTgtModal').classList.remove('hidden'); };
+$('fdTgtSave').onclick = async () => { const days = {}; $('fdTgtBody').querySelectorAll('[data-tgt]').forEach(i => { const n = Math.floor(Number(i.value)); if (n > 0) days[i.dataset.tgt] = n; });
+  try { await withTimeout(setDoc(doc(col('settings'), 'supportSteps'), { id: 'supportSteps', days, updatedAt: Date.now(), updatedBy: actor() }), 10000, 'تأخر الحفظ'); FD.tgt = days; $('fdTgtModal').classList.add('hidden'); toast('✓ تم حفظ المدد', 'ok'); renderFolders(); }
+  catch (e) { $('fdTgtMsg').className = 'msg err'; $('fdTgtMsg').textContent = e.message; } };
 $('fdDel').onclick = deleteFolder;
 $('fdMeet').onclick = () => { const f = FD.cur && FD.map.get(FD.cur); if (f) openMeetingFor({ name: f.clientName, phone: f.ownerPhone, contactPerson: f.ownerName, addedBy: f.agent }); };
 if ($('dashMeet')) $('dashMeet').onclick = () => { window.open(MEETINGS_URL, '_blank', 'noopener'); };
@@ -1748,6 +1803,9 @@ $('fdRep').onclick = () => { setTab('reports'); RP.type = 'folders'; const b = d
 $('fdDocs').addEventListener('click', e => { const ai = e.target.closest('[data-fdai]'); if (ai) { const [k, i] = ai.dataset.fdai.split('|'); fdAiReview(k, +i); return; } });
 $('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
 $('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
+$('fdSteps').addEventListener('click', e => { const b = e.target.closest('[data-fdstep]'); if (!b) return; const k = b.dataset.fdstep;
+  if (FD.steps[k]) delete FD.steps[k]; else FD.steps[k] = { at: Date.now(), by: actor() };
+  renderFdSteps(); });
 $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !fdCanDocs(FD.map.get(FD.cur))) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
 
