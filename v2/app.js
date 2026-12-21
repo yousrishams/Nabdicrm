@@ -3061,7 +3061,7 @@ function repSupport(from, to, empId) {
     <div class="rsec"><h3>الملفات المستلمة (${recv.length})</h3>${recv.length ? `<table class="rtbl">${head}<tbody>${pRows(recv)}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>
     <div class="rsec"><h3>المهام المتأخرة (${late.length})</h3>${late.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th class="l">المهمة</th><th>المسؤول</th><th>تاريخ التسليم</th><th>الحالة</th></tr></thead><tbody>${late.map((t, i) => `<tr><td>${i + 1}</td><td class="l">${esc(t.client)}</td><td class="l">${esc(t.title)}</td><td>${esc(t.agent || '')}</td><td>${fmtDate(t.due)}</td><td>${esc(t.status || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا توجد مهام متأخرة</div>'}</div>`;
 }
-const SA_TYPES = ['رفع مستند', 'خطوة دعم', 'تواصل مع العميل', 'حل بلاغ', 'استلام ملف من المبيعات', 'تسليم الملف للعميل', 'مهمة منجزة', 'تذكير العميل', 'تعطّل', 'تحديث الملف', 'إنشاء ملف', 'بلاغ', 'ملف جديد من المبيعات'];
+const SA_TYPES = ['رفع مستند', 'خطوة دعم', 'تواصل مع العميل', 'حل بلاغ', 'استلام ملف من المبيعات', 'تسليم الملف للعميل', 'مهمة منجزة', 'تذكير العميل', 'تعطّل', 'تحديث الملف', 'إنشاء ملف', 'بلاغ'];
 // كل إجراءات الدعم الفني المسجلة (بدون تصفية بالتاريخ): [{by, at, client, type, what}]
 function supActsAll() {
   const acts = [];
@@ -3072,7 +3072,7 @@ function supActsAll() {
     for (const x of (f.log || [])) {
       const w = String(x.what || '');
       if (/^إرفاق \d+ ملف/.test(w) || w.startsWith('تواصل مع العميل')) continue;
-      if (w.startsWith('إنشاء الملف تلقائيًا')) { add(f.agent || f.createdBy, x.at, cn, 'ملف جديد من المبيعات', w); acts[acts.length - 1] && (acts[acts.length - 1].fromSales = true); continue; } // يُنسب لصاحب العميل لا لمن كانت شاشته مفتوحة
+      if (w.startsWith('إنشاء الملف تلقائيًا')) continue; // حدث آلي من النظام عند توقيع العقد، وليس إجراءً لموظف الدعم
       const type = /^خطوة «/.test(w) ? 'خطوة دعم' : /^بلاغ/.test(w) ? 'بلاغ' : /^تعطّل|^زال التعطّل/.test(w) ? 'تعطّل' : /تذكير/.test(w) ? 'تذكير العميل' : w.startsWith('إنشاء') ? 'إنشاء ملف' : 'تحديث الملف';
       add(x.by, x.at, cn, type, w);
     }
@@ -3089,7 +3089,7 @@ function supActsAll() {
     for (const t of liveSTasks(p)) if (isDoneSt(t.status)) add(t.agent, t.completedAt, p.clientName, 'مهمة منجزة', t.title);
   }
   const sup = new Set(state.employees.filter(hasSupport).map(e => normName(e.name)));
-  return acts.filter(x => x.fromSales || sup.has(normName(x.by)));
+  return acts.filter(x => sup.has(normName(x.by)));
 }
 // ---------- شاشة «متابعة الإجراءات» داخل صفحة الدعم الفني ----------
 const SA = { emp: '', type: '', range: 'month', from: '', to: '', q: '' };
