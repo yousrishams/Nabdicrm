@@ -439,6 +439,14 @@
       <div><label>سبب التعطّل (اتركه فارغًا إن لم يكن الملف متعطلًا)</label><select id="fdBlock"></select></div>
       <div><label>تفاصيل السبب</label><input id="fdBlockNote" placeholder="مثال: ينتظر صورة السجل التجاري"></div>
     </div>
+    <div class="fsec">سجل التواصل مع العميل</div>
+    <div class="frow" style="gap:6px"><select id="fdCtWay" style="flex:0 0 120px"></select><input id="fdCtNote" placeholder="ماذا تم؟ وما رد العميل؟" style="flex:1"><button type="button" class="btn line sm" id="fdCtAdd">إضافة</button></div>
+    <div id="fdCtList" class="fdlogs"></div>
+    <div class="fsec">بلاغات ما بعد التفعيل</div>
+    <div class="frow" style="gap:6px"><input id="fdTkTitle" placeholder="وصف المشكلة التي أبلغ عنها العميل" style="flex:1"><button type="button" class="btn line sm" id="fdTkAdd">تسجيل بلاغ</button></div>
+    <div id="fdTkList" class="fdlogs"></div>
+    <div class="fsec">التسليم النهائي للعميل <span class="muted small">— لا تُسجَّل خطوة «التسليم النهائي» إلا بعد تأكيد البنود الثلاثة</span></div>
+    <div id="fdHand"></div>
     <label>حالة العميل</label><textarea id="fdStatus" rows="2" placeholder="وصف مختصر لموقف العميل الحالي"></textarea>
     <label>آخر تحديث</label><input id="fdLast" placeholder="آخر ما تم مع العميل">
     <label>الملف (رابط Google Drive أو اسم المجلد)</label><input id="fdFile" placeholder="https://drive.google.com/…">
@@ -448,10 +456,12 @@
     <div id="fdMeta" class="muted small" style="margin-top:8px"></div>
     <div class="frow" style="margin-top:14px;gap:8px">
       <button id="fdSave" class="btn primary" style="flex:1">حفظ الملف</button>
+      <button id="fdReady" class="btn line" type="button"><i class="fa-solid fa-clipboard-check"></i> فحص الجاهزية قبل الإرسال</button>
       <button id="fdRemind" class="btn line hidden"><i class="fa-brands fa-whatsapp"></i> تذكير العميل بالنواقص</button>
       <button id="fdMeet" class="btn line hidden"><i class="fa-solid fa-video"></i> جدولة اجتماع</button>
       <button id="fdDel" class="btn danger hidden">حذف</button>
     </div>
+    <div id="fdReadyOut" class="small" style="margin-top:8px"></div>
     <div id="fdMsg" class="msg"></div>
   </div>
 </div>
@@ -616,6 +626,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=306"></script>
+<script type="module" src="./app.js?v=307"></script>
 </body>
 </html>
