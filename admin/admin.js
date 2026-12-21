@@ -45,6 +45,7 @@ const CRM_PAGES = ['home', 'team', 'contracts', 'sales', 'settle', 'meetings'];
 function lv(k) {
   if (ME.mgr) return 3;
   if (k.startsWith('f_')) k = 'finance';
+  if (k.startsWith('car_')) k = 'cars';
   if (k.startsWith('hr_')) k = 'hr';
   if (k === 'perms' || k === 'next' || k === 'companies') return 0;
   if (k === 'myreq') return ME.emp ? 1 : 0;
@@ -256,7 +257,7 @@ V.next = () => head('المراحل القادمة', 'هذه هي المرحلة
 
 // ---------------- الصلاحيات (للمدير العام) ----------------
 const P = { list: null, audit: null, sel: '', err: '' };
-const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['docs', 'المستندات الذكية'], ['finance', 'مالية الشركات'], ['apps', 'جميع البرامج']];
+const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['docs', 'المستندات الذكية'], ['finance', 'مالية الشركات'], ['cars', 'استيراد السيارات'], ['apps', 'جميع البرامج']];
 async function loadPerms() {
   try {
     const [a, l] = await Promise.all([getDocs(col('adm_access')), getDocs(col('adm_audit')).catch(() => null)]);
@@ -282,7 +283,7 @@ V.perms = () => {
     <fieldset class="cbx"><legend>نطاق الشركات (إلزامي)</legend>${COMPANIES.map(c => `<label><input type="checkbox" name="pCo" value="${c[0]}" ${(A.cos || []).includes(c[0]) ? 'checked' : ''}> ${c[1]}</label>`).join('')}</fieldset>
     <fieldset class="cbx"><legend>الأقسام (اتركها فارغة لكل الأقسام)</legend>${[...new Set([...emps.map(e => e.department || 'غير محدد'), ...COMPANIES.flatMap(c => c[2] || [])])].map(d => `<label><input type="checkbox" name="pDep" value="${esc(d)}" ${(A.deps || []).includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('')}</fieldset>
     <label style="display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:14px"><input type="checkbox" id="pSal" ${A.sal ? 'checked' : ''} style="width:18px;height:18px"> يرى الرواتب وبيانات الموظفين المالية</label>
-    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${(['approvals', 'hr', 'payroll', 'docs'].includes(p[0]) ? LV : LV.slice(0, 2)).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
+    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${(['approvals', 'hr', 'payroll', 'docs', 'cars'].includes(p[0]) ? LV : LV.slice(0, 2)).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
     <p style="color:var(--mute);font-size:12.5px">مركز الموافقات: «يعتمد» تتيح قبول الطلبات ورفضها. ملفات الموظفين والرواتب: لا تظهر إلا مع تفعيل «يرى الرواتب»، و«يعدّل» تتيح التعديل. صفحات الـCRM تتطلب وجود «نبضي» ضمن نطاق الشركات.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="pSave">حفظ الصلاحيات</button>${P.list[accId(sel)] && P.list[accId(sel)].active !== false ? '<button class="btn g" id="pOff" style="color:var(--bad)">إيقاف الدخول</button>' : ''}<button class="btn g" data-psel="">إغلاق</button></div>`
     : '<h3>تعديل الصلاحيات</h3><div class="empty">اختر موظفًا من القائمة لمنحه دخولًا أو تعديل صلاحياته.</div>'}</div>
@@ -808,7 +809,7 @@ V.docs = () => {
   ${can ? `<label class="card" id="drop" style="display:block;text-align:center;border:2px dashed var(--line);padding:30px;cursor:pointer"><b style="display:block;font-size:16px;margin-bottom:4px">${DC.busy ? '<span class="spin"></span> ' + esc(DC.busy) : 'اسحب الملف هنا أو اضغط للاختيار'}</b><span style="color:var(--mute);font-size:13px">PDF، صور، Excel، CSV — حتى 10 ميجابايت</span><input type="file" id="dFile" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.csv" hidden ${DC.busy ? 'disabled' : ''}></label>
   <div style="margin-top:10px"><input id="dWish" placeholder="ماذا تريد من الملف؟ (اختياري) مثال: سجّلها على شركة الاستيراد واحسب الضريبة" style="${inp}"></div>` : ''}
   ${DC.cur ? docCard(DC.cur) : ''}
-  <div class="card scroll" style="margin-top:16px"><h3>أرشيف المستندات</h3>${DC.list.filter(d => !d.plan && !d.void && (CO.cur === 'all' || d.company_id === CO.cur)).length ? `<table class="stack"><thead><tr><th>الملف</th><th>النوع</th><th>الشركة</th><th>الطرف</th><th>الإجمالي</th><th>التاريخ</th><th></th></tr></thead><tbody>${DC.list.filter(d => !d.plan && !d.void && (CO.cur === 'all' || d.company_id === CO.cur)).map(d => `<tr><td data-l="الملف">${esc(d.file)}</td><td data-l="النوع">${esc(d.type || '—')}</td><td data-l="الشركة">${esc(coName(d.company_id))}</td><td data-l="الطرف">${esc(d.party || '—')}</td><td data-l="الإجمالي" class="num">${d.total ? sar(d.total) + ' ' + esc(d.currency || '') : '—'}</td><td data-l="التاريخ" class="num">${new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td><button class="btn g" data-dopen="${esc(d.id)}" style="min-height:34px">عرض</button>${ME.mgr ? ` <button class="btn g" data-ddel="${esc(d.id)}" style="min-height:34px;color:#b42318">إلغاء</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لم تُرفع مستندات بعد.</div>'}</div>`;
+  <div class="card scroll" style="margin-top:16px"><h3>أرشيف المستندات</h3>${DC.list.filter(d => !d.plan && !d.void && d.erp !== 'car' && (CO.cur === 'all' || d.company_id === CO.cur)).length ? `<table class="stack"><thead><tr><th>الملف</th><th>النوع</th><th>الشركة</th><th>الطرف</th><th>الإجمالي</th><th>التاريخ</th><th></th></tr></thead><tbody>${DC.list.filter(d => !d.plan && !d.void && d.erp !== 'car' && (CO.cur === 'all' || d.company_id === CO.cur)).map(d => `<tr><td data-l="الملف">${esc(d.file)}</td><td data-l="النوع">${esc(d.type || '—')}</td><td data-l="الشركة">${esc(coName(d.company_id))}</td><td data-l="الطرف">${esc(d.party || '—')}</td><td data-l="الإجمالي" class="num">${d.total ? sar(d.total) + ' ' + esc(d.currency || '') : '—'}</td><td data-l="التاريخ" class="num">${new Date(d.at).toLocaleDateString('en-CA', { timeZone: TZ })}</td><td><button class="btn g" data-dopen="${esc(d.id)}" style="min-height:34px">عرض</button>${ME.mgr ? ` <button class="btn g" data-ddel="${esc(d.id)}" style="min-height:34px;color:#b42318">إلغاء</button>` : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لم تُرفع مستندات بعد.</div>'}</div>`;
 };
 async function docDone(id, send) {
   const d = (DC.list || []).find(x => x.id === id); if (!d) return;
@@ -1090,7 +1091,8 @@ const NG = { aiRead: aiReadFile,
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, aiCall, transcribe: async (blob, hints) => { const { blobToBase64 } = await import('./stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; }, voiceOk: () => lv('meetings') >= 2 && !$('app').classList.contains('hidden'), meName: () => ME.name, onMeetingCreated: () => { delete X.meetingsAll; render(); }, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
-ERPM = await import('./erp.js?v=20261217x'); ERPM.init(NG);
+ERPM = await import('./erp.js?v=20261221c'); ERPM.init(NG);
+try { NG.erp = ERPM.api; const CARSM = await import('./cars.js?v=20261221c'); CARSM.init(NG); } catch (e) { console.warn('cars', e); }
 try { const VOICEM = await import('./voice.js?v=20261216d'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
