@@ -3,7 +3,7 @@
 // يعمل بتطبيق Firebase منفصل الاسم حتى لا يؤثر على جلسة الـCRM في المتصفح نفسه.
 import {
   initializeApp, getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInAnonymously, signInWithEmailAndPassword,
-  initializeFirestore, collection, getDocs, getDoc, setDoc, doc, query, where
+  initializeFirestore, collection, getDocs, getDoc, setDoc, doc, query, where, getStorage, storageRef, uploadBytesResumable, getDownloadURL
 } from '../firebase-11.6.1-b3.bundle.js';
 
 const firebaseConfig = {
@@ -769,6 +769,15 @@ async function analyzeFile(f) {
   } catch (e) { DC.err = 'تعذّر تحليل الملف: ' + (e.message || 'خطأ غير معروف') + '. يمكنك المحاولة مرة أخرى.'; alertMsg(e.message || 'تعذّر التحليل'); }
   DC.busy = ''; render();
 }
+// حفظ الملف نفسه في التخزين (للحسابات الحقيقية فقط بحسب قواعد التخزين) وإرجاع رابطه
+let STG = null;
+async function uploadFile(file, folder) {
+  if (file.size > 15 * 1024 * 1024) throw new Error('«' + file.name + '»: الحد الأقصى لحجم الملف 15 ميجابايت');
+  const seg = s => String(s || '').replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 80), path = `artifacts/${APP_ID}/gateway/${seg(folder)}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}_${seg(file.name)}`;
+  const task = uploadBytesResumable(storageRef(STG || (STG = getStorage(app)), path), file, { contentType: file.type || 'application/octet-stream', customMetadata: { by: auth.currentUser?.uid || '' } });
+  await new Promise((res, rej) => { const to = setTimeout(() => { try { task.cancel(); } catch (e) {} rej(new Error('استغرق رفع الملف وقتًا أطول من المسموح')); }, 90000); task.on('state_changed', null, e => { clearTimeout(to); rej(e); }, () => { clearTimeout(to); res(); }); });
+  return { name: file.name, type: file.type || '', size: file.size, url: await getDownloadURL(task.snapshot.ref), path, at: Date.now(), by: ME.name };
+}
 async function aiReadFile(f, wish) {
   if (f.size > 10 * 1024 * 1024) throw new Error('«' + f.name + '»: الحد الأقصى لحجم الملف 10 ميجابايت');
   const nm = f.name.toLowerCase(), body = { action: 'analyze', fileName: f.name, wish: wish || '', companies: COMPANIES.map(c => ({ id: c[0], name: c[1] })) };
@@ -1085,14 +1094,14 @@ function enter(name, role) {
   $('meName').textContent = name; $('meRole').textContent = role; $('meAv').textContent = String(name || 'م').trim().slice(0, 1);
   render(); if (!ME.basic) loadAll();
 }
-const NG = { aiRead: aiReadFile,
+const NG = { aiRead: aiReadFile, upload: uploadFile,
   get ME() { return ME; }, get CO() { return CO; }, get FIN() { return FIN; }, get FX() { return FX; }, get HR() { return HR; }, get X() { return X; }, get DC() { return DC; }, get COMPANIES() { return COMPANIES; }, V, PAGES,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, aiCall, transcribe: async (blob, hints) => { const { blobToBase64 } = await import('./stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; }, voiceOk: () => lv('meetings') >= 2 && !$('app').classList.contains('hidden'), meName: () => ME.name, onMeetingCreated: () => { delete X.meetingsAll; render(); }, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
 };
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
-ERPM = await import('./erp.js?v=20261221c'); ERPM.init(NG);
-try { NG.erp = ERPM.api; const CARSM = await import('./cars.js?v=20261221c'); CARSM.init(NG); } catch (e) { console.warn('cars', e); }
+ERPM = await import('./erp.js?v=20261221d'); ERPM.init(NG);
+try { NG.erp = ERPM.api; const CARSM = await import('./cars.js?v=20261221d'); CARSM.init(NG); } catch (e) { console.warn('cars', e); }
 try { const VOICEM = await import('./voice.js?v=20261216d'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }

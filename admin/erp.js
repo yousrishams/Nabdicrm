@@ -901,4 +901,7 @@ export function init(NG) {
 }
 export const api = { items, entries, budgetPerf, gwPayload, get modalHtml() { return modalHtml; },
   // لوحدة استيراد السيارات: اختيار الحساب من دليل وافق، وتسجيل قيودها قيودًا يومية تمر بنفس مسار المزامنة مع وافق
-  accSel, accName, saveJe: (co, x) => saveRec('je', 'قيد استيراد سيارات', co, x), voidRec: d => updRec(d, { void: true, voidBy: N.ME.name, voidAt: Date.now() }) };
+  accSel, accName, saveJe: (co, x) => saveRec('je', 'قيد استيراد سيارات', co, x), voidRec: d => updRec(d, { void: true, voidBy: N.ME.name, voidAt: Date.now() }),
+  // فاتورة البيع للمعرض فاتورة مبيعات ضريبية كاملة (ختم وطباعة وتحصيل) من نفس مسار «فواتير المبيعات»
+  nextNo, saveSale: (co, x) => saveRec('sale', 'فاتورة مبيعات', co, x), addPay: (r, p) => updRec(r, { x: { ...r.x, pays: [...(r.x.pays || []), p] } }), payInfo,
+  printInv: id => { const r = (N.DC.list || []).find(d => d.id === id); if (r) openPv(invDoc(r)); }, printVoucher: (co, title, no, date, name, amt, acc, note) => openPv(vcHtml(co, title, no, date, name, amt, acc, note, [])), print: html => openPv({ html }), pdHead, toWords };
