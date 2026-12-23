@@ -260,17 +260,30 @@ function bvContactId_(phone, name) {
 function bevatelLink_(b) {
   const phone = String(b.phone || '').replace(/\D/g, '');
   if (phone.length < 9) return { found: false, reason: 'رقم الجوال غير مكتمل' };
-  const P = PropertiesService.getScriptProperties(), k = 'bvl_' + phone, hit = P.getProperty(k);
-  if (hit) return { found: true, url: 'https://businesschat.bevatel.com/contacts/' + hit };
-  const tail = phone.slice(-9);
-  const r = bv_('/contacts?search=' + encodeURIComponent(tail) + '&per_page=50');
-  if (r.code >= 300) throw new Error('بيفاتيل: ' + (r.body.message || r.code));
-  const list = r.body.data || [];
-  const m = list.find(x => String(x.phone_number || '').replace(/\D/g, '').slice(-9) === tail);
-  if (!m) return { found: false, reason: 'العميل غير مسجّل في بيفاتيل' };
-  P.setProperty(k, m.id);
-  return { found: true, url: 'https://businesschat.bevatel.com/contacts/' + m.id };
+  const P = PropertiesService.getScriptProperties(), C = CacheService.getScriptCache(), k = 'bvl_' + phone, hit = P.getProperty(k);
+  const url = id => 'https://businesschat.bevatel.com/contacts/' + id;
+  if (hit) return { found: true, url: url(hit) };
+  const tail = phone.slice(-9), t0 = Date.now();
+  for (let pg = 1; pg <= 90; pg++) {
+    const ck = 'bvpg_' + pg, cached = pg === 1 ? null : C.get(ck);
+    let map;
+    if (cached) map = JSON.parse(cached);
+    else {
+      if (Date.now() - t0 > 22000) return { found: false, retry: true, reason: 'جارٍ تجهيز فهرس بيفاتيل لأول مرة، أعد المحاولة بعد دقيقة' };
+      const r = bv_('/contacts?per_page=100&page=' + pg);
+      if (r.code >= 300) throw new Error('بيفاتيل: ' + (r.body.message || r.code));
+      const list = r.body.data || [];
+      map = {};
+      list.forEach(x => { const d = String(x.phone_number || '').replace(/\D/g, '').slice(-9); if (d) map[d] = x.id; });
+      if (list.length < 100) map.__last = 1;
+      if (pg > 1) C.put(ck, JSON.stringify(map), 21600);
+    }
+    if (map[tail]) { P.setProperty(k, map[tail]); return { found: true, url: url(map[tail]) }; }
+    if (map.__last) break;
+  }
+  return { found: false, reason: 'العميل غير مسجّل في بيفاتيل' };
 }
+
 function sendReminder_(b) {
   const phone = String(b.phone || '').replace(/\D/g, '');
   if (!/^9665\d{8}$/.test(phone)) throw new Error('رقم الجوال غير صالح للإرسال من رقم الشركة');
