@@ -28,6 +28,7 @@ function doPost(e) {
     const body = JSON.parse(e.postData.contents || '{}');
     const user = verifyUser_(body.idToken); user.idToken = body.idToken;
     if (body.action === 'review') return json({ ok: true, result: reviewDoc_(body, user) });
+    if (body.action === 'bevatelLink') return json({ ok: true, result: bevatelLink_(body) });
     if (body.action === 'remind') return json({ ok: true, result: sendReminder_(body) });
     if (body.action === 'finance') return json({ ok: true, result: financeFor_(body) });
     if (body.action === 'financeAll') return json({ ok: true, result: financeAll_() });
@@ -254,6 +255,21 @@ function bvContactId_(phone, name) {
   }
   if (!id) throw new Error('تعذّر تسجيل العميل لدى بيفاتيل');
   p.setProperty(k, id); return id;
+}
+/** رابط صفحة العميل في بيفاتيل (قراءة فقط: لا ينشئ جهة اتصال ولا يرسل شيئًا) */
+function bevatelLink_(b) {
+  const phone = String(b.phone || '').replace(/\D/g, '');
+  if (phone.length < 9) return { found: false, reason: 'رقم الجوال غير مكتمل' };
+  const P = PropertiesService.getScriptProperties(), k = 'bvl_' + phone, hit = P.getProperty(k);
+  if (hit) return { found: true, url: 'https://businesschat.bevatel.com/contacts/' + hit };
+  const tail = phone.slice(-9);
+  const r = bv_('/contacts?search=' + encodeURIComponent(tail) + '&per_page=50');
+  if (r.code >= 300) throw new Error('بيفاتيل: ' + (r.body.message || r.code));
+  const list = r.body.data || [];
+  const m = list.find(x => String(x.phone_number || '').replace(/\D/g, '').slice(-9) === tail);
+  if (!m) return { found: false, reason: 'العميل غير مسجّل في بيفاتيل' };
+  P.setProperty(k, m.id);
+  return { found: true, url: 'https://businesschat.bevatel.com/contacts/' + m.id };
 }
 function sendReminder_(b) {
   const phone = String(b.phone || '').replace(/\D/g, '');

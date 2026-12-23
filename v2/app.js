@@ -542,7 +542,7 @@ function openClient(c) {
     <div id="clientSupBox"></div>
     <div id="clientReadyBox"></div><div id="clientCtBox"></div>
     <div id="clientMeetBox"></div>
-    <div id="clientFinanceBox"></div>
+    <div id="clientFinanceBox"></div><div id="clientBvBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3>
     <div class="list timeline">${ts.length ? ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">موعد المتابعة التالية: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div>${t.isClientRegistration ? '' : `<div class="tl-act"><button class="btn line sm" data-tedit="${esc(t._docId || t.id)}"><i class="fa-solid fa-pen"></i> تعديل</button><button class="btn danger sm" data-tdel="${esc(t._docId || t.id)}"><i class="fa-solid fa-trash"></i> حذف</button></div>`}</div>`).join('') : '<div class="empty">لا توجد إجراءات بعد</div>'}</div>
     <p style="margin-top:14px"><button class="btn danger sm" id="clientDelete"><i class="fa-solid fa-trash"></i> حذف العميل</button></p>`;
@@ -554,7 +554,7 @@ function openClient(c) {
   $('clientMeeting').onclick = () => openMeetingFor(c);
   $('clientDelete').onclick = () => deleteClient(c);
   fdClientBox(c); supClientBox(c);
-  finClientBox(c);
+  finClientBox(c); bvClientBox(c);
   meetClientBox(c);
   ctClientBox(c);
 }
@@ -872,13 +872,13 @@ async function openAnyClient(c) {
     <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> ${feat('meetings') ? '<button class="btn line sm" id="anyMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button>' : ''} ${feat('contract') ? '<button class="btn line sm" id="anyContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button>' : ''} <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
     ${c.accountNumber || c.iban || c.commission || c.contractCrNumber ? `<div class="pkg">${c.contactPerson ? `<div><b>المسؤول</b>${esc(c.contactPerson)}</div>` : ''}${c.iban ? `<div><b>الآيبان</b>${esc(c.iban)}</div>` : ''}${c.commission ? `<div><b>العمولة</b>${esc(c.commission)}</div>` : ''}${c.contractCrNumber ? `<div><b>السجل التجاري</b>${esc(c.contractCrNumber)}</div>` : ''}${c.contractVatNumber ? `<div><b>الرقم الضريبي</b>${esc(c.contractVatNumber)}</div>` : ''}</div>` : ''}
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
-    <div id="clientReadyBox"></div><div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div>
+    <div id="clientReadyBox"></div><div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div><div id="clientBvBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3><div class="list timeline">${ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">المتابعة: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div></div>`).join('') || '<div class="empty">لا توجد إجراءات</div>'}</div>`;
   $('clientModal').classList.remove('hidden');
   if ($('anyEdit')) { $('anyEdit').onclick = () => openClientForm(c); $('anyDel').onclick = () => deleteClient(c); }
   if ($('anyContract')) $('anyContract').onclick = () => openContractFor(c);
   if ($('anyMeeting')) $('anyMeeting').onclick = () => openMeetingFor(c);
-  ctClientBox(c); meetClientBox(c); finClientBox(c);
+  ctClientBox(c); meetClientBox(c); finClientBox(c); bvClientBox(c);
 }
 function startAllLog() {
   if (all.dayUnsub) all.dayUnsub();
@@ -1886,6 +1886,22 @@ async function finClientBox(c) {
   } catch (e) { if ($('clientFinanceBox') === box) box.innerHTML = `<div class="fdbox small muted">تعذّر تحميل الحركة المالية: ${esc(e.message || e)}</div>`; }
 }
 
+
+// ---------- فتح محادثة العميل في بيفاتيل (قراءة فقط) ----------
+async function bvClientBox(c) {
+  const box = $('clientBvBox'); if (!box || !AI_URL || !c.phone) return;
+  box.innerHTML = `<button class="btn line sm" id="bvOpen"><i class="fa-solid fa-comments"></i> افتح محادثة العميل في بيفاتيل</button>`;
+  $('bvOpen').onclick = async () => {
+    const b = $('bvOpen'); b.disabled = true;
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'bevatelLink', idToken, phone: c.phone }) }).then(r => r.json()), 30000, 'تأخر الرد');
+      if (!res.ok) throw new Error(res.error);
+      if (!res.result.found) { toast(res.result.reason || 'العميل غير مسجّل في بيفاتيل', 'err'); return; }
+      window.open(res.result.url, '_blank', 'noopener');
+    } catch (e) { toast('تعذّر فتح بيفاتيل: ' + (e.message || e), 'err'); } finally { b.disabled = false; }
+  };
+}
 
 // ================= مركز «مطلوب الآن» — كل ما يحتاج تصرّفًا ظاهر مباشرة =================
 const SI = s => STAGES.indexOf(normStage(s));
