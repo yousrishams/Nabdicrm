@@ -416,7 +416,7 @@ const fresh = () => { if (S.recs && !S.loading && Date.now() - (S.at || 0) > 6e4
 const pull = async id => { const s = await N.getDocs(query(N.col('adm_docs'), where('erp', '==', 'imp_ship'), where('id', '==', id))); let r = null; s.forEach(d => { r = d.data(); }); return r; };
 const setX = (x, v) => { Object.keys(x).forEach(k => delete x[k]); Object.assign(x, v); };
 const putRec = rec => { S.recs = [rec, ...(S.recs || []).filter(r => r.id !== rec.id)].sort((a, b) => (b.at || 0) - (a.at || 0)); };
-const openRec = rec => { S.d = { id: rec.id, x: copy(rec.x), base: copy(rec.x), upAt: rec.upAt || 0, isNew: false }; };
+const openRec = rec => { S.why = ''; S.logT = ''; S.d = { id: rec.id, x: copy(rec.x), base: copy(rec.x), upAt: rec.upAt || 0, isNew: false }; };
 // يجلب آخر نسخة من الشحنة المفتوحة إن غيّرها شخص آخر، ما لم يكن المستخدم يكتب
 async function sync() {
   const idle = () => S.d && !S.d.isNew && !S.dirty && !S.busy && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !(($('impWhy') || {}).value || '').trim() && !(($('impLogT') || {}).value || '').trim();
@@ -477,7 +477,7 @@ function apprHtml(x) {
     : st === 'returned' ? box('#fdeaea', `<b>أعادها ${esc(a.by)}</b><small style="color:var(--mute)"> · ${when(a.at)}</small><div style="margin-top:4px">السبب: ${esc(a.why)}</div>`)
     : st === 'pending' ? box('#fff6e0', `أرسلها ${esc(a.reqBy)} · ${when(a.reqAt)}`)
     : st === 'stale' ? box('#fff6e0', `اعتمدها ${esc(a.by)} في ${when(a.at)}، ثم أُضيف مستند أو عُدّل، فيلزم اعتمادها من جديد.`) : '';
-  const why = `<textarea id="impWhy" rows="3" style="${inp};font-family:inherit" placeholder="سبب الإعادة: ما الذي يجب تصحيحه؟"></textarea>`;
+  const why = `<textarea id="impWhy" rows="3" style="${inp};font-family:inherit" placeholder="سبب الإعادة: ما الذي يجب تصحيحه؟">${esc(S.why || '')}</textarea>`;
   const act = !D.length ? '<div class="empty">ارفع مستندات الشحنة أولًا، ثم أرسلها إلى المدير للاعتماد.</div>'
     : ap ? (st === 'approved' ? `<details><summary style="cursor:pointer;color:var(--mute)">سحب الاعتماد</summary><div style="display:grid;gap:8px;margin-top:8px">${why}<button class="btn g" style="${big}color:var(--bad)" data-im="ret">إعادة إلى الموظف بالسبب</button></div></details>`
       : `<div style="display:grid;gap:8px">${st === 'returned' ? '' : `<button class="btn" style="${big}background:var(--ok)" data-im="appr">اعتماد المستندات</button>`}${st === 'pending' || st === 'stale' ? why + `<button class="btn g" style="${big}color:var(--bad)" data-im="ret">إعادة إلى الموظف بالسبب</button>` : ''}${st === 'returned' ? `<button class="btn" style="${big}background:var(--ok)" data-im="appr">اعتماد المستندات بعد التصحيح</button>` : ''}</div>`)
@@ -581,7 +581,7 @@ function tabBody(x) {
   }
   if (S.tab === 'log') {
     const L = [...(x.log || [])].sort((a, b) => b.at - a.at);
-    return `<div class="card"><h3>سجل المتابعة</h3>${ro ? '' : `<div style="display:grid;gap:8px;margin-bottom:12px"><textarea id="impLogT" rows="3" style="${inp};font-family:inherit" placeholder="اكتب ملاحظة المتابعة: قرارًا أو اتفاقًا مع المورد أو المخلص أو شيئًا تنتظره"></textarea><div><button class="btn" data-im="addlog">إضافة الملاحظة</button></div></div>`}
+    return `<div class="card"><h3>سجل المتابعة</h3>${ro ? '' : `<div style="display:grid;gap:8px;margin-bottom:12px"><textarea id="impLogT" rows="3" style="${inp};font-family:inherit" placeholder="اكتب ملاحظة المتابعة: قرارًا أو اتفاقًا مع المورد أو المخلص أو شيئًا تنتظره">${esc(S.logT || '')}</textarea><div><button class="btn" data-im="addlog">إضافة الملاحظة</button></div></div>`}
     ${L.length ? L.map(e => `<div style="padding:10px 0;border-bottom:1px solid var(--line2)"><small style="color:var(--mute)">${esc(when(e.at) || e.d || '')} · ${esc(e.by || '')}</small><div style="white-space:pre-wrap;line-height:1.8">${esc(e.t)}</div></div>`).join('') : '<div class="empty">لا توجد ملاحظات بعد.</div>'}</div>`;
   }
   if (S.tab === 'chk') {
@@ -786,7 +786,7 @@ async function decide(yes) {
   x.appr = { st: yes ? 'approved' : 'returned', reqBy: a.reqBy || '', reqAt: a.reqAt || 0, by: N.ME.name, at, why: yes ? '' : why, sig: docSig(x) };
   const e = { at, d: N.cairoDate(), by: N.ME.name, t: yes ? `اعتمد مستندات الشحنة (عددها ${x.docs.length})` + (bad.length ? '، مع العلم بهذه الفروقات: ' + bad.join('؛ ') : '') : 'أعاد المستندات إلى الموظف. السبب: ' + why }; (x.log ||= []).push(e);
   let ok = false; try { ok = await saveShip(true); } finally { if (!ok) { x.appr = keep; if (!keep) delete x.appr; x.log = x.log.filter(z => z !== e); } } if (!ok) return;
-  N.audit((yes ? 'اعتماد' : 'إعادة') + ' مستندات شحنة ' + x.no); S.msg = (yes ? 'اعتُمدت المستندات. ' : 'أُعيدت المستندات إلى الموظف بالسبب المكتوب. ') + S.moved; N.render();
+  N.audit((yes ? 'اعتماد' : 'إعادة') + ' مستندات شحنة ' + x.no); S.why = ''; S.msg = (yes ? 'اعتُمدت المستندات. ' : 'أُعيدت المستندات إلى الموظف بالسبب المكتوب. ') + S.moved; N.render();
 }
 async function saveSet() {
   const co = S.setCo, cur = S.setD; if (!co || !cur) return; const old = (S.recs || []).find(r => r.id === 'erp_impset_' + co);
@@ -836,6 +836,7 @@ export function init(NG) {
   N.V.imp_set = setupPage; N.V.imp_guide = guidePage;
   const upd = () => { const tr = $('impTrack'); if (tr && S.d) tr.innerHTML = trackHtml(S.d.x); const e = $('impSum'); if (e && S.d) e.innerHTML = summaryHtml(S.d.x); const dl = $('impDirty'); if (dl) dl.textContent = S.dirty ? 'تغييرات غير محفوظة' : ''; const sd = $('impSetDirty'); if (sd) sd.textContent = S.setDirty ? 'تغييرات غير محفوظة' : ''; };
   const onEdit = ev => {
+    if (ev.target.id === 'impWhy') { S.why = ev.target.value; return; } if (ev.target.id === 'impLogT') { S.logT = ev.target.value; return; }
     const el = ev.target.closest('[data-iv]'); if (!el || !canEdit()) return; if (el.tagName === 'SELECT' && ev.type === 'input') return; const p = el.dataset.iv, v = el.type === 'checkbox' ? el.checked : el.value;
     if (p.startsWith('set.')) { const [, a, b] = p.split('.'), cur = S.setD; if (!cur) return; if (a === 'line') { cur.lines = cur.lines || []; const on = !!v; cur.lines = on ? [...new Set([...cur.lines, b])] : cur.lines.filter(z => z !== b); S.setDirty = true; N.render(); return; } (cur.items[a] ||= {})[b] = v; S.setDirty = true; upd(); return; }
     if (!S.d) return;
@@ -857,7 +858,7 @@ export function init(NG) {
     const b = ev.target.closest('[data-im]'); if (!b) return; const [a, ...r] = b.dataset.im.split(':'), arg = r.join(':');
     try {
       if (a === 'fl') { S.fl = arg; N.render(); return; } if (a === 'fs') { S.fs = arg; N.render(); return; }
-      if (a === 'new') { S.d = newShip(); S.sel = S.d.id; S.tab = 'data'; S.dirty = false; S.msg = ''; N.render(); return; }
+      if (a === 'new') { S.d = newShip(); S.why = ''; S.logT = ''; S.sel = S.d.id; S.tab = 'data'; S.dirty = false; S.msg = ''; N.render(); return; }
       if (a === 'open') { const rec = (S.recs || []).find(z => z.id === arg); if (!rec) return; openRec(rec); S.sel = rec.id; S.tab = 'data'; S.dirty = false; S.msg = ''; if (location.hash.slice(1) !== 'imp') location.hash = 'imp'; N.render(); scrollTo(0, 0); sync(); return; }
       if (a === 'back') { if (S.dirty && !confirm('توجد تغييرات غير محفوظة. هل تريد الخروج دون حفظ؟')) return; S.sel = null; S.d = null; S.dirty = false; N.render(); return; }
       if (a === 'tab') { S.tab = arg; N.render(); return; }
@@ -878,7 +879,7 @@ export function init(NG) {
       else if (a === 'cfm') { const z = x.docs[+arg]; if (z) { (z.cf ||= { fixed: {} }).confirmed = true; z.cf.by = N.ME.name; z.cf.at = Date.now(); await saveShip(true); S.msg = S.moved || S.msg; N.render(); return; } }
       else if (a === 'addmv') ((x.wh ||= { loc: '', name: '', date: '', rec: {}, mv: [] }).mv ||= []).push({ d: '', i: '', t: '', q: '', ref: '', note: '' });
       else if (a === 'delmv') x.wh.mv.splice(+arg, 1);
-      else if (a === 'addlog') { const t = (($('impLogT') || {}).value || '').trim(); if (!t) return; (x.log ||= []).push({ at: Date.now(), d: N.cairoDate(), by: N.ME.name, t }); await saveShip(true); N.render(); return; }
+      else if (a === 'addlog') { const t = (($('impLogT') || {}).value || '').trim(); if (!t) return; (x.log ||= []).push({ at: Date.now(), d: N.cairoDate(), by: N.ME.name, t }); S.logT = ''; await saveShip(true); N.render(); return; }
       else if (a === 'deld') { if (!confirm('إزالة المستند من ملف الشحنة؟')) return; x.docs.splice(+arg, 1); }
       else return;
       S.dirty = true; N.render();
