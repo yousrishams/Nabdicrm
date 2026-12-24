@@ -196,8 +196,9 @@ export function crossCheck(x) {
 // ما يلزم الانتباه له في شحنة واحدة، فوريًا وبدون اتصال بالذكاء الاصطناعي
 export function guard(x, today) {
   const L = [], seen = new Set();
-  alerts([{ id: 'g', erp: 'imp_ship', x }], today).forEach(a => { if (!seen.has(a.m)) { seen.add(a.m); L.push({ cls: a.cls, m: a.m.replace(/^الشحنة \S+:?\s*/, '') }); } });
-  crossCheck(x).forEach(i => L.push(i));
+  const put = (cls, m) => { if (!seen.has(m)) { seen.add(m); L.push({ cls, m }); } };
+  alerts([{ id: 'g', erp: 'imp_ship', x }], today).forEach(a => put(a.cls, a.m.replace(/^الشحنة \S+:?\s*/, '')));
+  crossCheck(x).forEach(i => put(i.cls, i.m));
   const rd = readiness(x); if (rd.preMiss.length) L.push({ cls: 'warn', m: `بنود ما قبل الشحن غير المكتملة: ${rd.preMiss.length} (أولها: ${rd.preMiss[0].t})` });
   rd.preMiss.filter(i => i.verify).slice(0, 3).forEach(i => L.push({ cls: 'info', m: `«${i.t}» يحتاج تأكيدًا من جهة رسمية قبل الاعتماد` }));
   return L.sort((a, b) => ({ bad: 0, warn: 1, info: 2 }[a.cls] ?? 3) - ({ bad: 0, warn: 1, info: 2 }[b.cls] ?? 3));
@@ -260,7 +261,7 @@ async function autoIngest(files) {
   const x = S.d.x; if (!x.co || !x.line) { N.alertMsg('اختر الشركة المستوردة وخط الاستيراد أولًا ثم ارفع المستندات'); return; }
   for (const f of files) await upload(f, true);
   const filled = autofill(S.d.x); await saveShip(true);
-  S.msg = filled.length ? 'ملأ النظام من المستندات: ' + filled.join('، ') + '. راجع البيانات وأكمل الناقص (نسب الرسوم وسعر الصرف لا يُفترضان).' : (S.msg || 'رُفعت المستندات، ولم يُملأ شيء تلقائيًا؛ راجع «المستندات».');
+  S.msg = filled.length ? 'ملأ النظام من المستندات: ' + filled.join('، ') + '. راجع البيانات وأكمل الناقص (نسب الرسوم وسعر الصرف لا يُفترضان).' + (S.moved ? ' ' + S.moved : '') : (S.msg || 'رُفعت المستندات، ولم يُملأ شيء تلقائيًا؛ راجع «المستندات».');
   S.busy = ''; N.render();
 }
 
@@ -293,16 +294,93 @@ export function statement(x) {
   return { c, supplier, supplierDue: supplier.due - supplier.paid, pays, clr, clrTotal, vat, cleared, paidDate: cl.paidDate || '', due: cl.dueDate || '', payMode: cl.payMode || '', total: supplier.due + clrTotal };
 }
 
+// ---------- اعتماد المستندات وانتقال المراحل (دوال نقية) ----------
+const I_ = n => STG.indexOf(n);
+const WH_I = I_('في المستودع');
+// تمثيل نصي ثابت لا يتأثر بترتيب المفاتيح بعد الحفظ والقراءة
+const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v === undefined ? null : v);
+// بصمة المستندات: تتغير بإضافة مستند أو إزالته أو تعديل ما قُرئ منه
+export function docSig(x) {
+  const t = stable((x.docs || []).map(z => [z.kind, z.name, z.at || 0, z.rd || null])); let h = 5381;
+  for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+  return (x.docs || []).length + '-' + h.toString(36);
+}
+// none لم تُرسل · pending بانتظار المدير · approved معتمدة · returned أُعيدت بسبب · stale تغيّرت بعد الاعتماد
+export function apprState(x) {
+  const a = x.appr; if (!a || !a.st || !(x.docs || []).length) return 'none';
+  return a.st === 'approved' && a.sig !== docSig(x) ? 'stale' : a.st;
+}
+const deferred = x => { const m = (x.clr || {}).payMode; return !!m && m !== PAYMODES[0]; };
+// متطلبات الدخول إلى مرحلة بعينها
+export function stageReq(x, to, today) {
+  const cl = x.clr || {}, ck = x.checks || {}, w = x.wh || {}, past = d => has(d) && d <= today;
+  const chk = k => ALLCHK(x.line).filter(i => k.includes(i.w)).map(i => ({ t: i.t, ok: !!(ck[i.id] && ck[i.id].done), go: 'chk' }));
+  const appr = { t: 'اعتماد المدير لمستندات الشحنة', ok: apprState(x) === 'approved', go: 'appr' };
+  if (to === 1) return [{ t: 'دفعة مقدمة مسجلة بحالة «مدفوع»', ok: (x.pays || []).some(p => p.t === 'دفعة مقدمة' && p.st === 'مدفوع'), go: 'pay' }];
+  if (to === 2) return chk(['order']);
+  if (to === 3) return [{ t: 'أصناف الشحنة مسجلة', ok: (x.lines || []).length > 0, go: 'lines' }, appr, ...chk(['order', 'pre'])];
+  if (to === 4) return [appr, { t: 'تاريخ الشحن الفعلي', ok: past(cl.shipDate), go: 'pay' }];
+  if (to === 5) return [appr, { t: 'تاريخ الوصول الفعلي إلى المنفذ', ok: past(cl.arrDate), go: 'pay' }];
+  if (to === 6) return [appr, { t: 'رقم الإقرار الجمركي', ok: has(cl.decl), go: 'pay' }, { t: 'تاريخ تقديم الإقرار', ok: past(cl.declDate), go: 'pay' }];
+  if (to === 7) return [appr, { t: 'تاريخ سداد الرسوم', ok: past(cl.paidDate), go: 'pay' }];
+  if (to === 8) return [appr, { t: 'سداد الرسوم أو تأجيلها المعتمد', ok: past(cl.paidDate) || deferred(x), go: 'pay' }, { t: 'تاريخ الإفراج', ok: past(cl.relDate), go: 'pay' }];
+  if (to === WH_I) return [appr, ...chk(['arr']), { t: 'تاريخ الاستلام في المستودع', ok: past(w.date), go: 'wh' }, { t: 'الكمية المستلمة لكل صنف', ok: (x.lines || []).length > 0 && x.lines.every((l, i) => has((w.rec || {})[i])), go: 'wh' }];
+  return [];
+}
+// المراحل التي تمر بها الشحنة من مرحلتها الحالية حتى مرحلة مطلوبة. الدفعة المقدمة والسداد المؤجل لا يوقفان المسار.
+const pathTo = (x, si, to) => { const L = []; for (let i = si + 1; i <= Math.min(to, WH_I); i++) if (i === to || !(i === 1 || (i === 7 && deferred(x)))) L.push(i); return L; };
+export const nextStage = x => { const si = I_(x.stage); if (si < 0 || si >= WH_I) return -1; return pathTo(x, si, WH_I)[0]; };
+export function stageGapsTo(x, to, today) { const seen = new Set(); return pathTo(x, I_(x.stage), to).flatMap(i => stageReq(x, i, today)).filter(r => !r.ok && !seen.has(r.t) && seen.add(r.t)); }
+// ينقل الشحنة إلى الأمام ما دامت متطلبات المرحلة التالية مكتملة. لا يتخطى ناقصًا ولا يعود إلى الخلف.
+export function advance(x, today) {
+  const moved = []; if (x.noAuto) return moved;
+  for (let g = 0; g < STG.length; g++) {
+    const si = I_(x.stage), full = t => stageReq(x, t, today).every(r => r.ok); let to = nextStage(x); if (to < 0) break;
+    if (si === 0 && full(1)) to = 1; else if (!full(to)) break;
+    moved.push([x.stage, STG[to]]); x.stage = STG[to];
+  }
+  return moved;
+}
+// دمج ثلاثي: ما غيّرته أنت وما غيّره غيرك منذ فتحت الملف يبقيان معًا، فلا يمحو حفظٌ قديم اعتمادًا أو مستندًا جديدًا.
+const FLD_AR = { stage: 'المرحلة', lines: 'الأصناف', pays: 'دفعات المورد', ex: 'المصاريف الأخرى', docs: 'المستندات', clr: 'التخليص', fees: 'الرسوم', checks: 'الامتثال', wh: 'المخزن', notes: 'الملاحظات', supplier: 'المورد' };
+export function mergeShip(base, mine, theirs) {
+  const clash = new Set(), obj = v => v && typeof v === 'object' && !Array.isArray(v), eq = (a, b) => stable(a) === stable(b);
+  const go = (b, m, t, top) => {
+    const out = {}; new Set([...Object.keys(m), ...Object.keys(t)]).forEach(k => {
+      const B = b[k], M = m[k], T = t[k], root = top || k; let v;
+      if (eq(M, T) || eq(T, B)) v = M; else if (eq(M, B)) v = T;
+      else if (!top && k === 'log') { const s = new Set(); v = [...(T || []), ...(M || [])].filter(e => { const i = e.at + '|' + e.by + '|' + e.t; return !s.has(i) && s.add(i); }).sort((p, q) => p.at - q.at); }
+      else if (!top && k === 'appr') { const w = a => a ? Math.max(a.at || 0, a.reqAt || 0) : 0; v = w(M) > w(T) ? M : T; }
+      else if (!top && k === 'docs') {
+        const id = z => z.path || (z.at + '|' + z.name), find = (L, z) => (L || []).find(q => id(q) === id(z));
+        v = (T || []).filter(z => find(M, z) || !find(B, z)).map(z => { const a = find(M, z), o = find(B, z); if (!a || eq(a, z) || eq(a, o)) return z; if (!eq(z, o)) clash.add('docs'); return a; });
+        (M || []).forEach(z => { if (!find(T, z) && !find(B, z)) v.push(z); });
+      }
+      else if (obj(M) && obj(T)) v = go(obj(B) ? B : {}, M, T, root);
+      else { v = M; clash.add(root); }
+      if (v !== undefined) out[k] = v;
+    });
+    return out;
+  };
+  return { x: go(base || {}, mine, theirs, ''), clash: [...clash].map(k => FLD_AR[k] || 'بيانات الشحنة') };
+}
+
 // الخطوة التالية المقترحة لكل شحنة — لمن لا يملك خلفية جمركية
 export function nextStep(x, today) {
   const I = n => STG.indexOf(n), si = I(x.stage), cl = x.clr || {}, rd = readiness(x);
   const dl = x.eta && today ? diff(x.eta, today) : null;
   if (!x.co || !x.line) return { t: 'أكمل بيانات الشحنة: الشركة وخط الاستيراد', c: 'warn' };
   if (STG_DONE.includes(x.stage)) return { t: 'لا إجراء مطلوب', c: 'ok' };
+  const ap = apprState(x);
+  if (ap === 'returned') return { t: 'أعاد المدير المستندات: ' + ((x.appr || {}).why || ''), c: 'bad' };
+  if (ap === 'stale') return { t: 'تغيّرت المستندات بعد اعتمادها؛ أرسلها إلى المدير من جديد', c: 'warn' };
   if (si < I('جاهزة للشحن')) {
     if (rd.preMiss.length) return { t: `أكمل ${rd.preMiss.length} بندًا قبل الشحن، أولها: ${rd.preMiss[0].t}`, c: 'warn' };
     if (!(x.lines || []).length) return { t: 'أضف أصناف الشحنة بالرمز الجمركي ونسبة الرسوم', c: 'warn' };
-    return { t: 'اكتملت بنود ما قبل الشحن؛ انقل الشحنة إلى «جاهزة للشحن»', c: 'ok' };
+    if (!(x.docs || []).length) return { t: 'ارفع مستندات الشحنة ثم أرسلها إلى المدير للاعتماد', c: 'warn' };
+    if (ap === 'pending') return { t: 'المستندات بانتظار اعتماد المدير', c: 'warn' };
+    if (ap === 'none') return { t: 'اكتملت بنود ما قبل الشحن؛ أرسل المستندات إلى المدير للاعتماد', c: 'warn' };
+    return { t: 'اكتملت المتطلبات؛ احفظ الملف لتنتقل الشحنة إلى «جاهزة للشحن»', c: 'ok' };
   }
   if (si < I('وصلت إلى المنفذ')) {
     if (rd.preMiss.length) return { t: `ما زال ينقص ${rd.preMiss.length} بندًا قبل الشحن، أولها: ${rd.preMiss[0].t}`, c: 'bad' };
@@ -323,12 +401,28 @@ export function nextStep(x, today) {
 const S = { recs: null, loading: false, err: '', sel: null, d: null, tab: 'data', dirty: false, fl: '', fs: '', busy: '', setCo: '', setD: null, setDirty: false, msg: '' };
 const cos = () => N.allowedCos().filter(c => N.COMPANIES.some(z => z[0] === c));
 const canEdit = () => N.lv('imp') >= 2;
+const canAppr = () => N.lv('imp') >= 3;
+const copy = o => JSON.parse(JSON.stringify(o));
+const when = at => { if (!at) return ''; const d = new Date(at), p = n => String(n).padStart(2, '0'); return `\u2066${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}\u2069`; };
 const inScope = r => { const al = cos(); return al.includes(r.company_id) && (N.CO.cur === 'all' || r.company_id === N.CO.cur); };
 async function load() {
   if (S.loading) return; S.loading = true;
-  try { const s = await N.getDocs(query(N.col('adm_docs'), where('erp', 'in', ['imp_ship', 'imp_set']))); S.recs = []; s.forEach(d => S.recs.push(d.data())); S.recs.sort((a, b) => (b.at || 0) - (a.at || 0)); S.err = ''; }
-  catch (e) { S.recs = []; S.err = 'تعذّر تحميل بيانات الاستيراد: ' + (e && e.code || ''); }
-  S.loading = false; N.render();
+  try { const s = await N.getDocs(query(N.col('adm_docs'), where('erp', 'in', ['imp_ship', 'imp_set']))), L = []; s.forEach(d => L.push(d.data())); L.sort((a, b) => (b.at || 0) - (a.at || 0)); S.recs = L; S.err = ''; }
+  catch (e) { S.recs = S.recs || []; S.err = 'تعذّر تحميل بيانات الاستيراد: ' + (e && e.code || ''); }
+  S.at = Date.now(); S.loading = false; N.render();
+}
+// تحديث هادئ للقوائم إذا مرّت دقيقة على آخر تحميل
+const fresh = () => { if (S.recs && !S.loading && Date.now() - (S.at || 0) > 6e4) load(); };
+const pull = async id => { const s = await N.getDocs(query(N.col('adm_docs'), where('erp', '==', 'imp_ship'), where('id', '==', id))); let r = null; s.forEach(d => { r = d.data(); }); return r; };
+const setX = (x, v) => { Object.keys(x).forEach(k => delete x[k]); Object.assign(x, v); };
+const putRec = rec => { S.recs = [rec, ...(S.recs || []).filter(r => r.id !== rec.id)].sort((a, b) => (b.at || 0) - (a.at || 0)); };
+const openRec = rec => { S.why = ''; S.logT = ''; S.d = { id: rec.id, x: copy(rec.x), base: copy(rec.x), upAt: rec.upAt || 0, isNew: false }; };
+// يجلب آخر نسخة من الشحنة المفتوحة إن غيّرها شخص آخر، ما لم يكن المستخدم يكتب
+async function sync() {
+  const idle = () => S.d && !S.d.isNew && !S.dirty && !S.busy && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '') && !(($('impWhy') || {}).value || '').trim() && !(($('impLogT') || {}).value || '').trim();
+  if (!idle()) return; const id = S.d.id; let c = null; try { c = await pull(id); } catch (e) { return; }
+  if (!c || !idle() || S.d.id !== id || (c.upAt || 0) === S.d.upAt) return;
+  putRec(c); if (c.void) { S.sel = null; S.d = null; } else openRec(c); N.render();
 }
 const ships = () => (S.recs || []).filter(r => r.erp === 'imp_ship' && !r.void && inScope(r));
 const nextNo = co => { const n = (S.recs || []).filter(r => r.erp === 'imp_ship' && r.company_id === co).length + 1; return 'IMP-' + String(co).toUpperCase().slice(0, 3) + '-' + String(n).padStart(4, '0'); };
@@ -356,8 +450,47 @@ function dash() {
   ${al.length ? `<div class="card" style="margin-bottom:16px"><h3>التنبيهات</h3>${al.slice(0, 12).map(a => `<div style="display:flex;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line2)">${tag(a.cls === 'bad' ? 'عاجل' : 'تنبيه', a.cls)}<span style="flex:1">${esc(a.m)}</span>${a.id ? `<button class="btn g" data-im="open:${a.id}">فتح</button>` : ''}</div>`).join('')}</div>` : ''}
   <div class="card scroll"><h3>الشحنات${canEdit() ? `<button class="btn" data-im="new">+ شحنة جديدة</button>` : ''}</h3>
    <div class="chips" style="margin-bottom:12px">${[['', 'كل الخطوط'], ['cars', LINES.cars], ['care', LINES.care]].map(c => `<button data-im="fl:${c[0]}" class="${S.fl === c[0] ? 'on' : ''}">${c[1]}</button>`).join('')}<span style="width:12px"></span>${[['', 'الكل'], ['open', 'المفتوحة'], ['done', 'المنتهية']].map(c => `<button data-im="fs:${c[0]}" class="${S.fs === c[0] ? 'on' : ''}">${c[1]}</button>`).join('')}</div>
-   ${rows.length ? `<table class="stack"><thead><tr><th>الرقم</th><th>الخط</th><th>المورد</th><th>المرحلة</th><th>الوصول المتوقع</th><th>قيمة البضاعة (ر.س)</th><th>التكلفة الواصلة (ر.س)</th><th>جاهزية الامتثال</th><th>الخطوة التالية</th><th></th></tr></thead><tbody>${rows.map(r => { const c = calcShip(r.x), rd = readiness(r.x), ns = nextStep(r.x, today); return `<tr><td data-l="الرقم"><b>${esc(r.x.no || '—')}</b></td><td data-l="الخط">${esc(LINES[r.x.line] || '—')}</td><td data-l="المورد">${esc(r.x.supplier || '—')}</td><td data-l="المرحلة">${stTag(r.x.stage)}</td><td data-l="الوصول المتوقع" class="num">${esc(r.x.eta || '—')}</td><td data-l="قيمة البضاعة" class="num">${fmt(c.goodsS)}</td><td data-l="التكلفة الواصلة" class="num">${c.landed ? fmt(c.landed) : '—'}</td><td data-l="الجاهزية">${tag(rd.pct + '%', rd.pct >= 100 ? 'ok' : rd.pct >= 50 ? 'warn' : '')}</td><td data-l="الخطوة التالية" style="max-width:260px">${tag(ns.t, ns.c)}</td><td><button class="btn g" data-im="open:${r.id}">فتح</button></td></tr>`; }).join('')}</tbody></table>` : `<div class="empty">لا توجد شحنات${canEdit() ? '. ابدأ بـ«شحنة جديدة».' : '.'}</div>`}
+   ${rows.length ? `<table class="stack"><thead><tr><th>الرقم</th><th>الخط</th><th>المورد</th><th>المرحلة</th><th>الوصول المتوقع</th><th>قيمة البضاعة (ر.س)</th><th>التكلفة الواصلة (ر.س)</th><th>جاهزية الامتثال</th><th>الخطوة التالية</th><th></th></tr></thead><tbody>${rows.map(r => { const c = calcShip(r.x), rd = readiness(r.x), ns = nextStep(r.x, today); return `<tr><td data-l="الرقم"><b>${esc(r.x.no || '—')}</b></td><td data-l="الخط">${esc(LINES[r.x.line] || '—')}</td><td data-l="المورد">${esc(r.x.supplier || '—')}</td><td data-l="المرحلة">${stTag(r.x.stage)}${['pending', 'returned', 'stale'].includes(apprState(r.x)) ? ' ' + tag(...APT[apprState(r.x)]) : ''}</td><td data-l="الوصول المتوقع" class="num">${esc(r.x.eta || '—')}</td><td data-l="قيمة البضاعة" class="num">${fmt(c.goodsS)}</td><td data-l="التكلفة الواصلة" class="num">${c.landed ? fmt(c.landed) : '—'}</td><td data-l="الجاهزية">${tag(rd.pct + '%', rd.pct >= 100 ? 'ok' : rd.pct >= 50 ? 'warn' : '')}</td><td data-l="الخطوة التالية" style="max-width:260px"><span class="tag ${ns.c || ''}" style="white-space:normal">${esc(ns.t)}</span></td><td><button class="btn g" data-im="open:${r.id}">فتح</button></td></tr>`; }).join('')}</tbody></table>` : `<div class="empty">لا توجد شحنات${canEdit() ? '. ابدأ بـ«شحنة جديدة».' : '.'}</div>`}
   </div>`;
+}
+
+// ---------- مسار الشحنة والاعتماد ----------
+const APT = { none: ['لم تُرسل للاعتماد', ''], pending: ['بانتظار اعتماد المدير', 'warn'], approved: ['اعتمدها المدير', 'ok'], returned: ['أعادها المدير', 'bad'], stale: ['تغيّرت بعد الاعتماد', 'warn'] };
+const GO = { chk: 'الامتثال', pay: 'السداد والتخليص', wh: 'المخزن', lines: 'الأصناف' };
+function trackHtml(x) {
+  const si = STG.indexOf(x.stage), to = nextStage(x), R = to > 0 ? stageReq(x, to, N.cairoDate()) : [], miss = R.filter(r => !r.ok), ok = R.length - miss.length;
+  const bar = `<div style="display:flex;gap:4px;margin:4px 0 10px">${STG.slice(0, WH_I + 1).map((s, i) => `<span title="${esc(s)}" style="flex:1;height:8px;border-radius:6px;background:${i < si ? 'var(--ok)' : i === si ? 'var(--p)' : 'var(--line)'}"></span>`).join('')}</div>`;
+  const tabs = [...new Set(miss.map(r => r.go))].filter(g => GO[g]);
+  return `<h3>مسار الشحنة <span class="tag">${si + 1} من ${STG.length}</span></h3>${bar}
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px"><div style="flex:1;min-width:130px"><small style="color:var(--mute)">المرحلة الحالية</small><div style="font-weight:700">${esc(x.stage || '—')}</div></div>${to > 0 ? `<div style="flex:1;min-width:130px"><small style="color:var(--mute)">المرحلة التالية</small><div style="font-weight:700;color:var(--p)">${esc(STG[to])}</div></div>` : ''}</div>
+  ${to > 0 ? `<div style="border-top:1px solid var(--line2);padding-top:8px"><div style="font-size:13px;color:var(--mute);margin-bottom:4px">متطلبات الانتقال: اكتمل ${ok} من ${R.length}</div>${miss.length ? miss.slice(0, 5).map(r => `<div style="display:flex;gap:8px;padding:4px 0"><span style="color:var(--warn);font-weight:700">○</span><span>${esc(r.t)}</span></div>`).join('') + (miss.length > 5 ? `<small style="color:var(--mute)">و${miss.length - 5} متطلبات أخرى</small>` : '') : R.slice(0, 5).map(r => `<div style="display:flex;gap:8px;padding:4px 0"><span style="color:var(--ok);font-weight:700">✓</span><span>${esc(r.t)}</span></div>`).join('')}
+    ${tabs.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${tabs.map(g => `<button class="btn g" data-im="tab:${g}">${GO[g]}</button>`).join('')}</div>` : ''}
+    ${x.noAuto ? `<div class="note" style="margin:10px 0 0">أُعيدت المرحلة يدويًا، فتوقف الانتقال التلقائي. ${canEdit() ? '<button class="btn g" data-im="auto">تفعيل الانتقال التلقائي</button>' : ''}</div>` : miss.length ? '<small style="display:block;margin-top:8px;color:var(--mute)">تنتقل الشحنة تلقائيًا عند اكتمال المتطلبات.</small>' : `<div style="margin-top:8px;padding:8px 10px;border-radius:10px;background:#e8f6ee">اكتملت المتطلبات. ${canEdit() ? 'احفظ الملف لتنتقل الشحنة إلى المرحلة التالية.' : ''}</div>`}</div>` : ''}`;
+}
+function apprHtml(x) {
+  const st = apprState(x), a = x.appr || {}, D = x.docs || [], ed = canEdit(), ap = canAppr(), big = 'min-height:46px;justify-content:center;flex:1;';
+  const X = crossCheck(x).filter(i => i.cls !== 'info'), g = invoiceGap(x), n = X.length + (g && g.bad ? 1 : 0);
+  const box = (bg, h) => `<div style="padding:9px 12px;border-radius:10px;background:${bg};margin-bottom:8px">${h}</div>`;
+  const list = D.length ? `<div style="margin-bottom:8px">${D.map(z => `<div style="display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line2)"><div style="flex:1;min-width:0"><b>${esc(z.kind)}</b><small style="display:block;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">رفعه ${esc(z.by || '')} · ${when(z.at)}</small></div><a class="btn g" href="${esc(z.url)}" target="_blank" rel="noopener">عرض</a></div>`).join('')}</div>` : '';
+  const diffs = D.length ? (n ? box(X.some(i => i.cls === 'bad') || (g && g.bad) ? '#fdeaea' : '#fff6e0', `<b>فروقات بين المستندات: ${n}</b>${X.slice(0, 4).map(i => `<div style="margin-top:4px">${esc(i.m)}</div>`).join('')}${g && g.bad ? `<div style="margin-top:4px">قيمة الفاتورة المقروءة تختلف عن مجموع الأصناف</div>` : ''}${X.length > 4 ? `<div style="margin-top:4px"><button class="btn g" data-im="tab:docs">عرض الكل</button></div>` : ''}`) : box('#e8f6ee', D.some(z => z.rd) ? 'لا فروقات بين المستندات المقروءة.' : 'لم يُقرأ أي مستند آليًا، فراجعها بنفسك.')) : '';
+  const info = st === 'approved' ? box('#e8f6ee', `<b>اعتمد المستندات: ${esc(a.by)}</b><small style="display:block;color:var(--mute)">${when(a.at)}${a.reqBy ? ' · أرسلها ' + esc(a.reqBy) : ''}</small>`)
+    : st === 'returned' ? box('#fdeaea', `<b>أعادها ${esc(a.by)}</b><small style="color:var(--mute)"> · ${when(a.at)}</small><div style="margin-top:4px">السبب: ${esc(a.why)}</div>`)
+    : st === 'pending' ? box('#fff6e0', `أرسلها ${esc(a.reqBy)} · ${when(a.reqAt)}`)
+    : st === 'stale' ? box('#fff6e0', `اعتمدها ${esc(a.by)} في ${when(a.at)}، ثم أُضيف مستند أو عُدّل، فيلزم اعتمادها من جديد.`) : '';
+  const why = `<textarea id="impWhy" rows="3" style="${inp};font-family:inherit" placeholder="سبب الإعادة: ما الذي يجب تصحيحه؟">${esc(S.why || '')}</textarea>`;
+  const act = !D.length ? '<div class="empty">ارفع مستندات الشحنة أولًا، ثم أرسلها إلى المدير للاعتماد.</div>'
+    : ap ? (st === 'approved' ? `<details><summary style="cursor:pointer;color:var(--mute)">سحب الاعتماد</summary><div style="display:grid;gap:8px;margin-top:8px">${why}<button class="btn g" style="${big}color:var(--bad)" data-im="ret">إعادة إلى الموظف بالسبب</button></div></details>`
+      : `<div style="display:grid;gap:8px">${st === 'returned' ? '' : `<button class="btn" style="${big}background:var(--ok)" data-im="appr">اعتماد المستندات</button>`}${st === 'pending' || st === 'stale' ? why + `<button class="btn g" style="${big}color:var(--bad)" data-im="ret">إعادة إلى الموظف بالسبب</button>` : ''}${st === 'returned' ? `<button class="btn" style="${big}background:var(--ok)" data-im="appr">اعتماد المستندات بعد التصحيح</button>` : ''}</div>`)
+    : ed && st !== 'approved' && st !== 'pending' ? `<button class="btn" style="${big}width:100%" data-im="send">${st === 'none' ? 'إرسال إلى المدير للاعتماد' : 'إعادة الإرسال إلى المدير'}</button>` : '';
+  return `<h3>اعتماد المستندات ${tag(APT[st][0], APT[st][1])}</h3>${info}${st === 'approved' && !ap ? '' : list + diffs}${act}`;
+}
+// ما ينتظر قرار المدير، وما أُعيد إلى الموظف
+const pendAppr = () => ships().filter(r => !STG_DONE.includes(r.x.stage) && apprState(r.x) === 'pending').sort((a, b) => ((a.x.appr || {}).reqAt || 0) - ((b.x.appr || {}).reqAt || 0));
+function apprHome() {
+  const row = (r, t, b) => `<div class="ap"><div style="flex:1;min-width:0"><b>${esc(r.x.no || '—')} · ${esc(r.x.supplier || LINES[r.x.line] || '')}</b><small style="white-space:normal">${t}</small></div><button class="btn" style="min-height:42px" data-im="open:${r.id}">${b}</button></div>`;
+  if (canAppr()) { const L = pendAppr(); return `<div class="card" style="margin-bottom:16px"><h3>بانتظار اعتمادك ${tag(String(L.length), L.length ? 'warn' : 'ok')}</h3>${L.length ? `<div class="aps">${L.map(r => row(r, `${fmt((r.x.docs || []).length)} مستندات · أرسلها ${esc(r.x.appr.reqBy)} · ${when(r.x.appr.reqAt)}`, 'مراجعة')).join('')}</div>` : '<div class="allok">✓ لا مستندات تنتظر اعتمادك</div>'}</div>`; }
+  const B = ships().filter(r => !STG_DONE.includes(r.x.stage) && ['returned', 'stale'].includes(apprState(r.x))); if (!B.length || !canEdit()) return '';
+  return `<div class="card" style="margin-bottom:16px"><h3>أعادها المدير إليك ${tag(String(B.length), 'bad')}</h3><div class="aps">${B.map(r => row(r, apprState(r.x) === 'returned' ? 'السبب: ' + esc(r.x.appr.why) : 'تغيّرت المستندات بعد اعتمادها', 'فتح')).join('')}</div></div>`;
 }
 
 // ---------- ملف الشحنة ----------
@@ -380,7 +513,7 @@ function detail() {
   const hdr = `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px"><button class="btn g" data-im="back">رجوع للقائمة</button>${ro ? '' : `<button class="btn" data-im="save">حفظ</button>`}<button class="btn g" data-im="print">طباعة الملف</button>${!ro && !d.isNew ? `<button class="btn g" style="color:var(--bad)" data-im="void">حذف الشحنة</button>` : ''}<span id="impDirty" style="color:var(--warn);font-size:13px">${S.dirty ? 'تغييرات غير محفوظة' : ''}</span><span style="flex:1"></span>${x.stage ? stTag(x.stage) : ''}</div>`;
   const sum = `<div class="card" style="margin-bottom:12px" id="impSum">${summaryHtml(x)}</div>`;
   const tabs = `<div class="ftabs">${TABS.map(t => `<button data-im="tab:${t[0]}" class="${S.tab === t[0] ? 'on' : ''}">${t[1]}</button>`).join('')}</div>`;
-  return head(x.no ? 'شحنة ' + esc(x.no) : 'شحنة جديدة', LINES[x.line] ? esc(LINES[x.line]) : 'اختر الشركة والخط ثم احفظ لتحصل على رقم الشحنة.') + hdr + (S.msg ? `<div class="note">${esc(S.msg)}</div>` : '') + sum + tabs + `<div id="impTab">${tabBody(x)}</div>`;
+  return head(x.no ? 'شحنة ' + esc(x.no) : 'شحنة جديدة', LINES[x.line] ? esc(LINES[x.line]) : 'اختر الشركة والخط ثم احفظ لتحصل على رقم الشحنة.') + hdr + (S.msg ? `<div class="note" ${/^(اعتُمدت|انتقلت|أُرسلت|ملأ)/.test(S.msg) ? 'style="background:#e8f6ee;border-color:#bfe3cd"' : ''}>${esc(S.msg)}</div>` : '') + `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;margin-bottom:12px;align-items:start"><div class="card" id="impTrack">${trackHtml(x)}</div><div class="card" id="impAppr">${apprHtml(x)}</div></div>` + sum + tabs + `<div id="impTab">${tabBody(x)}</div>`;
 }
 function readCards(x, ro) {
   const D = (x.docs || []).map((z, i) => ({ z, i })).filter(o => o.z.rd), st = readStats(S.recs), X = crossCheck(x);
@@ -407,7 +540,7 @@ function tabBody(x) {
     const care = x.line === 'care', cars = x.line === 'cars';
     return `<div class="card scroll"><h3>الأصناف${ro ? '' : `<button class="btn" data-im="addl">+ صنف</button>`}</h3>
     ${!x.cur ? `<div class="note">اختر عملة فاتورة المورد من تبويب «التكلفة» أولًا.</div>` : ''}
-    ${(x.lines || []).length ? `<table class="stack"><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة (${esc(x.cur || 'عملة المورد')})</th><th>البند الجمركي</th><th>نسبة الرسوم %</th><th>${care ? 'رقم قيد المنتج في «غد»' : cars ? 'رقم شهادة المطابقة' : 'رقم القيد أو الشهادة'}</th>${care ? '<th>تاريخ انتهاء الصلاحية</th>' : ''}<th>سعر البيع المخطط (ر.س)</th><th></th></tr></thead><tbody>${x.lines.map((l, i) => `<tr><td data-l="الصنف">${iv('l.' + i + '.n', l.n, { st: 'min-width:150px' })}</td><td data-l="الكمية">${iv('l.' + i + '.q', l.q, { num: 1, type: 'number', step: 'any' })}</td><td data-l="سعر الوحدة">${iv('l.' + i + '.up', l.up, { num: 1, type: 'number', step: 'any' })}</td><td data-l="البند الجمركي">${iv('l.' + i + '.hs', l.hs, { num: 1 })}</td><td data-l="نسبة الرسوم">${iv('l.' + i + '.duty', l.duty, { num: 1, type: 'number', step: 'any' })}</td><td data-l="رقم القيد">${iv('l.' + i + '.reg', l.reg, { num: 1 })}</td>${care ? `<td data-l="الصلاحية">${iv('l.' + i + '.ex', l.ex, { type: 'date' })}</td>` : ''}<td data-l="سعر البيع">${iv('l.' + i + '.sp', l.sp, { num: 1, type: 'number', step: 'any' })}</td><td>${ro ? '' : `<button class="btn g" data-im="dell:${i}">حذف</button>`}</td></tr>`).join('')}</tbody></table><div class="note" style="margin-top:12px">نسبة الرسوم الجمركية تُدخَل يدويًا لكل صنف بحسب التعرفة الجمركية الرسمية، ولا يفترض النظام أي نسبة.</div>` : '<div class="empty">لم تُضف أصناف بعد.</div>'}</div>`;
+    ${(x.lines || []).length ? `<table class="stack"><thead><tr><th>الصنف</th><th>الكمية</th><th>سعر الوحدة (${esc(x.cur || 'عملة المورد')})</th><th>البند الجمركي</th><th>نسبة الرسوم %</th><th>${care ? 'رقم قيد المنتج في «غد»' : cars ? 'رقم شهادة المطابقة' : 'رقم القيد أو الشهادة'}</th>${care ? '<th>تاريخ انتهاء الصلاحية</th>' : ''}<th>سعر البيع المخطط (ر.س)</th><th></th></tr></thead><tbody>${x.lines.map((l, i) => `<tr><td data-l="الصنف">${iv('l.' + i + '.n', l.n, { st: 'min-width:210px' })}</td><td data-l="الكمية">${iv('l.' + i + '.q', l.q, { num: 1, type: 'number', step: 'any', st: 'min-width:96px' })}</td><td data-l="سعر الوحدة">${iv('l.' + i + '.up', l.up, { num: 1, type: 'number', step: 'any' })}</td><td data-l="البند الجمركي">${iv('l.' + i + '.hs', l.hs, { num: 1, st: 'min-width:150px' })}</td><td data-l="نسبة الرسوم">${iv('l.' + i + '.duty', l.duty, { num: 1, type: 'number', step: 'any' })}</td><td data-l="رقم القيد">${iv('l.' + i + '.reg', l.reg, { num: 1 })}</td>${care ? `<td data-l="الصلاحية">${iv('l.' + i + '.ex', l.ex, { type: 'date' })}</td>` : ''}<td data-l="سعر البيع">${iv('l.' + i + '.sp', l.sp, { num: 1, type: 'number', step: 'any' })}</td><td>${ro ? '' : `<button class="btn g" data-im="dell:${i}">حذف</button>`}</td></tr>`).join('')}</tbody></table><div class="note" style="margin-top:12px">نسبة الرسوم الجمركية تُدخَل يدويًا لكل صنف بحسب التعرفة الجمركية الرسمية، ولا يفترض النظام أي نسبة.</div>` : '<div class="empty">لم تُضف أصناف بعد.</div>'}</div>`;
   }
   if (S.tab === 'cost') {
     const c = calcShip(x);
@@ -433,7 +566,7 @@ function tabBody(x) {
     const tot = st.reduce((a, r) => { a.bal += r.bal; a.val += r.val; return a; }, { bal: 0, val: 0 });
     if (!(x.lines || []).length) return '<div class="card empty">أضف الأصناف في تبويب «الأصناف» أولًا ليظهر المخزن.</div>';
     return `<div class="card"><h3>موقع التخزين</h3>${grid(fld('نوع المستودع', sv('w.loc', w.loc, WHLOC, 'اختر')) + fld('اسم المستودع أو رقمه', iv('w.name', w.name)) + fld('تاريخ الاستلام في المستودع', iv('w.date', w.date, { type: 'date' })))}</div>
-    <div class="card" style="margin-top:12px"><h3>أرصدة الأصناف</h3><table class="stack"><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>الكمية المستلمة</th><th>الخارج</th><th>الرصيد</th><th>تكلفة الوحدة</th><th>قيمة الرصيد</th><th>الصلاحية</th></tr></thead><tbody>${st.map(r => `<tr><td data-l="الصنف">${esc(r.n || '—')}</td><td data-l="المطلوبة" class="num">${fmt(r.ord)}</td><td data-l="المستلمة">${iv('w.rec.' + r.i, (w.rec || {})[r.i], { num: 1, type: 'number', step: 'any' })}</td><td data-l="الخارج" class="num">${fmt(r.out)}</td><td data-l="الرصيد" class="num"><b>${fmt(r.bal)}</b></td><td data-l="التكلفة" class="num">${money(r.unit)}</td><td data-l="القيمة" class="num">${money(r.val)}</td><td data-l="الصلاحية">${r.ex ? tag(r.ex, r.ex <= today && r.bal > 0 ? 'bad' : '') : '—'}</td></tr>`).join('')}</tbody><tfoot><tr><td><b>الإجمالي</b></td><td></td><td></td><td></td><td class="num"><b>${fmt(tot.bal)}</b></td><td></td><td class="num"><b>${money(tot.val)}</b></td><td></td></tr></tfoot></table><small style="color:var(--mute)">تُحتسب تكلفة الوحدة من التكلفة الواصلة (البضاعة والشحن والرسوم) موزعة على الأصناف. الضريبة القابلة للخصم خارجها.</small></div>
+    <div class="card" style="margin-top:12px"><h3>أرصدة الأصناف</h3><table class="stack"><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>الكمية المستلمة</th><th>المطابقة</th><th>الخارج</th><th>الرصيد</th><th>تكلفة الوحدة</th><th>قيمة الرصيد</th><th>الصلاحية</th></tr></thead><tbody>${st.map(r => `<tr><td data-l="الصنف">${esc(r.n || '—')}</td><td data-l="المطلوبة" class="num">${fmt(r.ord)}</td><td data-l="المستلمة">${iv('w.rec.' + r.i, (w.rec || {})[r.i], { num: 1, type: 'number', step: 'any' })}</td><td data-l="المطابقة">${!has((w.rec || {})[r.i]) ? '—' : r.rec === r.ord ? tag('مطابق', 'ok') : tag((r.rec < r.ord ? 'ناقص ' : 'زائد ') + fmt(Math.abs(r.rec - r.ord)), 'bad')}</td><td data-l="الخارج" class="num">${fmt(r.out)}</td><td data-l="الرصيد" class="num"><b>${fmt(r.bal)}</b></td><td data-l="التكلفة" class="num">${money(r.unit)}</td><td data-l="القيمة" class="num">${money(r.val)}</td><td data-l="الصلاحية">${r.ex ? tag(r.ex, r.ex <= today && r.bal > 0 ? 'bad' : '') : '—'}</td></tr>`).join('')}</tbody><tfoot><tr><td><b>الإجمالي</b></td><td></td><td></td><td></td><td></td><td class="num"><b>${fmt(tot.bal)}</b></td><td></td><td class="num"><b>${money(tot.val)}</b></td><td></td></tr></tfoot></table><small style="color:var(--mute)">تُحتسب تكلفة الوحدة من التكلفة الواصلة (البضاعة والشحن والرسوم) موزعة على الأصناف. الضريبة القابلة للخصم خارجها.</small></div>
     <div class="card" style="margin-top:12px"><h3>حركات المخزن${ro ? '' : `<button class="btn g" data-im="addmv">+ حركة</button>`}</h3>${mv.length ? `<table class="stack"><thead><tr><th>التاريخ</th><th>الصنف</th><th>نوع الحركة</th><th>الكمية</th><th>الجهة أو المرجع</th><th>ملاحظة</th><th></th></tr></thead><tbody>${mv.map((m, i) => `<tr><td data-l="التاريخ">${iv('m.' + i + '.d', m.d, { type: 'date' })}</td><td data-l="الصنف">${sv('m.' + i + '.i', m.i === '' || m.i == null ? '' : String(m.i), (x.lines || []).map((l, k) => [String(k), l.n || ('صنف ' + (k + 1))]), 'اختر')}</td><td data-l="النوع">${sv('m.' + i + '.t', m.t, MVT.map(z => [z[0], z[1]]), 'اختر')}</td><td data-l="الكمية">${iv('m.' + i + '.q', m.q, { num: 1, type: 'number', step: 'any' })}</td><td data-l="الجهة">${iv('m.' + i + '.ref', m.ref)}</td><td data-l="ملاحظة">${iv('m.' + i + '.note', m.note)}</td><td>${ro ? '' : `<button class="btn g" data-im="delmv:${i}">حذف</button>`}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد حركات بعد. سجّل كل خروج أو تسوية جرد ليبقى الرصيد صحيحًا.</div>'}</div>`;
   }
   if (S.tab === 'stm') {
@@ -441,15 +574,15 @@ function tabBody(x) {
     const row = (a, b, cls) => `<tr><td>${a}</td><td class="num" style="${cls || ''}">${b}</td></tr>`;
     return `<div class="card" id="impStm"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">كشف حساب الشحنة ${esc(x.no || '')}</h3><button class="btn g" data-im="print">طباعة الكشف</button></div>
     <small style="color:var(--mute)">${esc(N.coName(x.co))} · ${esc(x.supplier || '')} · ${esc(LINES[x.line] || '')}</small>
-    <h3 style="margin-top:16px">أولًا: المورد</h3><table class="stack"><tbody>${row('قيمة البضاعة بالريال' + (cur && cur !== 'SAR' ? ' (' + fmt(c.goods) + ' ' + esc(cur) + ' بسعر ' + fmt(c.rate) + ')' : ''), money(t.supplier.due))}${t.pays.map(p => row('دفعة ' + esc(p.t || '') + (p.date ? ' بتاريخ ' + esc(p.date) : ''), '(' + money(num(p.amt) * c.rate) + ')')).join('')}${row('<b>المتبقي للمورد</b>', '<b>' + money(t.supplierDue) + '</b>', t.supplierDue > 0.5 ? 'color:#b42318' : '')}</tbody></table>
+    <h3 style="margin-top:16px">أولًا: المورد</h3><table class="stack"><tbody>${row('قيمة البضاعة بالريال' + (cur && cur !== 'SAR' ? ' (' + fmt(c.goods) + ' ' + esc(cur) + ' بسعر ' + c.rate + ')' : ''), money(t.supplier.due))}${t.pays.map(p => row('دفعة ' + esc(p.t || '') + (p.date ? ' بتاريخ ' + esc(p.date) : ''), '(' + money(num(p.amt) * c.rate) + ')')).join('')}${row('<b>المتبقي للمورد</b>', '<b>' + money(t.supplierDue) + '</b>', t.supplierDue > 0.5 ? 'color:#b42318' : '')}</tbody></table>
     <h3 style="margin-top:16px">ثانيًا: الشحن والتخليص</h3><table class="stack"><tbody>${t.clr.length ? t.clr.map(r => row(esc(r.t), money(r.a))).join('') : row('لا توجد بنود مسجلة', '—')}${row('<b>إجمالي الشحن والتخليص</b>', '<b>' + money(t.clrTotal) + '</b>')}${row('حالة السداد', t.cleared ? 'سُدِّدت بتاريخ ' + esc(t.paidDate) : (t.payMode ? esc(t.payMode) + (t.due ? ' — استحقاق ' + esc(t.due) : '') : 'لم تُسدَّد بعد'))}</tbody></table>
     <h3 style="margin-top:16px">ثالثًا: ضريبة القيمة المضافة على الاستيراد (${fmt(c.vatRate)}%)</h3><table class="stack"><tbody>${row('الضريبة', money(t.vat.a))}${row('طريقة السداد', t.vat.mode === 'return' ? 'يُبلَّغ عنها في الإقرار الضريبي' : t.vat.mode === 'border' ? 'تُسدَّد عند الحدود' : 'لم تُحدَّد')}</tbody></table><small style="color:var(--mute)">الضريبة قابلة للخصم وليست جزءًا من تكلفة المخزون.</small>
     <h3 style="margin-top:16px">الخلاصة</h3><table class="stack"><tbody>${row('<b>التكلفة الواصلة للشحنة</b>', '<b>' + money(c.landed) + '</b>')}${row('إجمالي ما يُدفع (بضاعة وتخليص)', money(t.total))}${row('المسدَّد للمورد', money(t.supplier.paid))}${row('<b>المتبقي على المنشأة (مورد)</b>', '<b>' + money(t.supplierDue) + '</b>')}</tbody></table></div>`;
   }
   if (S.tab === 'log') {
     const L = [...(x.log || [])].sort((a, b) => b.at - a.at);
-    return `<div class="card"><h3>سجل المتابعة</h3>${ro ? '' : `<div style="display:grid;gap:8px;margin-bottom:12px"><textarea id="impLogT" rows="3" style="${inp}" placeholder="اكتب ملاحظة المتابعة: قرارًا أو اتفاقًا مع المورد أو المخلص أو شيئًا تنتظره"></textarea><div><button class="btn" data-im="addlog">إضافة الملاحظة</button></div></div>`}
-    ${L.length ? L.map(e => `<div style="padding:10px 0;border-bottom:1px solid var(--line2)"><small style="color:var(--mute)">${esc(e.d || '')} · ${esc(e.by || '')}</small><div style="white-space:pre-wrap;line-height:1.8">${esc(e.t)}</div></div>`).join('') : '<div class="empty">لا توجد ملاحظات بعد.</div>'}</div>`;
+    return `<div class="card"><h3>سجل المتابعة</h3>${ro ? '' : `<div style="display:grid;gap:8px;margin-bottom:12px"><textarea id="impLogT" rows="3" style="${inp};font-family:inherit" placeholder="اكتب ملاحظة المتابعة: قرارًا أو اتفاقًا مع المورد أو المخلص أو شيئًا تنتظره">${esc(S.logT || '')}</textarea><div><button class="btn" data-im="addlog">إضافة الملاحظة</button></div></div>`}
+    ${L.length ? L.map(e => `<div style="padding:10px 0;border-bottom:1px solid var(--line2)"><small style="color:var(--mute)">${esc(when(e.at) || e.d || '')} · ${esc(e.by || '')}</small><div style="white-space:pre-wrap;line-height:1.8">${esc(e.t)}</div></div>`).join('') : '<div class="empty">لا توجد ملاحظات بعد.</div>'}</div>`;
   }
   if (S.tab === 'chk') {
     const it = ALLCHK(x.line), ck = x.checks || {};
@@ -466,7 +599,7 @@ function tabBody(x) {
   return `<div class="card"><h3>دفعات المورد${ro ? '' : `<button class="btn g" data-im="addp">+ دفعة</button>`}</h3>
     <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px"><span>قيمة البضاعة: <b class="num">${fmt(c.goods)} ${esc(x.cur || '')}</b></span><span>المسدَّد: <b class="num">${fmt(c.supPaid)}</b></span><span>المتبقي: <b class="num" style="color:${c.supDue > 0.5 ? 'var(--warn)' : 'var(--ok)'}">${fmt(c.supDue)}</b></span></div>
     ${(x.pays || []).length ? `<table class="stack"><thead><tr><th>النوع</th><th>المبلغ (${esc(x.cur || 'عملة المورد')})</th><th>تاريخ الاستحقاق أو السداد</th><th>الحالة</th><th>ملاحظة</th><th></th></tr></thead><tbody>${x.pays.map((p, i) => `<tr><td data-l="النوع">${sv('p.' + i + '.t', p.t, ['دفعة مقدمة', 'دفعة نهائية', 'دفعة أخرى'], 'اختر')}</td><td data-l="المبلغ">${iv('p.' + i + '.amt', p.amt, { num: 1, type: 'number', step: 'any' })}</td><td data-l="التاريخ">${iv('p.' + i + '.date', p.date, { type: 'date' })}</td><td data-l="الحالة">${sv('p.' + i + '.st', p.st, ['مجدول', 'مدفوع'], 'اختر')}</td><td data-l="ملاحظة">${iv('p.' + i + '.note', p.note)}</td><td>${ro ? '' : `<button class="btn g" data-im="delp:${i}">حذف</button>`}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لم تُسجَّل دفعات.</div>'}</div>
-  <div class="card" style="margin-top:12px"><h3>التخليص الجمركي على فسح</h3>${grid(fld('تاريخ الوصول الفعلي إلى المنفذ', iv('k.arrDate', cl.arrDate, { type: 'date' })) + fld('رقم الإقرار الجمركي', iv('k.decl', cl.decl, { num: 1 })) + fld('تاريخ تقديم الإقرار', iv('k.declDate', cl.declDate, { type: 'date' })) + fld('طريقة سداد الرسوم الجمركية', sv('k.payMode', cl.payMode, PAYMODES, 'اختر الطريقة')) + (cl.payMode && cl.payMode !== 'سداد عند الإفراج' ? fld('تاريخ استحقاق الرسوم المؤجلة', iv('k.dueDate', cl.dueDate, { type: 'date' })) : '') + fld('تاريخ سداد الرسوم', iv('k.paidDate', cl.paidDate, { type: 'date' })) + fld('تاريخ الإفراج', iv('k.relDate', cl.relDate, { type: 'date' })) + fld('رقم الفاتورة الجمركية', iv('k.custInv', cl.custInv, { num: 1 })))}
+  <div class="card" style="margin-top:12px"><h3>التخليص الجمركي على فسح</h3>${grid(fld('تاريخ الشحن الفعلي', iv('k.shipDate', cl.shipDate, { type: 'date' })) + fld('تاريخ الوصول الفعلي إلى المنفذ', iv('k.arrDate', cl.arrDate, { type: 'date' })) + fld('رقم الإقرار الجمركي', iv('k.decl', cl.decl, { num: 1 })) + fld('تاريخ تقديم الإقرار', iv('k.declDate', cl.declDate, { type: 'date' })) + fld('طريقة سداد الرسوم الجمركية', sv('k.payMode', cl.payMode, PAYMODES, 'اختر الطريقة')) + (cl.payMode && cl.payMode !== 'سداد عند الإفراج' ? fld('تاريخ استحقاق الرسوم المؤجلة', iv('k.dueDate', cl.dueDate, { type: 'date' })) : '') + fld('تاريخ سداد الرسوم', iv('k.paidDate', cl.paidDate, { type: 'date' })) + fld('تاريخ الإفراج', iv('k.relDate', cl.relDate, { type: 'date' })) + fld('رقم الفاتورة الجمركية', iv('k.custInv', cl.custInv, { num: 1 })))}
   ${cl.declDate && cl.relDate ? `<small style="color:var(--mute)">مدة التخليص من تقديم الإقرار إلى الإفراج: ${Math.max(diff(cl.relDate, cl.declDate), 0)} يومًا.</small>` : ''}</div>`;
 }
 
@@ -489,6 +622,7 @@ function homePage() {
   const logs = []; all.forEach(r => (r.x.log || []).forEach(e => logs.push({ ...e, no: r.x.no || r.id, id: r.id }))); logs.sort((a, b) => b.at - a.at);
   const co = cos();
   return head('متابعة الاستيراد والتخليص الجمركي', 'نظرة واحدة على كل ما يخص الاستيراد: ما يحتاج قرارًا الآن، وأين كل شحنة، وجاهزية الشركة نظاميًا.') + (S.err ? `<div class="note">${esc(S.err)}</div>` : '') + `
+  ${apprHome()}
   <div style="display:flex;gap:8px;margin-bottom:12px"><button class="btn g" data-im="print">طباعة تقرير المتابعة</button></div>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px">
    ${kpi('شحنات مفتوحة', fmt(open.length), `من إجمالي ${fmt(all.length)}`)}${kpi('قيمة البضاعة المفتوحة (ر.س)', fmt(tot.g))}${kpi('سيولة الرسوم والضريبة المنتظرة (ر.س)', fmt(tot.cash), 'قبل سداد الرسوم')}${kpi('تنبيهات عاجلة', fmt(bad), bad ? 'تحتاج تصرفًا اليوم' : 'لا شيء عاجل')}${(() => { const st = readStats(S.recs); return kpi('دقة قراءة المستندات', st.pct == null ? '—' : st.pct + '%', st.docs ? fmt(st.docs) + ' مستند معتمد' : 'تُحسب بعد اعتماد أول مستند'); })()}
@@ -496,17 +630,17 @@ function homePage() {
   <div class="card" style="margin-bottom:16px"><h3>يحتاج انتباهك الآن</h3>${al.length ? al.slice(0, 20).map(a => `<div style="display:flex;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line2)">${tag(a.cls === 'bad' ? 'عاجل' : 'تنبيه', a.cls)}<span style="flex:1">${esc(a.m)}</span>${a.id ? `<button class="btn g" data-im="open:${a.id}">فتح</button>` : ''}</div>`).join('') : '<div style="padding:10px;background:#e8f6ee;border-radius:10px">لا توجد تنبيهات حاليًا. جميع الشحنات المفتوحة ضمن المسار.</div>'}</div>
   <h3 style="margin:18px 0 8px">أين كل شحنة؟</h3>
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:16px">${COLS.map(c => { const L = open.filter(c[1]); return `<div class="card"><h3>${c[0]} <span>${tag(String(L.length), L.length ? 'warn' : '')}</span></h3>${L.length ? L.map(r => { const ns = nextStep(r.x, today); return `<div style="padding:8px 0;border-bottom:1px solid var(--line2)"><b>${esc(r.x.no || '—')}</b> <small style="color:var(--mute)">${esc(LINES[r.x.line] || '')} · ${esc(r.x.supplier || '')}</small><div style="font-size:13px;margin:4px 0">${esc(ns.t)}</div><button class="btn g" data-im="open:${r.id}">فتح</button></div>`; }).join('') : '<div class="empty">لا شيء هنا</div>'}</div>`; }).join('')}</div>
-  <div class="card" style="margin-bottom:16px"><h3>جاهزية الشركات نظاميًا</h3>${co.map(c => { const t = setupStatus(c); return `<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line2)"><b style="min-width:150px">${esc(N.coName(c))}</b>${!t.has ? tag('لم يُسجَّل تأسيس المستورد', 'warn') : tag(t.done + ' من ' + t.total + ' مكتمل', t.done === t.total && t.total ? 'ok' : 'warn')}<span style="flex:1;color:var(--mute);font-size:13px">${t.miss ? 'التالي: ' + esc(t.miss[1]) : ''}</span></div>`; }).join('') || '<div class="empty">لا توجد شركات</div>'}<div style="margin-top:10px"><a class="more" href="#imp_set">فتح صفحة التأسيس</a></div></div>
-  <div class="card"><h3>آخر ملاحظات المتابعة</h3>${logs.length ? logs.slice(0, 8).map(e => `<div style="padding:8px 0;border-bottom:1px solid var(--line2)"><small style="color:var(--mute)">${esc(e.d || '')} · ${esc(e.by || '')} · ${esc(e.no)}</small><div style="white-space:pre-wrap">${esc(e.t)}</div></div>`).join('') : '<div class="empty">لا توجد ملاحظات. تُسجَّل الملاحظات من تبويب «سجل المتابعة» داخل كل شحنة.</div>'}</div>`;
+  <div class="card" style="margin-bottom:16px"><h3>جاهزية الشركات نظاميًا</h3>${co.map(c => { const t = setupStatus(c); return `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:8px 0;border-bottom:1px solid var(--line2)"><b style="min-width:150px">${esc(N.coName(c))}</b>${!t.has ? tag('لم يُسجَّل تأسيس المستورد', 'warn') : tag(t.done + ' من ' + t.total + ' مكتمل', t.done === t.total && t.total ? 'ok' : 'warn')}<span style="flex:1;color:var(--mute);font-size:13px">${t.miss ? 'التالي: ' + esc(t.miss[1]) : ''}</span></div>`; }).join('') || '<div class="empty">لا توجد شركات</div>'}<div style="margin-top:10px"><a class="more" href="#imp_set">فتح صفحة التأسيس</a></div></div>
+  <div class="card"><h3>آخر ملاحظات المتابعة</h3>${logs.length ? logs.slice(0, 8).map(e => `<div style="padding:8px 0;border-bottom:1px solid var(--line2)"><small style="color:var(--mute)">${esc(when(e.at) || e.d || '')} · ${esc(e.by || '')} · ${esc(e.no)}</small><div style="white-space:pre-wrap">${esc(e.t)}</div></div>`).join('') : '<div class="empty">لا توجد ملاحظات. تُسجَّل الملاحظات من تبويب «سجل المتابعة» داخل كل شحنة.</div>'}</div>`;
 }
 
 // ---------- تقرير الاستيراد للمدير ----------
 function repPage() {
   if (!S.recs) { load(); return head('تقرير الاستيراد والتخليص', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
-  const L = ships().map(r => ({ r, c: calcShip(r.x) })), T = L.reduce((a, o) => { ['goodsS', 'cif', 'duty', 'vat', 'landed', 'supPaid', 'profit'].forEach(k => a[k] = (a[k] || 0) + (o.c[k] || 0)); return a; }, {});
+  const L = ships().map(r => { const c = calcShip(r.x); return { r, c: { ...c, supPaid: c.supPaid * c.rate, supDue: c.supDue * c.rate } }; }), T = L.reduce((a, o) => { ['goodsS', 'cif', 'duty', 'vat', 'landed', 'supPaid', 'supDue', 'profit'].forEach(k => a[k] = (a[k] || 0) + (o.c[k] || 0)); return a; }, {});
   const th = h => `<th style="text-align:right;padding:8px;border-bottom:2px solid var(--line2)">${h}</th>`, td = v => `<td style="padding:8px;border-bottom:1px solid var(--line2)">${v}</td>`;
   return head('تقرير الاستيراد والتخليص', 'ملخص كل شحنة: القيمة والرسوم والضريبة والتكلفة الواصلة والمسدَّد للمورد.') + `<div style="margin-bottom:12px"><button class="btn g" data-im="print">طباعة التقرير</button></div>
-  <div class="card" style="overflow:auto">${L.length ? `<table style="width:100%;border-collapse:collapse;direction:rtl"><thead><tr>${['الشحنة', 'الشركة', 'الخط', 'المرحلة', 'قيمة البضاعة', 'قيمة CIF', 'الرسوم', 'الضريبة', 'التكلفة الواصلة', 'المسدَّد للمورد', 'المتبقي للمورد'].map(th).join('')}</tr></thead><tbody>${L.map(o => `<tr>${td(esc(o.r.x.no || '—'))}${td(esc(N.coName(o.r.x.co)))}${td(esc(LINES[o.r.x.line] || ''))}${td(esc(o.r.x.stage || ''))}${td(money(o.c.goodsS))}${td(money(o.c.cif))}${td(money(o.c.duty))}${td(money(o.c.vat))}${td(money(o.c.landed))}${td(money(o.c.supPaid))}${td(money(o.c.supDue))}`).join('')}</tbody><tfoot><tr style="font-weight:700">${td('الإجمالي')}${td('')}${td('')}${td('')}${td(money(T.goodsS))}${td(money(T.cif))}${td(money(T.duty))}${td(money(T.vat))}${td(money(T.landed))}${td(money(T.supPaid))}${td('')}</tr></tfoot></table>` : '<div class="empty">لا توجد شحنات بعد.</div>'}</div>`;
+  <div class="card" style="overflow:auto">${L.length ? `<table style="width:100%;border-collapse:collapse;direction:rtl"><thead><tr>${['الشحنة', 'الشركة', 'الخط', 'المرحلة', 'قيمة البضاعة', 'قيمة CIF', 'الرسوم', 'الضريبة', 'التكلفة الواصلة', 'المسدَّد للمورد (ر.س)', 'المتبقي للمورد (ر.س)'].map(th).join('')}</tr></thead><tbody>${L.map(o => `<tr>${td(esc(o.r.x.no || '—'))}${td(esc(N.coName(o.r.x.co)))}${td(esc(LINES[o.r.x.line] || ''))}${td(esc(o.r.x.stage || ''))}${td(money(o.c.goodsS))}${td(money(o.c.cif))}${td(money(o.c.duty))}${td(money(o.c.vat))}${td(money(o.c.landed))}${td(money(o.c.supPaid))}${td(money(o.c.supDue))}`).join('')}</tbody><tfoot><tr style="font-weight:700">${td('الإجمالي')}${td('')}${td('')}${td('')}${td(money(T.goodsS))}${td(money(T.cif))}${td(money(T.duty))}${td(money(T.vat))}${td(money(T.landed))}${td(money(T.supPaid))}${td(money(T.supDue))}</tr></tfoot></table>` : '<div class="empty">لا توجد شحنات بعد.</div>'}</div>`;
 }
 
 // ---------- المساعد الذكي ----------
@@ -619,11 +753,40 @@ const setPath = (d, p, v) => {
 async function saveShip(quiet) {
   const d = S.d, x = d.x; if (!x.co || !x.line) { N.alertMsg('اختر الشركة وخط الاستيراد أولًا'); return false; }
   if (!cos().includes(x.co)) { N.alertMsg('لا تملك صلاحية على هذه الشركة'); return false; }
+  let cur = null, clash = []; S.moved = '';
+  if (!d.isNew) {
+    cur = await pull(d.id); if (cur && cur.void) { N.alertMsg('حُذفت هذه الشحنة من مستخدم آخر، ولم يُحفظ التعديل'); return false; }
+    if (cur) { const m = mergeShip(d.base || cur.x, x, cur.x); clash = m.clash; setX(x, m.x); }
+  }
   if (!x.no) x.no = nextNo(x.co);
-  const old = (S.recs || []).find(r => r.id === d.id), rec = { id: d.id, erp: 'imp_ship', erpLabel: 'شحنة استيراد', company_id: x.co, file: x.no, type: 'شحنة استيراد', dir: 'none', at: old ? old.at : Date.now(), upAt: Date.now(), by: old ? old.by : N.ME.name, upBy: N.ME.name, done: true, total: 0, result: '{}', plan: true, x: JSON.parse(JSON.stringify(x)) };
+  const was = d.base ? d.base.stage : STG[0], now = Date.now(), note = (by, t, k) => (x.log ||= []).push({ at: now + k, d: N.cairoDate(), by, t });
+  if (d.manual && x.stage !== was) note(N.ME.name, `نقل المرحلة يدويًا من «${was}» إلى «${x.stage}»` + (d.manual.length ? '، مع تجاوز: ' + d.manual.join('، ') : ''), 0);
+  const mv = advance(x, N.cairoDate()); mv.forEach((m, i) => note('النظام', `انتقلت الشحنة تلقائيًا من «${m[0]}» إلى «${m[1]}» بعد اكتمال المتطلبات`, i + 1));
+  const old = cur || (S.recs || []).find(r => r.id === d.id), rec = { id: d.id, erp: 'imp_ship', erpLabel: 'شحنة استيراد', company_id: x.co, file: x.no, type: 'شحنة استيراد', dir: 'none', at: old ? old.at : now, upAt: now, by: old ? old.by : N.ME.name, upBy: N.ME.name, done: true, total: 0, result: '{}', plan: true, x: copy(x) };
   await N.setDoc(N.doc(N.col('adm_docs'), d.id), rec);
-  S.recs = [rec, ...(S.recs || []).filter(r => r.id !== d.id)]; d.isNew = false; S.dirty = false; N.audit((old ? 'تحديث' : 'إنشاء') + ' شحنة استيراد ' + x.no);
-  if (!quiet) { S.msg = ''; N.alertMsg('✓ حُفظت الشحنة', true); N.render(); } return true;
+  putRec(rec); d.isNew = false; d.base = copy(rec.x); d.upAt = now; d.manual = null; S.dirty = stable(x) !== stable(rec.x); N.audit((old ? 'تحديث' : 'إنشاء') + ' شحنة استيراد ' + x.no);
+  if (mv.length) { S.moved = `انتقلت الشحنة تلقائيًا إلى «${x.stage}».`; N.audit('انتقال تلقائي لشحنة ' + x.no + ' إلى «' + x.stage + '»'); }
+  const cl = clash.length ? `عدّل ${(cur && cur.upBy) || 'مستخدم آخر'} هذه البيانات في الوقت نفسه (${clash.join('، ')})، وحُفظت القيم التي أدخلتها أنت؛ راجعها.` : '';
+  if (!quiet) { S.msg = [S.moved, cl].filter(Boolean).join(' '); N.alertMsg('✓ حُفظت الشحنة', true); N.render(); } else if (cl) S.msg = cl; return true;
+}
+// إرسال المستندات إلى المدير، ثم قراره: اعتماد أو إعادة بسبب
+async function sendAppr() {
+  const x = S.d.x, keep = x.appr; if (!(x.docs || []).length) { N.alertMsg('ارفع مستندًا واحدًا على الأقل'); return; }
+  const at = Date.now(); x.appr = { st: 'pending', reqBy: N.ME.name, reqAt: at, sig: docSig(x) }; const e = { at, d: N.cairoDate(), by: N.ME.name, t: `أرسل المستندات إلى المدير للاعتماد (عددها ${x.docs.length})` }; (x.log ||= []).push(e);
+  let ok = false; try { ok = await saveShip(true); } finally { if (!ok) { x.appr = keep; x.log = x.log.filter(z => z !== e); } } if (!ok) return;
+  N.audit('إرسال مستندات شحنة ' + x.no + ' للاعتماد'); S.msg = 'أُرسلت المستندات إلى المدير للاعتماد.'; N.render();
+}
+async function decide(yes) {
+  const d = S.d, x = d.x; if (!canAppr() || !(x.docs || []).length) return;
+  const why = (($('impWhy') || {}).value || '').trim(); if (!yes && !why) { N.alertMsg('اكتب سبب الإعادة أولًا'); const w = $('impWhy'); if (w) w.focus(); return; }
+  if (!d.isNew) { const cur = await pull(d.id); if (cur && !cur.void && docSig(cur.x) !== docSig(d.base || cur.x)) { setX(x, mergeShip(d.base, x, cur.x).x); d.base = copy(cur.x); d.upAt = cur.upAt || 0; putRec(cur); S.msg = 'تغيّرت المستندات أثناء مراجعتك، وظهرت الآن آخر نسخة منها. راجعها ثم قرّر.'; N.render(); return; } }
+  const g = invoiceGap(x), bad = [...crossCheck(x).filter(i => i.cls !== 'info').map(i => i.m), ...(g && g.bad ? ['قيمة الفاتورة المقروءة تختلف عن مجموع الأصناف'] : [])];
+  if (yes && bad.length && !confirm('في المستندات فروقات لم تُحل:\n- ' + bad.join('\n- ') + '\n\nهل تعتمدها رغم ذلك؟')) return;
+  const keep = x.appr, a = keep || {}, at = Date.now();
+  x.appr = { st: yes ? 'approved' : 'returned', reqBy: a.reqBy || '', reqAt: a.reqAt || 0, by: N.ME.name, at, why: yes ? '' : why, sig: docSig(x) };
+  const e = { at, d: N.cairoDate(), by: N.ME.name, t: yes ? `اعتمد مستندات الشحنة (عددها ${x.docs.length})` + (bad.length ? '، مع العلم بهذه الفروقات: ' + bad.join('؛ ') : '') : 'أعاد المستندات إلى الموظف. السبب: ' + why }; (x.log ||= []).push(e);
+  let ok = false; try { ok = await saveShip(true); } finally { if (!ok) { x.appr = keep; if (!keep) delete x.appr; x.log = x.log.filter(z => z !== e); } } if (!ok) return;
+  N.audit((yes ? 'اعتماد' : 'إعادة') + ' مستندات شحنة ' + x.no); S.why = ''; S.msg = (yes ? 'اعتُمدت المستندات. ' : 'أُعيدت المستندات إلى الموظف بالسبب المكتوب. ') + S.moved; N.render();
 }
 async function saveSet() {
   const co = S.setCo, cur = S.setD; if (!co || !cur) return; const old = (S.recs || []).find(r => r.id === 'erp_impset_' + co);
@@ -656,7 +819,6 @@ async function upload(file, auto) {
   } catch (e) { N.alertMsg('تعذّر رفع الملف: ' + (e && (e.code || e.message) || '')); }
   S.busy = ''; N.render();
 }
-const gateStage = x => { const rd = readiness(x), i = STG.indexOf(x.stage); if (i >= STG.indexOf('جاهزة للشحن') && rd.preMiss.length) return rd.preMiss; return []; };
 
 // ---------- التهيئة ----------
 export function init(NG) {
@@ -666,44 +828,58 @@ export function init(NG) {
   let calc = null; { const fi = P.findIndex(p => p[0] === 'f_imp'); if (fi >= 0) { calc = P.splice(fi, 1)[0].slice(); calc[1] = 'حاسبة قرار الاستيراد'; } }
   let at = P.findIndex(p => p[0] === 'g' && p[1] === 'استيراد السيارات'); if (at < 0) at = P.findIndex(p => p[0] === 'g' && p[1] === 'الموارد البشرية'); if (at < 0) at = P.length;
   P.splice(at, 0, ['g', 'الاستيراد والتخليص الجمركي', 0], ['imp_home', 'لوحة المتابعة', 'sales'], ['imp_ai', 'المساعد الذكي', 'spark'], ['imp', 'الشحنات', 'card'], ['imp_wh', 'المخزن', 'card'], ['imp_rep', 'التقارير', 'sales'], ['imp_set', 'تأسيس المستورد', 'perms'], ['imp_guide', 'دليل الإجراءات', 'spark'], ...(calc ? [calc] : []));
-  N.V.imp_home = homePage; N.V.imp_rep = repPage; N.V.imp_wh = whPage; N.V.imp_ai = aiPage;
-  N.V.imp = () => { if (!S.recs) { load(); return head('الاستيراد والتخليص الجمركي', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; } return S.sel && S.d ? detail() : dash(); };
+  N.V.imp_home = () => { fresh(); return homePage(); };
+  N.impPend = () => { if (!canAppr()) return null; if (!S.recs) { load(); return []; } return pendAppr().map(r => ({ id: r.id, no: r.x.no || '', sup: r.x.supplier || '', n: (r.x.docs || []).length, by: r.x.appr.reqBy })); };
+  N.impRefresh = () => { S.at = 0; if (S.recs) { load(); sync(); } };
+  setInterval(() => { if (S.d && document.visibilityState === 'visible' && location.hash === '#imp' && apprState(S.d.x) === 'pending') sync(); }, 4e4); N.V.imp_rep = repPage; N.V.imp_wh = whPage; N.V.imp_ai = aiPage;
+  N.V.imp = () => { if (!S.recs) { load(); return head('الاستيراد والتخليص الجمركي', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; } if (S.sel && S.d) return detail(); fresh(); return dash(); };
   N.V.imp_set = setupPage; N.V.imp_guide = guidePage;
-  const upd = () => { const e = $('impSum'); if (e && S.d) e.innerHTML = summaryHtml(S.d.x); const dl = $('impDirty'); if (dl) dl.textContent = S.dirty ? 'تغييرات غير محفوظة' : ''; const sd = $('impSetDirty'); if (sd) sd.textContent = S.setDirty ? 'تغييرات غير محفوظة' : ''; };
+  const upd = () => { const tr = $('impTrack'); if (tr && S.d) tr.innerHTML = trackHtml(S.d.x); const e = $('impSum'); if (e && S.d) e.innerHTML = summaryHtml(S.d.x); const dl = $('impDirty'); if (dl) dl.textContent = S.dirty ? 'تغييرات غير محفوظة' : ''; const sd = $('impSetDirty'); if (sd) sd.textContent = S.setDirty ? 'تغييرات غير محفوظة' : ''; };
   const onEdit = ev => {
+    if (ev.target.id === 'impWhy') { S.why = ev.target.value; return; } if (ev.target.id === 'impLogT') { S.logT = ev.target.value; return; }
     const el = ev.target.closest('[data-iv]'); if (!el || !canEdit()) return; if (el.tagName === 'SELECT' && ev.type === 'input') return; const p = el.dataset.iv, v = el.type === 'checkbox' ? el.checked : el.value;
     if (p.startsWith('set.')) { const [, a, b] = p.split('.'), cur = S.setD; if (!cur) return; if (a === 'line') { cur.lines = cur.lines || []; const on = !!v; cur.lines = on ? [...new Set([...cur.lines, b])] : cur.lines.filter(z => z !== b); S.setDirty = true; N.render(); return; } (cur.items[a] ||= {})[b] = v; S.setDirty = true; upd(); return; }
     if (!S.d) return;
-    if (p === 'x.stage' && ev.type === 'change') { const old = S.d.x.stage; S.d.x.stage = v; const miss = gateStage(S.d.x); if (miss.length && !confirm('لم تكتمل بنود ما قبل الشحن التالية:\n- ' + miss.map(m => m.t).join('\n- ') + '\n\nهل تريد نقل الشحنة رغم ذلك؟')) { S.d.x.stage = old; el.value = old; return; } S.dirty = true; N.render(); return; }
+    if (p === 'x.stage' && ev.type === 'change') {
+      const x = S.d.x, old = x.stage; if (!v) { el.value = old; return; }
+      const gaps = STG.indexOf(v) > STG.indexOf(old) ? stageGapsTo(x, STG.indexOf(v), N.cairoDate()).map(m => m.t) : [];
+      if (gaps.length && !canAppr()) { el.value = old; S.msg = `لا يمكن نقل الشحنة إلى «${v}» قبل اكتمال: ${gaps.slice(0, 6).join('، ')}${gaps.length > 6 ? ` و${gaps.length - 6} متطلبات أخرى` : ''}.`; N.render(); scrollTo(0, 0); return; }
+      if (gaps.length && !confirm('لم تكتمل المتطلبات التالية:\n- ' + gaps.join('\n- ') + '\n\nهل تريد نقل الشحنة رغم ذلك؟ سيُسجَّل ذلك باسمك.')) { el.value = old; return; }
+      if (STG.indexOf(v) < STG.indexOf(old)) x.noAuto = true; else delete x.noAuto;
+      x.stage = v; S.d.manual = gaps; S.dirty = true; S.msg = ''; N.render(); return;
+    }
     setPath(S.d, p, v); S.dirty = true;
     if ((['x.line', 'x.cur', 'x.co', 'k.payMode'].includes(p) || p.startsWith('w.rec.') || p.startsWith('m.') || p.startsWith('d.')) && ev.type === 'change') { N.render(); return; }
     upd();
   };
-  document.addEventListener('input', onEdit); document.addEventListener('change', ev => { if (ev.target.id === 'impMulti' && ev.target.files.length) { const fs = [...ev.target.files]; ev.target.value = ''; autoIngest(fs); return; } if (ev.target.id === 'impUp' && ev.target.files[0]) { upload(ev.target.files[0]); ev.target.value = ''; return; } onEdit(ev); });
+  const upErr = e => { S.busy = ''; N.alertMsg('تعذّر الحفظ: ' + (e && (e.code || e.message) || '')); N.render(); };
+  document.addEventListener('input', onEdit); document.addEventListener('change', ev => { if (ev.target.id === 'impMulti' && ev.target.files.length) { const fs = [...ev.target.files]; ev.target.value = ''; autoIngest(fs).catch(upErr); return; } if (ev.target.id === 'impUp' && ev.target.files[0]) { upload(ev.target.files[0]).catch(upErr); ev.target.value = ''; return; } onEdit(ev); });
   document.addEventListener('click', async ev => {
     const b = ev.target.closest('[data-im]'); if (!b) return; const [a, ...r] = b.dataset.im.split(':'), arg = r.join(':');
     try {
       if (a === 'fl') { S.fl = arg; N.render(); return; } if (a === 'fs') { S.fs = arg; N.render(); return; }
-      if (a === 'new') { S.d = newShip(); S.sel = S.d.id; S.tab = 'data'; S.dirty = false; S.msg = ''; N.render(); return; }
-      if (a === 'open') { const rec = (S.recs || []).find(z => z.id === arg); if (!rec) return; S.d = { id: rec.id, x: JSON.parse(JSON.stringify(rec.x)), isNew: false }; S.sel = rec.id; S.tab = 'data'; S.dirty = false; S.msg = ''; if (location.hash.slice(1) !== 'imp') location.hash = 'imp'; N.render(); return; }
+      if (a === 'new') { S.d = newShip(); S.why = ''; S.logT = ''; S.sel = S.d.id; S.tab = 'data'; S.dirty = false; S.msg = ''; N.render(); return; }
+      if (a === 'open') { const rec = (S.recs || []).find(z => z.id === arg); if (!rec) return; openRec(rec); S.sel = rec.id; S.tab = 'data'; S.dirty = false; S.msg = ''; if (location.hash.slice(1) !== 'imp') location.hash = 'imp'; N.render(); scrollTo(0, 0); sync(); return; }
       if (a === 'back') { if (S.dirty && !confirm('توجد تغييرات غير محفوظة. هل تريد الخروج دون حفظ؟')) return; S.sel = null; S.d = null; S.dirty = false; N.render(); return; }
       if (a === 'tab') { S.tab = arg; N.render(); return; }
       if (a === 'save') { await saveShip(); return; }
       if (a === 'saveset') { await saveSet(); return; }
       if (a === 'print') { window.print(); return; }
       if (a === 'ask' || a === 'askq') { const key = b.dataset.key || 'gen', q = a === 'askq' ? arg : (($('impQ') || {}).value || ''); await askAI(key, q, key === 'gen' ? genCtx() : (S.d ? shipCtx(S.d.x, N.cairoDate()) : {})); return; }
-      if (a === 'void') { if (!confirm('سيُحذف ملف الشحنة من القوائم. المتابعة؟')) return; const rec = (S.recs || []).find(z => z.id === S.d.id); if (rec) { const up = { ...rec, void: true }; await N.setDoc(N.doc(N.col('adm_docs'), rec.id), up); Object.assign(rec, up); N.audit('حذف شحنة استيراد ' + (S.d.x.no || '')); } S.sel = null; S.d = null; N.render(); return; }
+      if (a === 'void') { if (!confirm('سيُحذف ملف الشحنة من القوائم. المتابعة؟')) return; const rec = S.d.isNew ? null : (await pull(S.d.id)) || (S.recs || []).find(z => z.id === S.d.id); if (rec) { const up = { ...rec, void: true }; await N.setDoc(N.doc(N.col('adm_docs'), rec.id), up); putRec(up); N.audit('حذف شحنة استيراد ' + (S.d.x.no || '')); } S.sel = null; S.d = null; N.render(); return; }
       if (!S.d || !canEdit()) return; const x = S.d.x;
+      if (a === 'send') { await sendAppr(); return; } if (a === 'appr' || a === 'ret') { await decide(a === 'appr'); return; }
+      if (a === 'auto') { delete x.noAuto; await saveShip(); return; }
       if (a === 'addl') x.lines.push({ n: '', q: '', up: '', hs: '', duty: '', reg: '', ex: '', sp: '' });
       else if (a === 'dell') x.lines.splice(+arg, 1);
       else if (a === 'addex') (x.ex ||= []).push({ n: '', a: '' });
       else if (a === 'delex') x.ex.splice(+arg, 1);
       else if (a === 'addp') (x.pays ||= []).push({ t: '', amt: '', date: '', st: '', note: '' });
       else if (a === 'delp') x.pays.splice(+arg, 1);
-      else if (a === 'cfm') { const z = x.docs[+arg]; if (z) { (z.cf ||= { fixed: {} }).confirmed = true; z.cf.by = N.ME.name; z.cf.at = Date.now(); await saveShip(true); S.dirty = false; N.render(); return; } }
+      else if (a === 'cfm') { const z = x.docs[+arg]; if (z) { (z.cf ||= { fixed: {} }).confirmed = true; z.cf.by = N.ME.name; z.cf.at = Date.now(); await saveShip(true); S.msg = S.moved || S.msg; N.render(); return; } }
       else if (a === 'addmv') ((x.wh ||= { loc: '', name: '', date: '', rec: {}, mv: [] }).mv ||= []).push({ d: '', i: '', t: '', q: '', ref: '', note: '' });
       else if (a === 'delmv') x.wh.mv.splice(+arg, 1);
-      else if (a === 'addlog') { const t = (($('impLogT') || {}).value || '').trim(); if (!t) return; (x.log ||= []).push({ at: Date.now(), d: N.cairoDate(), by: N.ME.name, t }); await saveShip(true); N.render(); return; }
+      else if (a === 'addlog') { const t = (($('impLogT') || {}).value || '').trim(); if (!t) return; (x.log ||= []).push({ at: Date.now(), d: N.cairoDate(), by: N.ME.name, t }); S.logT = ''; await saveShip(true); N.render(); return; }
       else if (a === 'deld') { if (!confirm('إزالة المستند من ملف الشحنة؟')) return; x.docs.splice(+arg, 1); }
       else return;
       S.dirty = true; N.render();

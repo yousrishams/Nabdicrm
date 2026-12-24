@@ -925,7 +925,8 @@ function approvalsBlock() {
   if (canAp) pendReq.forEach(r => it.push(`<div class="ap"><span class="apb">${r.type.startsWith('مستند مالي') ? 'مستند' : 'طلب'}</span><div style="flex:1;min-width:0"><b>${esc(r.type)} — ${esc(r.name)}</b><small>${esc(coName(r.co || 'nabdi'))}${r.amount ? ' — ' + sar(r.amount) : ''}${r.details ? ' — ' + esc(r.details) : ''}</small></div><button class="btn" data-dec="${esc(r.id)}:approved" style="min-height:34px;background:var(--ok)">اعتماد</button><button class="btn g" data-dec="${esc(r.id)}:rejected" style="min-height:34px;color:var(--bad)">رفض</button></div>`));
   if (canAp) ctrWait.forEach(c => it.push(`<div class="ap"><span class="apb">عقد</span><div style="flex:1;min-width:0"><b>${esc(c.trade || c.name)}</b><small>عقد انضمام ${esc(c.no || '')} — أعدّه ${esc(c.staff || '—')}</small></div><a class="btn" style="min-height:34px" href="#ctrapp">مراجعة واعتماد</a></div>`));
   if (payReady) it.push(`<div class="ap"><span class="apb">رواتب</span><div style="flex:1"><b>مسير رواتب ${esc(mLabel(m, 1))}</b><small>أعدّه ${esc(pay.updatedBy || '—')}</small></div><a class="btn" style="min-height:34px" href="#payroll">مراجعة</a></div>`);
-  if (!canAp && !canPay && lv('approvals') < 1) return '';
+  const impP = NG.impPend ? NG.impPend() : null; (impP || []).forEach(r => it.push(`<div class="ap"><span class="apb">شحنة</span><div style="flex:1;min-width:0"><b>مستندات الشحنة ${esc(r.no)}</b><small>${esc(r.sup)}${r.sup ? ' — ' : ''}${r.n} مستندات — أرسلها ${esc(r.by)}</small></div><button class="btn" data-im="open:${esc(r.id)}" style="min-height:34px">مراجعة واعتماد</button></div>`));
+  if (!canAp && !canPay && lv('approvals') < 1 && !impP) return '';
   return `<div class="card"><h3>بانتظار اعتمادك <span class="tag ${it.length ? 'warn' : 'ok'}">${loading && !it.length ? '…' : it.length}</span></h3>${loading && !it.length ? '<div class="empty"><span class="spin"></span> جارٍ التحميل…</div>' : it.length ? `<div class="aps">${it.slice(0, 8).join('')}</div>${it.length > 8 ? `<a href="#approvals" class="more">عرض الكل (${it.length})</a>` : ''}` : '<div class="allok">✓ لا يوجد ما ينتظر اعتمادك</div>'}</div>`;
 }
 function groupHome() {
@@ -1049,7 +1050,7 @@ document.addEventListener('click', ev => {
   if (b.dataset.psel !== undefined) { P.sel = b.dataset.psel; render(); if (P.sel) $('pEdit').scrollIntoView({ behavior: 'smooth' }); return; }
   if (b.id === 'pSave') { savePerms(false); return; }
   if (b.id === 'pOff') { savePerms(true); return; }
-  if (b.id === 'refBtn') { DC.list = null; if (!ME.basic) loadAll(); Object.keys(X).forEach(k => delete X[k]); RQ.mine = null; RQ.all = null; HR.map = null; HR.att = {}; if (ME.mgr) { P.list = null; P.audit = null; } return; }
+  if (b.id === 'refBtn') { DC.list = null; if (!ME.basic) loadAll(); Object.keys(X).forEach(k => delete X[k]); RQ.mine = null; RQ.all = null; HR.map = null; HR.att = {}; if (ME.mgr) { P.list = null; P.audit = null; } if (NG.impRefresh) NG.impRefresh(); return; }
   if (b.id === 'menuBtn') { $('side').classList.toggle('open'); return; }
   if (b.id === 'outBtn') { signOut(auth).finally(() => location.reload()); return; }
 });
@@ -1103,7 +1104,7 @@ const NG = { app, aiRead: aiReadFile, upload: uploadFile, ai: aiCall, b64,
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
 ERPM = await import('./erp.js?v=20261221d'); ERPM.init(NG);
 try { NG.erp = ERPM.api; const CARSM = await import('./cars.js?v=20261221d'); CARSM.init(NG); } catch (e) { console.warn('cars', e); }
-try { const IMPM = await import('./imp.js?v=20261224f'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
+try { const IMPM = await import('./imp.js?v=20261224g'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
 try { const VOICEM = await import('./voice.js?v=20261216d'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
