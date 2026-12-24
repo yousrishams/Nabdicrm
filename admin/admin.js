@@ -1095,7 +1095,7 @@ function enter(name, role) {
   $('meName').textContent = name; $('meRole').textContent = role; $('meAv').textContent = String(name || 'م').trim().slice(0, 1);
   render(); if (!ME.basic) loadAll();
 }
-const NG = { app, aiRead: aiReadFile, upload: uploadFile,
+const NG = { app, aiRead: aiReadFile, upload: uploadFile, ai: aiCall, b64,
   get ME() { return ME; }, get CO() { return CO; }, get FIN() { return FIN; }, get FX() { return FX; }, get HR() { return HR; }, get X() { return X; }, get DC() { return DC; }, get COMPANIES() { return COMPANIES; }, V, PAGES,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, aiCall, transcribe: async (blob, hints) => { const { blobToBase64 } = await import('./stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; }, voiceOk: () => lv('meetings') >= 2 && !$('app').classList.contains('hidden'), meName: () => ME.name, onMeetingCreated: () => { delete X.meetingsAll; render(); }, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
@@ -1103,7 +1103,7 @@ const NG = { app, aiRead: aiReadFile, upload: uploadFile,
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
 ERPM = await import('./erp.js?v=20261221d'); ERPM.init(NG);
 try { NG.erp = ERPM.api; const CARSM = await import('./cars.js?v=20261221d'); CARSM.init(NG); } catch (e) { console.warn('cars', e); }
-try { const IMPM = await import('./imp.js?v=20261224d'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
+try { const IMPM = await import('./imp.js?v=20261224e'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
 try { const VOICEM = await import('./voice.js?v=20261216d'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
