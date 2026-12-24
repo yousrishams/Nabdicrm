@@ -71,7 +71,7 @@ async function go(k) {
 const mark = (id, req) => { const el = $(id); if (el) { el.classList.add('vmiss'); if (req) el.classList.add('req'); } };
 const unmark = id => { const el = $(id); if (el) el.classList.remove('vmiss', 'req'); };
 function put(id, v, label, s) { if (!v) return false; const el = $(id); if (!el) return false; el.value = v; unmark(id); s.filled.push(label); return true; }
-function putSel(id, v, label, s, miss) { const el = $(id); if (!el) return; if (v && [...el.options].some(o => o.value === v)) { el.value = v; unmark(id); s.filled.push(label); } else { mark(id, false); s.check.push(label); } }
+function putSel(id, v, label, s, miss) { const el = $(id); if (!el) return; if (v && (el.tagName !== 'SELECT' || [...el.options].some(o => o.value === v))) { /* المدينة خانة نص مع قائمة اقتراحات وليست قائمة اختيار */ el.value = v; unmark(id); s.filled.push(label); } else { mark(id, false); s.check.push(label); } }
 
 function applyAction(r, s) {
   ['aName', 'aPhone', 'aCategory', 'aChannel', 'aStatus', 'aPriority', 'aCity', 'aEntity', 'aSpecialty'].forEach(unmark);
@@ -79,7 +79,7 @@ function applyAction(r, s) {
   if (m.exact) { N.choose(m.exact); s.filled.push('العميل'); s.note = `تم التعرّف على العميل «${m.exact.name}» — اضغط «تغيير» لو غير صحيح.`; }
   else {
     if (r.org) { $('aSearch').value = r.org; N.search(); }
-    put('aName', r.org, 'اسم الجهة', s); put('aPhone', r.phone, 'رقم الجوال', s);
+    put('aName', r.org, 'اسم الجهة', s); put('aPhone', r.phone, 'رقم الجوال', s); put('aContact', r.contact, 'المسؤول', s);
     if (!r.org) { mark('aName', true); s.check.push('اسم الجهة'); }
     if (!r.phone) { mark('aPhone', true); s.check.push('رقم الجوال'); }
     putSel('aCity', r.city, 'المدينة', s); putSel('aEntity', r.entityType, 'نوع الجهة', s); put('aSpecialty', r.specialty, 'التخصص', s);

@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="nabdi-app-version" content="3.5.1">
+<meta name="nabdi-app-version" content="3.5.4">
 <meta name="theme-color" content="#5A3B8B">
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=273">
+<link rel="stylesheet" href="./app.css?v=274">
 </head>
 <body>
 
@@ -63,6 +63,8 @@
       <div class="frow mgrsup hidden" style="margin-bottom:8px"><button class="btn line sm" id="dashMeet"><i class="fa-solid fa-video"></i> فتح برنامج الاجتماعات</button></div>
       <div class="card hidden" id="supDailyDash"></div>
       <div class="card actioncenter" id="mgrActionCenter"></div>
+      <div class="card actioncenter daily hidden" id="assistTeam"></div>
+      <div class="card actioncenter hidden" id="briefsCardMgr"></div>
       <div class="card actioncenter hidden" id="smartReviewMgr"></div>
       <div class="pagehead"><h1>لوحة التحكم</h1>
         <div class="tools"><button class="btn line sm" id="dashXls"><i class="fa-solid fa-file-excel"></i> تصدير Excel</button><button class="btn line sm" id="dashPrint"><i class="fa-solid fa-print"></i> طباعة</button></div></div>
@@ -140,7 +142,7 @@
     <section id="tab-support" class="hidden">
       <div class="pagehead"><h1>الدعم الفني وتنفيذ العملاء</h1>
         <div class="tools"><button class="btn primary sm hidden" id="supAddTask"><i class="fa-solid fa-plus"></i> مهمة جديدة</button></div></div>
-      <div class="seg supview hidden" id="supView"><button data-v="work" class="on"><i class="fa-solid fa-list-check"></i> متابعة التنفيذ</button><button data-v="folders"><i class="fa-solid fa-folder-open"></i> ملفات العملاء</button></div>
+      <div class="seg supview hidden" id="supView"><button data-v="work" class="on"><i class="fa-solid fa-list-check"></i> متابعة التنفيذ</button><button data-v="folders"><i class="fa-solid fa-folder-open"></i> ملفات العملاء</button><button data-v="acts"><i class="fa-solid fa-user-gear"></i> متابعة الإجراءات</button></div>
       <div id="supWork">
       <div class="kpis" id="supKpis"></div>
       <div class="card filters">
@@ -154,10 +156,32 @@
       </div>
       </div>
       <!-- ملفات العملاء -->
+      <div id="supActs" class="hidden">
+        <div class="card filters">
+          <div class="frow fdtools">
+            <select id="saEmp" style="flex:1;min-width:150px"></select>
+            <select id="saType" style="flex:1;min-width:150px"></select>
+            <select id="saRange" style="flex:1;min-width:140px"><option value="today">اليوم</option><option value="yest">أمس</option><option value="7">آخر 7 أيام</option><option value="month">الشهر الحالي</option><option value="last">الشهر الماضي</option><option value="all">كل الفترات</option><option value="custom">فترة محددة</option></select>
+            <input type="date" id="saFrom" class="hidden"><input type="date" id="saTo" class="hidden">
+            <input id="saQ" placeholder="ابحث باسم العميل أو التفاصيل…" style="flex:2;min-width:180px">
+          </div>
+          <div class="frow fdtools">
+            <button class="btn line sm" id="saXls"><i class="fa-solid fa-file-excel"></i> تصدير Excel</button>
+            <button class="btn line sm" id="saClear"><i class="fa-solid fa-filter-circle-xmark"></i> مسح الفلاتر</button>
+            <span class="muted small" id="saCount"></span>
+          </div>
+        </div>
+        <div class="fdash">
+          <div class="card"><h3><i class="fa-solid fa-list-check"></i> الإجراءات حسب النوع (اضغط للتصفية)</h3><div id="saKpis" class="fstats"></div></div>
+          <div class="card"><h3><i class="fa-solid fa-user-gear"></i> الإجراءات حسب الموظف (اضغط للتصفية)</h3><div id="saEmps" class="fstats spec"></div></div>
+        </div>
+        <div class="card"><h3><i class="fa-solid fa-clock-rotate-left"></i> سجل الإجراءات التفصيلي</h3><div id="saTable" style="overflow:auto"></div></div>
+      </div>
       <div id="supFolders" class="hidden">
         <div class="fdash">
           <div class="card"><h3><i class="fa-solid fa-gauge-high"></i> لوحة متابعة ملفات العملاء</h3><div id="fdStats" class="fstats"></div></div>
           <div class="card"><h3><i class="fa-solid fa-stethoscope"></i> العملاء حسب التخصص</h3><div id="fdSpec" class="fstats spec"></div></div>
+          <div class="card"><h3><i class="fa-solid fa-triangle-exclamation"></i> أسباب تعطّل الملفات</h3><div id="fdBlockRep" class="fstats spec"></div></div>
         </div>
         <div class="card filters">
           <div class="frow fdtools">
@@ -169,8 +193,10 @@
           <div class="frow fdtools">
             <button class="btn primary sm" id="fdAdd"><i class="fa-solid fa-folder-plus"></i> ملف عميل جديد</button>
             <button class="btn line sm hidden" id="fdImport"><i class="fa-solid fa-file-import"></i> استيراد من الشيت</button>
+            <button class="btn line sm" id="fdRepStaff"><i class="fa-solid fa-user-gear"></i> تقرير إجراءات الموظفين</button>
             <button class="btn line sm" id="fdRep"><i class="fa-solid fa-file-lines"></i> تقرير ملفات العملاء</button>
             <button class="btn line sm" id="fdXls"><i class="fa-solid fa-file-excel"></i> تصدير Excel</button>
+            <button class="btn line sm hidden" id="fdTgt"><i class="fa-solid fa-stopwatch"></i> مدد الخطوات</button>
             <button class="btn line sm hidden" id="fdTidy"><i class="fa-solid fa-wand-magic-sparkles"></i> توحيد البيانات</button>
             <button class="btn line sm" id="fdClear"><i class="fa-solid fa-filter-circle-xmark"></i> مسح الفلاتر</button>
             <span class="muted small" id="fdCount"></span>
@@ -217,6 +243,7 @@
     <section id="tab-today" class="hidden">
       <div class="card hidden" id="supDaily"></div>
       <div class="card daily" id="dailyAssist"></div>
+      <div class="card actioncenter hidden" id="briefsCard"></div>
       <div class="card actioncenter" id="actionCenter"></div>
       <div class="card actioncenter hidden" id="smartReview"></div>
       <div class="kpis" id="kpis"></div>
@@ -325,6 +352,7 @@
       <div><label>المدينة</label><input id="aCity" list="cityList" autocomplete="off" placeholder="اختر المدينة أو اكتب اسمها"><datalist id="cityList"></datalist></div>
       <div><label>نوع الجهة</label><select id="aEntity"></select></div>
       <div><label>التخصص</label><input id="aSpecialty"></div>
+      <div><label>اسم الشخص المسؤول</label><input id="aContact"></div>
     </div>
     <div class="grid2">
       <div><label>الإجراء *</label><select id="aCategory"></select><div id="aGuide" class="small hidden" style="color:#0369a1;margin-top:4px"></div></div>
@@ -332,6 +360,7 @@
       <div><label>الحالة</label><select id="aStatus"></select></div>
       <div><label>الأولوية</label><select id="aPriority"></select></div>
     </div>
+    <div id="aGuardBox" class="gbox hidden"></div>
     <label>ملاحظات الإجراء</label><textarea id="aNotes" rows="2"></textarea>
     <label>ملاحظة حالة العميل (اختياري)</label><input id="aStatusNote">
     <div id="aLossWrap"><label>سبب عدم الاستمرار أو الرفض (اختياري — اكتبه فقط إن ذكره العميل)</label><input id="aLoss" list="lossList" autocomplete="off"><datalist id="lossList"></datalist></div>
@@ -425,6 +454,21 @@
       <div><label>حالة الرفع</label><select id="fdUpload"></select></div>
       <div><label>تسليم لوحة التحكم (الداش بورد)</label><select id="fdDash"><option value="">لم يتم</option><option value="تم">تم</option></select></div>
     </div>
+    <div class="fsec">خطوات الدعم الفني <span class="muted small" id="fdStepsHint"></span></div>
+    <div id="fdSteps" class="fdsteps"></div>
+    <div class="fsec">تعطّل الملف</div>
+    <div class="grid2">
+      <div><label>سبب التعطّل (اتركه فارغًا إن لم يكن الملف متعطلًا)</label><select id="fdBlock"></select></div>
+      <div><label>تفاصيل السبب</label><input id="fdBlockNote" placeholder="مثال: ينتظر صورة السجل التجاري"></div>
+    </div>
+    <div class="fsec">سجل التواصل مع العميل</div>
+    <div class="frow" style="gap:6px"><select id="fdCtWay" style="flex:0 0 120px"></select><input id="fdCtNote" placeholder="ماذا تم؟ وما رد العميل؟" style="flex:1"><button type="button" class="btn line sm" id="fdCtAdd">إضافة</button></div>
+    <div id="fdCtList" class="fdlogs"></div>
+    <div class="fsec">بلاغات ما بعد التفعيل</div>
+    <div class="frow" style="gap:6px"><input id="fdTkTitle" placeholder="وصف المشكلة التي أبلغ عنها العميل" style="flex:1"><button type="button" class="btn line sm" id="fdTkAdd">تسجيل بلاغ</button></div>
+    <div id="fdTkList" class="fdlogs"></div>
+    <div class="fsec">التسليم النهائي للعميل <span class="muted small">— لا تُسجَّل خطوة «التسليم النهائي» إلا بعد تأكيد البنود الثلاثة</span></div>
+    <div id="fdHand"></div>
     <label>حالة العميل</label><textarea id="fdStatus" rows="2" placeholder="وصف مختصر لموقف العميل الحالي"></textarea>
     <label>آخر تحديث</label><input id="fdLast" placeholder="آخر ما تم مع العميل">
     <label>الملف (رابط Google Drive أو اسم المجلد)</label><input id="fdFile" placeholder="https://drive.google.com/…">
@@ -434,11 +478,25 @@
     <div id="fdMeta" class="muted small" style="margin-top:8px"></div>
     <div class="frow" style="margin-top:14px;gap:8px">
       <button id="fdSave" class="btn primary" style="flex:1">حفظ الملف</button>
+      <button id="fdReady" class="btn line" type="button"><i class="fa-solid fa-clipboard-check"></i> فحص الجاهزية قبل الإرسال</button>
       <button id="fdRemind" class="btn line hidden"><i class="fa-brands fa-whatsapp"></i> تذكير العميل بالنواقص</button>
       <button id="fdMeet" class="btn line hidden"><i class="fa-solid fa-video"></i> جدولة اجتماع</button>
       <button id="fdDel" class="btn danger hidden">حذف</button>
     </div>
+    <div id="fdReadyOut" class="small" style="margin-top:8px"></div>
     <div id="fdMsg" class="msg"></div>
+  </div>
+</div>
+
+<!-- مدد خطوات الدعم الفني -->
+<div id="fdTgtModal" class="modal hidden">
+  <div class="sheet">
+    <button class="x" data-close="fdTgtModal">×</button>
+    <h2><i class="fa-solid fa-stopwatch"></i> المدة المستهدفة لكل خطوة</h2>
+    <p class="small muted">عدد الأيام المسموح بها لإنجاز الخطوة بعد إنجاز التي قبلها. اترك الخانة فارغة إن لم تُرد مدة لها، فلا يُحتسب تأخير عليها.</p>
+    <div id="fdTgtBody"></div>
+    <button id="fdTgtSave" class="btn primary block">حفظ المدد</button>
+    <div id="fdTgtMsg" class="msg"></div>
   </div>
 </div>
 
@@ -461,6 +519,13 @@
 </div>
 
 <!-- الحركة المالية للعميل -->
+<div id="brfModal" class="modal hidden">
+  <div class="sheet wide">
+    <button class="x" data-close="brfModal">×</button>
+    <h2><i class="fa-solid fa-file-lines"></i> بريف الاجتماع — <span id="brfTitle"></span></h2>
+    <div id="brfBody"></div>
+  </div>
+</div>
 <div id="finModal" class="modal hidden">
   <div class="sheet wide">
     <button class="x" data-close="finModal">×</button>
@@ -583,6 +648,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=300"></script>
+<script type="module" src="./app.js?v=313"></script>
 </body>
 </html>

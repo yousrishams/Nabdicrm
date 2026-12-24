@@ -8,6 +8,7 @@ import {
   query, where, serverTimestamp, getDocsFromCache, Timestamp, CACHE_SIZE_UNLIMITED,
   updatePassword, getStorage, storageRef, uploadBytesResumable, getDownloadURL
 } from '../firebase-11.6.1-b3.bundle.js';
+import { phoneCheck, crCheck, vatCheck, ibanCheck, stageGaps, gapLabels, toEn } from './guard.js?v=20261220a';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDI1SJ696IKaAk8567rXWeyDRz6Yjv94Nc',
@@ -307,11 +308,65 @@ async function renderSupDaily(force) {
   } catch (e) { el.innerHTML = '<div class="small muted">تعذّر تحميل التقرير اليومي: ' + esc(e.message) + '</div>'; }
   finally { SD.busy = false; }
 }
-// ===== المساعد اليومي =====
-const DA = { last: null };
+// ===== المساعد اليومي: قائمة واحدة بمن يُتواصل معه اليوم، مرتبة حسب القرب من التعاقد =====
+// المصادر: آخر إجراء لكل عميل (متابعة متأخرة أو مستحقة اليوم، أو مكالمة لم يتم الرد عليها بلا موعد فتعود تلقائيًا)،
+// والعملاء المهتمون الذين لم يُتواصل معهم منذ عدد أيام يحدده المدير من «إطلاق المميزات» (DA_CFG.days).
+const DA = { last: null, all: false };
+const DA_CFG = { days: 5 }; // القيمة المعمول بها سابقًا في الكارت، ويعدّلها المدير
+const DA_RS = { late: { t: 'متابعة متأخرة', c: '#dc2626', p: 0 }, due: { t: 'متابعة اليوم', c: '#7c3aed', p: 1 }, quiet: { t: 'بلا تواصل', c: '#ea580c', p: 2 }, noans: { t: 'لم يرد — أعد الاتصال', c: '#64748b', p: 3 } };
+const daDays = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
+function dailyPlan(clients, tasks, today = cairoDate(), quietDays = DA_CFG.days) {
+  const live = clients.filter(c => !c.deletedAt);
+  const ck = new Map(); live.forEach(c => { [c.id, c._docId, ...(c._duplicateIds || [])].filter(Boolean).forEach(k => ck.set('id:' + k, c)); ck.set('n:' + plain(c.name), c); });
+  const latest = new Map();
+  for (const t of tasks) {
+    if (t.deletedAt || t.taskType === 'internal' || t.category === 'مهمة داخلية' || t.affectsFollowUp === false) continue;
+    const c = (t.clientId && ck.get('id:' + t.clientId)) || ck.get('n:' + plain(t.customer));
+    const k = c ? 'c:' + (c._docId || c.id) : clientKeyOfTask(t); const cur = latest.get(k);
+    if (!cur || (t.createdAt || 0) > (cur.t.createdAt || 0)) latest.set(k, { t, c });
+  }
+  const items = new Map();
+  const put = (k, c, t, r) => { let it = items.get(k); if (!it) { const st = c ? jStage(c) : normStage(t && t.category); it = { key: k, c, t, name: (c && c.name) || (t && t.customer) || 'بدون اسم', stage: st, si: STAGES.indexOf(st), reasons: [] }; items.set(k, it); } it.reasons.push(r); };
+  latest.forEach(({ t, c }, k) => {
+    if (c && c.supportPackage) return;
+    const d = t.nextFollowUpDate;
+    if (d && d < today) put(k, c, t, { k: 'late', n: daDays(d, today), txt: `كان موعدها ${d}` });
+    else if (d === today) put(k, c, t, { k: 'due', time: t.nextFollowUpTime || '', txt: t.nextFollowUpTime ? `الساعة ${t.nextFollowUpTime}` : 'اليوم' });
+    else if (!d && t.category === 'مكالمة لم يتم الرد عليها') put(k, c, t, { k: 'noans', txt: `آخر محاولة ${t.date || ''}` });
+  });
+  if (quietDays > 0) {
+    const iA = SI('عميل مهتم'), iS = SI('توقيع العقد');
+    live.forEach(c => {
+      const i = jSI(c); if (i < iA || i >= iS || c.supportPackage) return;
+      const k = 'c:' + (c._docId || c.id); if (items.has(k)) return;
+      const t = latest.get(k)?.t; if (t && t.nextFollowUpDate && t.nextFollowUpDate >= today) return;
+      const last = t ? (t.date || '') : (c.createdAt ? cairoDate(new Date(+c.createdAt)) : '');
+      const n = last ? daDays(last, today) : null;
+      if (n == null || n >= quietDays) put(k, c, t || null, { k: 'quiet', n, txt: n == null ? 'لم يُسجَّل أي تواصل' : t ? `آخر تواصل منذ ${n} يوم` : `مسجّل منذ ${n} يوم ولم يُسجَّل معه أي إجراء` });
+    });
+  }
+  const iS = SI('توقيع العقد'), pr = it => Math.min(...it.reasons.map(r => DA_RS[r.k].p));
+  const list = [...items.values()];
+  list.forEach(it => { it.pr = pr(it); it.after = it.si >= iS; it.age = Math.max(0, ...it.reasons.map(r => r.n || 0)); });
+  // قبل التوقيع: الأعلى مرحلة (الأقرب للتعاقد) أولًا، ثم العملاء بعد التوقيع (استكمال البيانات)
+  return list.sort((a, b) => (a.after - b.after) || (b.si - a.si) || (a.pr - b.pr) || (b.age - a.age) || String((a.reasons[0] || {}).time || '99').localeCompare(String((b.reasons[0] || {}).time || '99')) || String(a.name).localeCompare(String(b.name), 'ar'));
+}
+function daSummary(list) { const n = {}; list.forEach(it => it.reasons.forEach(r => { n[r.k] = (n[r.k] || 0) + 1; })); return Object.keys(DA_RS).filter(k => n[k]).map(k => `<span class="tag" style="background:#fff;border:1px solid ${DA_RS[k].c};color:${DA_RS[k].c}">${DA_RS[k].t}: ${n[k]}</span>`).join(' '); }
+function daRowsHtml(list, opts = {}) {
+  const max = opts.all ? 300 : (opts.max || 15), iS = SI('توقيع العقد');
+  let out = '', sep = false;
+  list.slice(0, max).forEach((it, i) => {
+    if (it.after && !sep) { sep = true; out += `<div class="small muted" style="margin:10px 0 4px;font-weight:700">عملاء بعد التوقيع (استكمال البيانات والإحالة)</div>`; }
+    const open = it.c ? `data-aopen="${esc(it.c._docId || it.c.id)}"` : (opts.team || !it.t ? '' : `data-task="${esc(it.t.id)}"`);
+    out += `<div class="acrow" ${open}><div><b>${i + 1}. ${esc(it.name)}</b> <span class="tag">${esc(it.stage)}</span>
+      <div class="small" style="margin-top:3px;display:flex;flex-wrap:wrap;gap:6px">${it.reasons.map(r => `<span style="color:${DA_RS[r.k].c};font-weight:700">${DA_RS[r.k].t}</span><span class="muted">${esc(r.txt)}</span>`).join(' · ')}</div></div></div>`;
+  });
+  if (list.length > max) out += `<div class="small muted" style="margin-top:6px">و${list.length - max} عميل آخر في القائمة.</div>`;
+  return out;
+}
 function renderAssistant(d) {
   const el = $('dailyAssist'); if (!el) return;
-  DA.last = d;
+  DA.last = d || DA.last || {};
   if (!feat('assistant')) { el.classList.add('hidden'); return; }
   const today = cairoDate();
   let hidden = false; try { hidden = localStorage.getItem('nb_da_hide') === today; } catch (e) {}
@@ -319,37 +374,83 @@ function renderAssistant(d) {
   const greet = h < 12 ? 'صباح الخير' : h < 17 ? 'نهارك سعيد' : 'مساء الخير';
   const name = String(state.me?.name || '').trim().split(' ')[0];
   const meet = feat('meetings') && MT.loaded ? MT.meetings.filter(m => m.date === today && myMeeting(m) && !meetEnded(m) && !/ملغ/.test(m.status || '')).sort((a, b) => String(a.timeEg).localeCompare(String(b.timeEg))) : [];
-  const hot = ['عميل مهتم', 'الاتفاق على الاجتماع', 'ما قبل عقد الاجتماع', 'عقد اجتماع', 'الاتفاق على التعاقد', 'ما قبل كتابة العقد'];
-  const lbc = latestByClient();
-  const stuck = liveClients().filter(c => hot.includes(jStage(c))).filter(c => {
-    const t = lbc.get('id:' + c.id) || lbc.get('n:' + plain(c.name));
-    if (t && t.nextFollowUpDate && t.nextFollowUpDate >= today) return false;
-    const last = t ? (t.date || '') : '';
-    return !last || daysSince(new Date(last + 'T12:00:00+02:00').getTime()) >= 5;
-  }).sort((a, b) => (stageAge(b) || 0) - (stageAge(a) || 0));
-  const names = (arr, f, n = 3) => arr.slice(0, n).map(f).join('، ') + (arr.length > n ? ` و${arr.length - n} غيرهم` : '');
-  const steps = [];
-  if (d.late.length) steps.push({ i: 'fa-triangle-exclamation', c: '#dc2626', t: `ابدأ بالمتابعات المتأخرة (${d.late.length})`, s: names(d.late, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>`) });
-  if (meet.length) steps.push({ i: 'fa-video', c: '#0891b2', t: `اجتماعاتك اليوم (${meet.length})`, s: meet.map(m => `<b>${esc(m.timeEg)}</b> ${esc(m.org)}${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">دخول</a>` : ''}`).join(' · ') });
-  if (d.due.length) steps.push({ i: 'fa-phone', c: '#7c3aed', t: `متابعات اليوم (${d.due.length})`, s: names(d.due, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>${t.nextFollowUpTime ? ' ' + esc(t.nextFollowUpTime) : ''}`, 5) });
-  if (stuck.length) steps.push({ i: 'fa-hourglass-half', c: '#ea580c', t: `عملاء مهتمون بلا تواصل منذ 5 أيام أو أكثر (${stuck.length})`, s: names(stuck, c => `<a data-aopen="${esc(c._docId)}">${esc(c.name)}</a> <span class="muted">(${esc(normStage(c.stage))})</span>`) });
-  if (d.noAns.length) steps.push({ i: 'fa-phone-slash', c: '#64748b', t: `أعد الاتصال بمن لم يرد (${d.noAns.length})`, s: names(d.noAns, t => `<a data-task="${esc(t.id)}">${esc(t.customer)}</a>`) });
+  const list = dailyPlan(liveClients(), [...state.tasks.values()], today);
   el.classList.remove('hidden');
-  if (hidden) { el.innerHTML = `<div class="frow" style="justify-content:space-between"><span class="small muted"><i class="fa-solid fa-wand-magic-sparkles"></i> خطة اليوم مخفية</span><button class="btn line sm" id="daShow">إظهار</button></div>`; $('daShow').onclick = () => { try { localStorage.removeItem('nb_da_hide'); } catch (e) {} renderAssistant(d); }; return; }
-  el.innerHTML = `<div class="frow" style="justify-content:space-between;align-items:center"><h3 style="margin:0"><i class="fa-solid fa-wand-magic-sparkles"></i> ${greet} يا ${esc(name)} — خطة يومك</h3><button class="btn line sm" id="daHide">إخفاء اليوم</button></div>
-    ${steps.length ? `<ol class="daplan">${steps.map(x => `<li><div><i class="fa-solid ${x.i}" style="color:${x.c}"></i> <b>${x.t}</b></div><div class="small">${x.s}</div></li>`).join('')}</ol>` : '<div class="empty small">لا توجد مهام عاجلة اليوم — وقت مناسب للتواصل مع عملاء جدد.</div>'}`;
-  $('daHide').onclick = () => { try { localStorage.setItem('nb_da_hide', today); } catch (e) {} renderAssistant(d); };
+  if (hidden) { el.innerHTML = `<div class="frow" style="justify-content:space-between"><span class="small muted"><i class="fa-solid fa-wand-magic-sparkles"></i> خطة اليوم مخفية (${list.length} عميل)</span><button class="btn line sm" id="daShow">إظهار</button></div>`; $('daShow').onclick = () => { try { localStorage.removeItem('nb_da_hide'); } catch (e) {} renderAssistant(); }; return; }
+  el.innerHTML = `<div class="frow" style="justify-content:space-between;align-items:center"><h3 style="margin:0"><i class="fa-solid fa-wand-magic-sparkles"></i> ${greet} يا ${esc(name)} — خطة يومك ${list.length ? `<span class="pill">${list.length}</span>` : ''}</h3><button class="btn line sm" id="daHide">إخفاء اليوم</button></div>
+    ${meet.length ? `<div class="small" style="margin:8px 0"><i class="fa-solid fa-video" style="color:#0891b2"></i> <b>اجتماعاتك اليوم:</b> ${meet.map(m => `<b>${esc(m.timeEg)}</b> ${esc(m.org)}${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">دخول</a>` : ''}`).join(' · ')}</div>` : ''}
+    ${list.length ? `<div class="small muted" style="margin:6px 0">تواصلي مع العملاء بهذا الترتيب: الأقرب للتعاقد أولًا. ${daSummary(list)}</div><div class="aclist">${daRowsHtml(list, { all: DA.all })}</div>${list.length > 15 ? `<button class="btn line sm" id="daAll" style="margin-top:6px">${DA.all ? 'عرض أول 15 فقط' : `عرض الكل (${list.length})`}</button>` : ''}`
+      : '<div class="empty small">لا يوجد عملاء مطلوب التواصل معهم اليوم — وقت مناسب للتواصل مع عملاء جدد.</div>'}`;
+  $('daHide').onclick = () => { try { localStorage.setItem('nb_da_hide', today); } catch (e) {} renderAssistant(); };
+  if ($('daAll')) $('daAll').onclick = () => { DA.all = !DA.all; renderAssistant(); };
 }
+// عرض المشرف والمدير: خطة اليوم لأي موظفة في فريقه (تُحمَّل عند الطلب)
+const DAT = { emp: '', loading: false, loaded: false, list: [], err: '', all: false, at: 0 };
+function daTeamEmps() {
+  if (!state.me) return [];
+  if (isMgr()) return state.employees.filter(e => !e.deletedAt && ['employee', 'supervisor'].includes(accessOf(e)));
+  if (accessOf(state.me) === 'supervisor') return supTeamOf(state.me);
+  return [];
+}
+function ownsAs(emp, name, d) {
+  if (name === 'tasks') return (d.agentId && d.agentId === emp.id) || normName(d.agent) === normName(emp.name);
+  return (d.addedById && d.addedById === emp.id) || normName(d.addedBy) === normName(emp.name) || (d._ownerRefs || []).some(o => o.id === emp.id || normName(o.name) === normName(emp.name));
+}
+async function loadTeamAssist() {
+  const emp = daTeamEmps().find(e => e.id === DAT.emp); if (!emp || DAT.loading) return;
+  DAT.loading = true; DAT.err = ''; renderTeamAssist();
+  try {
+    const qs = [['agentId', emp.id], ['agent', emp.name]].filter(p => p[1]).map(([k, v]) => getDocs(query(col('tasks'), where(k, '==', v))));
+    const [cs, ...ts] = await Promise.all([all.loaded ? Promise.resolve(null) : getDocs(col('clients')), ...qs]);
+    if (cs) { cs.forEach(d => putDoc(all.clients, d)); all.loaded = true; }
+    const tm = new Map(); ts.forEach(sn => sn.forEach(d => { const t = d.data(); if (ownsAs(emp, 'tasks', t)) tm.set(d.id, { ...t, id: t.id || d.id, _docId: d.id }); }));
+    const clients = [...all.clients.values()].filter(c => ownsAs(emp, 'clients', c));
+    DAT.list = dailyPlan(clients, [...tm.values()]); DAT.loaded = true; DAT.at = Date.now();
+  } catch (e) { DAT.err = e.message || String(e); }
+  DAT.loading = false; renderTeamAssist();
+}
+function renderTeamAssist() {
+  const el = $('assistTeam'); if (!el) return;
+  const emps = daTeamEmps();
+  if (!state.me || accessOf(state.me) === 'employee' || !emps.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  if (document.activeElement && document.activeElement.id === 'datEmp') return;
+  el.classList.remove('hidden');
+  const emp = emps.find(e => e.id === DAT.emp);
+  const head = `<div class="ac-head"><h3><i class="fa-solid fa-wand-magic-sparkles"></i> خطة اليوم لكل موظفة ${DAT.loaded && emp ? `<span class="pill">${DAT.list.length}</span>` : ''}</h3></div>
+    <div class="frow" style="margin:4px 0 8px"><label>الموظفة</label><select id="datEmp"><option value="">— اختر الموظفة —</option>${emps.map(e => `<option value="${esc(e.id)}" ${e.id === DAT.emp ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select><button class="btn line sm" id="datLoad" ${!emp || DAT.loading ? 'disabled' : ''}><i class="fa-solid fa-rotate"></i> ${DAT.loaded && emp ? 'تحديث' : 'عرض الخطة'}</button></div>`;
+  if (!emp) { el.innerHTML = head + '<div class="small muted">اختر موظفة لعرض قائمة العملاء المطلوب أن تتواصل معهم اليوم، مرتبة حسب القرب من التعاقد، كما تظهر لها في صفحة اليوم.</div>'; return; }
+  if (DAT.loading) { el.innerHTML = head + '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تجهيز خطة اليوم…</div>'; return; }
+  if (DAT.err) { el.innerHTML = head + `<div class="msg err">تعذّر التحميل: ${esc(DAT.err)}</div>`; return; }
+  if (!DAT.loaded) { el.innerHTML = head + '<div class="small muted">اضغط «عرض الخطة».</div>'; return; }
+  const list = DAT.list;
+  el.innerHTML = head + (list.length ? `<div class="small muted" style="margin-bottom:6px">${daSummary(list)}</div><div class="aclist">${daRowsHtml(list, { all: DAT.all, team: true })}</div>${list.length > 15 ? `<button class="btn line sm" id="datAll" style="margin-top:6px">${DAT.all ? 'عرض أول 15 فقط' : `عرض الكل (${list.length})`}</button>` : ''}`
+    : '<div class="empty small">لا يوجد عملاء مطلوب التواصل معهم اليوم لهذه الموظفة.</div>');
+}
+document.addEventListener('change', e => { if (e.target && e.target.id === 'datEmp') { DAT.emp = e.target.value; DAT.loaded = false; DAT.list = []; DAT.all = false; e.target.blur(); if (DAT.emp) loadTeamAssist(); else renderTeamAssist(); } });
+document.addEventListener('click', e => {
+  if (e.target.closest('#datLoad')) { loadTeamAssist(); return; }
+  if (e.target.closest('#datAll')) { DAT.all = !DAT.all; renderTeamAssist(); return; }
+  if (e.target.closest('#daCfgSave')) {
+    if (!isMgr()) { toast('هذا الإعداد للمدير فقط', 'err'); return; }
+    const v = Math.round(Number(enDigitsDa($('daCfgDays').value)));
+    if (!(v >= 1 && v <= 90)) { toast('اكتب عدد أيام من 1 إلى 90', 'err'); return; }
+    setDoc(doc(col('settings'), 'features'), { id: 'features', assistantDays: v, updatedAt: Date.now(), updatedBy: actor() }, { merge: true })
+      .then(() => { DA_CFG.days = v; toast('✓ تم حفظ عدد الأيام', 'ok'); applyFeatures(); if (state.tab === 'today') renderAssistant(); if (DAT.loaded) loadTeamAssist(); })
+      .catch(err => toast('تعذّر الحفظ: ' + err.message, 'err'));
+  }
+});
+const enDigitsDa = v => String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
 const FEAT_LIST = [
-  ['assistant', 'المساعد اليومي', 'كارت «خطة يومك» أعلى صفحة اليوم: المتابعات المتأخرة، واجتماعات اليوم، والعملاء المهملون'],
+  ['assistant', 'المساعد اليومي', 'كارت «خطة يومك» أعلى صفحة اليوم: قائمة واحدة بالعملاء المطلوب التواصل معهم اليوم (متابعات متأخرة ومستحقة، ومهتمون بلا تواصل، ومن لم يرد) مرتبة حسب القرب من التعاقد، واجتماعات اليوم. ويرى المشرف والمدير خطة كل موظفة من لوحة التحكم'],
   ['meetings', 'الاجتماعات', 'زر «حجز اجتماع» في بطاقة العميل، وعرض اجتماعات العميل والبريف والخطوة التالية'],
   ['autoRead', 'القراءة التلقائية للمستندات', 'عند رفع السجل التجاري أو الشهادة الضريبية تُكتب أرقامهما تلقائيًا'],
-  ['reviewer', 'المراجع الذكي', 'لوحة في صفحة اليوم تبيّن للموظف ما كان يجب تسجيله وما ينقص من إجراءاته وعملائه مع زر «استكمال»، وتنبيه عند الحفظ بلا ملاحظة'],
+  ['reviewer', 'المراجع الذكي', 'لوحة في صفحة اليوم تبيّن للموظف ما كان يجب تسجيله وما ينقص من إجراءاته وعملائه مع زر «استكمال» وتحديد الفترة من تاريخ إلى تاريخ، وتنبيه عند الحفظ بلا ملاحظة'],
   ['actionCenter', 'لوحة «مطلوب الآن»', 'لوحة في صفحة اليوم: عملاء يحتاجون عقدًا، ومتابعة التعاقدات حتى الرفع على المنصة'],
   ['contract', 'زر إنشاء العقد', 'زر «إنشاء عقد الانضمام» في بطاقة العميل يفتح نظام العقود بالبيانات جاهزة'],
   ['finance', 'الحركة المالية', 'عرض حجوزات العميل ومبيعاته والمستحق له داخل بطاقة العميل'],
   ['coldClients', 'عملاء بردوا (لم يُتابَعوا)', 'صندوق في «مطلوب الآن» بالعملاء المهتمين الذين مرّ على آخر نشاط معهم 10 أيام أو أكثر'],
   ['dataCheck', 'فحص صحة البيانات', 'تنبيه في بطاقة العميل و«مطلوب الآن» عند وجود رقم جوال أو سجل تجاري أو رقم ضريبي أو آيبان غير صحيح، قبل كتابة العقد'],
+  ['guard', 'منع أخطاء الإدخال', 'لا يُنقل العميل إلى مرحلة جديدة قبل استكمال بياناتها، ويوقف البرنامج حفظ رقم جوال أو سجل تجاري أو رقم ضريبي أو آيبان غير صحيح أو سجل تجاري مكرر، ويذكّر بنواقص العملاء القدامى دون منعهم'],
   ['readiness', 'جاهزية بيانات العقد', 'شريط في بطاقة العميل وصندوق في «مطلوب الآن» يوضّحان ما ينقص من بيانات التعاقد قبل إنشاء العقد'],
   ['voiceCrm', 'التسجيل الصوتي للإجراءات والعملاء (تجريبي)', 'زر ميكروفون داخل «تسجيل إجراء» و«تسجيل عميل جديد»: يتكلم الموظف فتُملأ الخانات للمراجعة، ولا يُحفظ شيء إلا بعد ضغطه زر الحفظ'],
   ['voice', 'المساعد الصوتي (تجريبي)', 'زر ميكروفون: يقول الموظف «اعملي اجتماع…» فيُجهَّز الاجتماع للمراجعة، ولا يُنشأ إلا بعد ضغط «تأكيد وإنشاء»'],
@@ -364,7 +465,7 @@ const SUP_LIST = [
 function supFeat(k) { return !!state.me && (accessOf(state.me) === 'manager' || (accessOf(state.me) === 'supervisor' && FEAT['sup_' + k] === true)); }
 function feat(k) { return !state.me || accessOf(state.me) !== 'employee' || FEAT[k] === true; }
 async function loadFeatures() {
-  try { const s = await getDoc(doc(col('settings'), 'features')); Object.assign(FEAT, s.exists() ? (s.data().flags || {}) : {}); } catch (e) {}
+  try { const s = await getDoc(doc(col('settings'), 'features')); Object.assign(FEAT, s.exists() ? (s.data().flags || {}) : {}); const dd = s.exists() ? Number(s.data().assistantDays) : 0; if (dd >= 1) DA_CFG.days = dd; } catch (e) {}
   applyFeatures();
 }
 function applyFeatures() {
@@ -374,7 +475,7 @@ function applyFeatures() {
   const box = $('featList'); if (!box) return;
   const sw = on => `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${on ? 'background:#dcfce7;color:#166534' : 'background:#f1f5f9;color:#64748b'}">${on ? '✓ ظاهرة للموظفين' : 'مخفية عن الموظفين'}</span>`;
   const supTbl = `<h4 style="margin:16px 0 6px">أدوات المشرفين <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي</span></h4><div class="small muted" style="margin-bottom:6px">تظهر لك دائمًا للتجربة، ولا تظهر للمشرفين إلا بعد وضع علامة ✓.</div><table class="tbl" style="width:100%"><tr><th style="text-align:right">الأداة</th><th style="text-align:right">ماذا تفعل</th><th>المدير</th><th>المشرفون</th></tr>${SUP_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="sup_${k}" ${FEAT['sup_' + k] ? 'checked' : ''}> <span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${FEAT['sup_' + k] ? 'background:#dcfce7;color:#166534">✓ ظاهرة للمشرفين' : 'background:#f1f5f9;color:#64748b">مخفية عن المشرفين'}</span></label></td></tr>`).join('')}</table>`;
-  box.innerHTML = `<table class="tbl" style="width:100%"><tr><th style="text-align:right">الميزة</th><th style="text-align:right">ماذا تفعل</th><th>الإدارة والمشرفون</th><th>الموظفون</th></tr>${FEAT_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> ${sw(FEAT[k])}</label></td></tr>`).join('')}</table>` + supTbl;
+  box.innerHTML = `<table class="tbl" style="width:100%"><tr><th style="text-align:right">الميزة</th><th style="text-align:right">ماذا تفعل</th><th>الإدارة والمشرفون</th><th>الموظفون</th></tr>${FEAT_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="${k}" ${FEAT[k] ? 'checked' : ''}> ${sw(FEAT[k])}</label></td></tr>`).join('')}</table>` + supTbl + `<div class="fdbox small" style="margin-top:12px"><b><i class="fa-solid fa-wand-magic-sparkles"></i> إعداد المساعد اليومي</b><div class="frow" style="margin-top:6px"><label>يظهر العميل المهتم في «خطة يومك» إذا لم يُتواصل معه منذ</label><input id="daCfgDays" type="number" min="1" max="90" style="width:80px" value="${esc(DA_CFG.days)}"><label>يوم أو أكثر</label><button class="btn line sm" id="daCfgSave">حفظ</button></div></div>`;
 }
 document.addEventListener('change', async e => {
   const c = e.target.closest('[data-feat]'); if (!c) return;
@@ -441,7 +542,7 @@ function openClient(c) {
     <div id="clientSupBox"></div>
     <div id="clientReadyBox"></div><div id="clientCtBox"></div>
     <div id="clientMeetBox"></div>
-    <div id="clientFinanceBox"></div>
+    <div id="clientFinanceBox"></div><div id="clientBvBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3>
     <div class="list timeline">${ts.length ? ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">موعد المتابعة التالية: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div>${t.isClientRegistration ? '' : `<div class="tl-act"><button class="btn line sm" data-tedit="${esc(t._docId || t.id)}"><i class="fa-solid fa-pen"></i> تعديل</button><button class="btn danger sm" data-tdel="${esc(t._docId || t.id)}"><i class="fa-solid fa-trash"></i> حذف</button></div>`}</div>`).join('') : '<div class="empty">لا توجد إجراءات بعد</div>'}</div>
     <p style="margin-top:14px"><button class="btn danger sm" id="clientDelete"><i class="fa-solid fa-trash"></i> حذف العميل</button></p>`;
@@ -453,7 +554,7 @@ function openClient(c) {
   $('clientMeeting').onclick = () => openMeetingFor(c);
   $('clientDelete').onclick = () => deleteClient(c);
   fdClientBox(c); supClientBox(c);
-  finClientBox(c);
+  finClientBox(c); bvClientBox(c);
   meetClientBox(c);
   ctClientBox(c);
 }
@@ -466,11 +567,12 @@ function setChosen(c) {
   $('clientPick').classList.toggle('hidden', Boolean(c));
   if (c) $('chosenClient').innerHTML = `<span>${esc(c.name)} — ${esc(c.phone || '')} <span class="tag">${esc(normStage(c.stage))}</span></span><button class="btn line sm" id="unchoose">تغيير</button>`;
   if (c) $('unchoose').onclick = () => setChosen(null);
+  try { updateGuardBox(); } catch (e) {}
 }
 function openAction(client = null) {
-  ['aSearch', 'aName', 'aPhone', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
+  ['aSearch', 'aName', 'aPhone', 'aContact', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
   $('aCity').value = ''; $('aEntity').value = ENTITIES[0]; $('aCategory').value = STAGES[0]; $('aChannel').value = CHANNELS[0]; $('aStatus').value = STATUSES[0]; $('aPriority').value = PRIORITIES[0];
-  $('aNameWarn').innerHTML = ''; $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
+  $('aNameWarn').innerHTML = ''; gMark('a', []); $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
   state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء'; $('aLossWrap').classList.remove('hidden'); fillLossList();
   setChosen(client);
   try { updateActionGuide(); } catch (e) {}
@@ -506,6 +608,59 @@ function wireNameWarn(inputId, warnId, selfOf) {
   el.addEventListener('input', () => { clearTimeout(tm); const my = ++seq, w = $(warnId); const v = el.value.trim(); if (keyFields(v, '').nameKey.length < 4) { w.innerHTML = ''; return; }
     tm = setTimeout(async () => { try { const self = selfOf && selfOf(); const r = (await findExistingClient(v, '')).filter(c => !self || c._docId !== self._docId); if (my === seq) w.innerHTML = r.length ? dupWarnHtml(r) : ''; } catch (e) {} }, 500); });
 }
+// ---------- منع أخطاء الإدخال (يعمل للمدير والمشرفين دائمًا، وللموظفين بعد تفعيله من «الميزات») ----------
+const gOn = () => feat('guard');
+const G_IDS = {
+  a: { name: 'aName', phone: 'aPhone', city: 'aCity', realCity: 'aCity', specialty: 'aSpecialty', contactPerson: 'aContact' },
+  cf: { name: 'cfName', phone: 'cfPhone', city: 'cfCity', realCity: 'cfCity', specialty: 'cfSpecialty', contactPerson: 'cfContact', contractCrNumber: 'cfCr', contractVatNumber: 'cfVat', contractSignerName: 'cfSigner', iban: 'cfIban', commission: 'cfCommission' }
+};
+class GuardStop extends Error { constructor(html, text) { super(text); this.html = html; } }
+function gMark(form, keys) {
+  const box = $(form === 'a' ? 'actionModal' : 'cfModal'); if (box) box.querySelectorAll('.gerr').forEach(x => x.classList.remove('gerr'));
+  keys.forEach(k => { const el = $(G_IDS[form][k]); if (el) el.classList.add('gerr'); });
+}
+function freshClient(c) { const id = c && (c._docId || c.id); return (id && (state.clients.get(id) || all.clients.get(id))) || c; }
+const gItems = list => list.map(g => g.items.map(i => `<li>${esc(i.label)}${i.invalid ? ' — المكتوب غير صحيح' : ''}</li>`).join('')).join('');
+function gBlockHtml(block, c, stage) {
+  const fix = c && canEditClient(c) ? `<button type="button" class="btn primary sm" data-gfix="${esc(c._docId || c.id)}"><i class="fa-solid fa-pen-to-square"></i> استكمال بيانات العميل</button>` : '';
+  return `<div class="gbox stop"><b><i class="fa-solid fa-ban"></i> لا يمكن نقل العميل إلى «${esc(stage)}» قبل استكمال هذه البيانات:</b><ul>${gItems(block)}</ul>${fix || (c ? '<div class="small">العميل تابع لموظف آخر؛ يرجى الرجوع إلى المشرف.</div>' : '<div class="small">أكملها في الخانات المحددة باللون الأحمر ثم اضغط «حفظ الإجراء».</div>')}</div>`;
+}
+// صندوق تنبيه داخل «تسجيل إجراء» يبيّن قبل الحفظ ما يلزم للمرحلة المختارة
+function aNewData() { return { name: $('aName').value.trim(), phone: $('aPhone').value.trim(), city: $('aCity').value.trim(), specialty: $('aSpecialty').value.trim(), contactPerson: ($('aContact').value || '').trim() }; }
+function updateGuardBox() {
+  const b = $('aGuardBox'); if (!b) return;
+  const hide = () => { b.innerHTML = ''; b.classList.add('hidden'); };
+  if (!state.me || !gOn() || state.editTask) return hide();
+  const cat = $('aCategory').value, c = state.actionClient ? freshClient(state.actionClient) : null;
+  const to = STAGES.indexOf(stageFor(cat, c ? c.stage : STAGES[0]));
+  const g = stageGaps(c || aNewData(), STAGES, c ? jSI(c) : -1, to);
+  const block = c ? g.block : g.block.filter(x => x.stage); // العميل الجديد: الخانات الأساسية تُفحص عند الحفظ
+  const fix = c && canEditClient(c) ? `<button type="button" class="btn line sm" data-gfix="${esc(c._docId || c.id)}"><i class="fa-solid fa-pen-to-square"></i> استكمال بيانات العميل</button>` : '';
+  if (block.length) { b.className = 'gbox warn'; b.innerHTML = `<b><i class="fa-solid fa-clipboard-list"></i> للانتقال إلى «${esc(STAGES[to])}» يلزم أولًا:</b><ul>${gItems(block)}</ul>${fix}`; return; }
+  if (c && g.remind.length) { b.className = 'gbox info'; b.innerHTML = `<b><i class="fa-solid fa-circle-info"></i> تذكير: بيانات ناقصة لهذا العميل (لا تمنع الحفظ):</b><ul>${gItems(g.remind)}</ul>${fix}`; return; }
+  hide();
+}
+// بحث عن السجل التجاري في كل العملاء (لمنع تكراره)
+async function findByCr(cr) {
+  const found = new Map(), add = s => s.forEach(d => { const x = d.data(); if (!x.deletedAt && !found.has(d.id)) found.set(d.id, { ...x, id: x.id || d.id, _docId: d.id }); });
+  const ar = cr.replace(/\d/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
+  add(await getDocs(query(col('clients'), where('cr10', '==', cr))));
+  add(await getDocs(query(col('clients'), where('contractCrNumber', 'in', [cr, ar]))));
+  [...state.clients.values(), ...all.clients.values()].forEach(x => { if (!x.deletedAt && x._docId && !found.has(x._docId) && digits(toEn(x.contractCrNumber)) === cr) found.set(x._docId, x); });
+  return [...found.values()];
+}
+// فحص فوري للخانة عند الخروج منها
+function wireLiveCheck(id, fn) {
+  const el = $(id); if (!el || el._gl) return; el._gl = 1;
+  let out = $(id + 'Chk'); if (!out) { out = document.createElement('div'); out.id = id + 'Chk'; out.className = 'small gchk'; el.insertAdjacentElement('afterend', out); }
+  const run = () => { if (!gOn() || !el.value.trim()) { out.textContent = ''; return; } const r = fn(el.value); out.textContent = r.ok ? '' : '⛔ ' + r.msg; if (!r.ok) el.classList.add('gerr'); };
+  el.addEventListener('blur', run); el.addEventListener('input', () => { clearTimeout(el._glt); el._glt = setTimeout(run, 900); });
+}
+document.addEventListener('input', e => { const t = e.target; if (t && t.classList && t.classList.contains('gerr')) t.classList.remove('gerr'); if (t && ['aContact', 'aSpecialty', 'aCity', 'aName', 'aPhone'].includes(t.id)) { clearTimeout(window._ggb); window._ggb = setTimeout(() => { try { updateGuardBox(); } catch (er) {} }, 400); } }, true);
+document.addEventListener('click', e => {
+  const f = e.target.closest('[data-gfix]'); if (!f) return;
+  const c = findAnyClient(f.dataset.gfix) || freshClient(state.actionClient); if (c) openClientForm(c);
+});
 async function saveAction() {
   if (state.editTask) return saveEditedTask();
   const btn = $('aSave'), msg = $('aMsg');
@@ -526,6 +681,7 @@ async function saveAction() {
     if (!client) {
       const name = $('aName').value.trim(), phone = $('aPhone').value.trim();
       if (!name || digits(phone).length < 8) throw new Error('يرجى إدخال اسم الجهة ورقم جوال صحيح، أو اختيار عميل من قائمتك');
+      if (gOn()) { const pc = phoneCheck(phone); if (!pc.ok) { gMark('a', ['phone']); throw new Error(pc.msg); } }
       const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
       const k0 = keyFields(name, phone), byPhone = existing.filter(c => k0.phone9 && keyFields(c.name, c.phone).phone9 === k0.phone9), nameOnly = existing.filter(c => !byPhone.includes(c));
       if (!byPhone.length && nameOnly.length && !confirm(`يوجد في البرنامج عميل بنفس الاسم:\n${nameOnly.slice(0, 3).map(c => `«${c.name}» · ${c.phone || 'بلا جوال'} · باسم ${c.addedBy || 'موظف'}`).join('\n')}\n\nهل هو عميل مختلف فعلًا وتريد تسجيله كعميل جديد؟`)) throw new Error('لم يُسجَّل العميل. اختره من قائمتك أو راجع الاسم.');
@@ -537,8 +693,17 @@ async function saveAction() {
         isNew = true;
         const city = $('aCity').value.trim();
         if (!city) throw new Error('اختر المدينة من القائمة أو اكتب اسمها');
-        client = { id: canonicalClientId(name, phone, city), ...keyFields(name, phone), name, phone, contactPerson: '', city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
+        client = { id: canonicalClientId(name, phone, city), ...keyFields(name, phone), name, phone, contactPerson: ($('aContact').value || '').trim(), city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
       }
+    }
+    // منع النقل إلى مرحلة جديدة قبل استكمال بياناتها
+    let gRemind = [];
+    if (gOn()) {
+      const cur = isNew ? client : freshClient(client);
+      const to = STAGES.indexOf(isNew ? client.stage : stageFor(category, cur.stage));
+      const g = stageGaps(cur, STAGES, isNew ? -1 : jSI(cur), to);
+      if (g.block.length) { gMark('a', g.block.flatMap(x => x.items.map(i => i.key))); throw new GuardStop(gBlockHtml(g.block, isNew ? null : cur, STAGES[to]), 'بيانات العميل ناقصة'); }
+      gRemind = gapLabels(g.remind);
     }
     const taskId = 'task_' + now;
     const task = { id: taskId, clientId: client.id, time: cairoTime(), date: today, shift: me.shift || '', agent: me.name, agentId: me.id, customer: client.name, phone: client.phone || '', entityType: client.entityType || '', specialty: client.specialty || '', city: client.city || '', category, channel: $('aChannel').value, priority: $('aPriority').value, status: $('aStatus').value, notes, clientStatusNote: statusNote, nextFollowUpDate: nextDate, nextFollowUpTime: nextTime, ...(($('aLoss').value || '').trim() ? { lossReason: $('aLoss').value.trim().slice(0, 80) } : {}), createdAt: now, updatedAt: now, source: 'v2' };
@@ -562,10 +727,10 @@ async function saveAction() {
       try { await withTimeout(setDoc(doc(col('tasks'), wid), wa), 12000, 'timeout'); state.tasks.set(wid, { ...wa, _docId: wid }); } catch (e) { toast('تم حفظ المكالمة، لكن لم يُحفظ إجراء الواتساب الإضافي، يرجى تسجيله مرة أخرى', 'err'); }
     }
     $('actionModal').classList.add('hidden');
-    toast(clientOk ? '✓ تم حفظ الإجراء' : '✓ تم حفظ الإجراء، ولم تُحدَّث مرحلة العميل وستُحدَّث مع الإجراء التالي', 'ok');
+    toast((clientOk ? '✓ تم حفظ الإجراء' : '✓ تم حفظ الإجراء، ولم تُحدَّث مرحلة العميل وستُحدَّث مع الإجراء التالي') + (gRemind.length ? `. تذكير: ينقص من بيانات العميل ${gRemind.join('، ')}` : ''), 'ok');
     render();
   } catch (e) {
-    msg.textContent = e.message || 'تعذّر الحفظ، والبيانات ما زالت في النموذج، يرجى المحاولة مرة أخرى';
+    if (e.html) msg.innerHTML = e.html; else msg.textContent = e.message || 'تعذّر الحفظ، والبيانات ما زالت في النموذج، يرجى المحاولة مرة أخرى';
   } finally { btn.disabled = false; btn.textContent = 'حفظ الإجراء'; }
 }
 
@@ -707,13 +872,13 @@ async function openAnyClient(c) {
     <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> ${feat('meetings') ? '<button class="btn line sm" id="anyMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button>' : ''} ${feat('contract') ? '<button class="btn line sm" id="anyContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button>' : ''} <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
     ${c.accountNumber || c.iban || c.commission || c.contractCrNumber ? `<div class="pkg">${c.contactPerson ? `<div><b>المسؤول</b>${esc(c.contactPerson)}</div>` : ''}${c.iban ? `<div><b>الآيبان</b>${esc(c.iban)}</div>` : ''}${c.commission ? `<div><b>العمولة</b>${esc(c.commission)}</div>` : ''}${c.contractCrNumber ? `<div><b>السجل التجاري</b>${esc(c.contractCrNumber)}</div>` : ''}${c.contractVatNumber ? `<div><b>الرقم الضريبي</b>${esc(c.contractVatNumber)}</div>` : ''}</div>` : ''}
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
-    <div id="clientReadyBox"></div><div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div>
+    <div id="clientReadyBox"></div><div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div><div id="clientBvBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3><div class="list timeline">${ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">المتابعة: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div></div>`).join('') || '<div class="empty">لا توجد إجراءات</div>'}</div>`;
   $('clientModal').classList.remove('hidden');
   if ($('anyEdit')) { $('anyEdit').onclick = () => openClientForm(c); $('anyDel').onclick = () => deleteClient(c); }
   if ($('anyContract')) $('anyContract').onclick = () => openContractFor(c);
   if ($('anyMeeting')) $('anyMeeting').onclick = () => openMeetingFor(c);
-  ctClientBox(c); meetClientBox(c); finClientBox(c);
+  ctClientBox(c); meetClientBox(c); finClientBox(c); bvClientBox(c);
 }
 function startAllLog() {
   if (all.dayUnsub) all.dayUnsub();
@@ -920,7 +1085,7 @@ function startSupport() {
   S.unsub = onSnapshot(col('supportProjects'), snap => {
     snap.docChanges().forEach(ch => { if (ch.type === 'removed') S.projects.delete(ch.doc.id); else { const d = ch.doc.data(); S.projects.set(ch.doc.id, { ...d, id: d.id || ch.doc.id, _docId: ch.doc.id }); } });
     supBadge(); try { updateBell(); } catch (e) {}
-    if (state.tab === 'support') renderSupport();
+    if (state.tab === 'support') { renderSupport(); if (FD.view === 'acts') renderActs(); }
   }, e => { $('supList').innerHTML = `<div class="card empty">تعذّر تحميل ملفات الدعم: ${esc(e.message)}</div>`; });
 }
 const HS_RANK = { 'تم الرفع بنجاح': 4, 'تم الاستلام': 3, 'تم إرسال رابط البيانات': 2, 'بانتظار الاستلام': 1, 'بانتظار رابط البيانات': 0 };
@@ -1116,7 +1281,44 @@ async function saveHandoff() {
 const FD_DOCS = [['cr', 'السجل التجاري'], ['vat', 'الشهادة الضريبية'], ['license', 'الترخيص'], ['address', 'العنوان الوطني'], ['iban', 'الآيبان'], ['logo', 'اللوجو'], ['media', 'صور الباقات والعروض والمنتجات'], ['doctors', 'صور الأطباء']];
 const FD_UP = [['done', 'تم الرفع بالكامل', '#16a34a'], ['progress', 'جاري الرفع', '#7c3aed'], ['basic', 'رفع البيانات الأساسية', '#2563eb'], ['none', 'لم يتم الرفع', '#dc2626']];
 const fdUpLabel = k => (FD_UP.find(x => x[0] === k) || FD_UP[3])[1];
-const FD = { map: new Map(), unsub: null, view: 'work', f: { q: '', spec: '', miss: '', up: '', stat: '' }, cur: null, docs: {} };
+const FD = { map: new Map(), unsub: null, view: 'work', f: { q: '', spec: '', miss: '', up: '', stat: '' }, cur: null, docs: {}, steps: {}, tgt: {}, hand: {} };
+// خطوات الدعم الفني الثابتة، والمدة المستهدفة لكل خطوة (يحددها المدير، وتبقى فارغة حتى يحددها)
+const FD_STEPS = [['recv', 'استلام الملف من المبيعات'], ['docs', 'مراجعة المستندات'], ['upload', 'رفع البيانات على المنصة'], ['review', 'مراجعة الرفع'], ['activate', 'تفعيل الجهة'], ['train', 'تدريب العميل'], ['handover', 'التسليم النهائي']];
+const FD_BLOCKS = ['مستند ناقص', 'العميل لا يرد', 'مشكلة في المنصة', 'بانتظار قرار الإدارة', 'أخرى'];
+const DAY_MS = 864e5;
+// التتبع يبدأ فقط حين يُسجَّل «استلام الملف»؛ لذلك لا يظهر تأخير على الملفات القديمة
+const fdTracked = f => !!f?.steps?.recv?.at;
+function fdStepState(f, tgt) {
+  const steps = f?.steps || {}; if (!fdTracked(f)) return { tracked: false };
+  let base = steps.recv.at, cur = null, due = null, late = false;
+  for (let i = 1; i < FD_STEPS.length; i++) {
+    const k = FD_STEPS[i][0];
+    if (steps[k]?.at) { base = steps[k].at; continue; }
+    cur = FD_STEPS[i]; const d = Number(tgt?.[k]);
+    if (d > 0) { due = base + d * DAY_MS; late = Date.now() > due; }
+    break;
+  }
+  return { tracked: true, cur, due, late, finished: !cur };
+}
+const fdBlocked = f => !!f?.block?.reason;
+const FD_WAYS = ['اتصال', 'واتساب', 'اجتماع', 'أخرى'];
+const FD_TKS = [['new', 'جديد'], ['prog', 'جاري الحل'], ['done', 'تم الحل']];
+const FD_HAND = [['works', 'حساب العميل على المنصة يعمل'], ['trained', 'تم تدريب العميل على استخدامه'], ['booking', 'تمّ أول حجز عبر المنصة']];
+const fdOpenTk = f => (f?.tickets || []).filter(t => t.status !== 'done');
+const fdHandOk = h => FD_HAND.every(([k]) => h?.[k]);
+const fdDur = ms => { const h = Math.round(ms / 36e5); return h < 24 ? `${Math.max(1, h)} ساعة` : `${Math.round(h / 24)} يوم`; };
+// فحص جاهزية الملف قبل الإرسال إلى المنصة: يرجع قائمة النواقص
+function fdReadyGaps(f) {
+  const g = [];
+  if (!String(f.clientName || '').trim()) g.push('اسم العميل');
+  if (!String(f.ownerName || '').trim()) g.push('اسم المسؤول لدى العميل');
+  if (!String(f.ownerPhone || '').trim()) g.push('رقم المسؤول');
+  if (!String(f.specialty || '').trim()) g.push('التخصص');
+  if (!fdComplete(f)) g.push('العقد غير مكتمل'); else { if (!yes(f.signClient)) g.push('توقيع العميل'); if (!yes(f.signMgmt)) g.push('توقيع الإدارة'); }
+  for (const [k, l] of fdNeeded(f)) if (fdMissing(f, k)) g.push('مستند ناقص: ' + l);
+  return g;
+}
+
 const yes = v => String(v || '').trim() === 'نعم';
 const fdMissing = (f, k) => { const v = String(f.docs?.[k] || '').trim(); return v !== 'نعم' && v !== 'لا يوجد'; };
 const fdNeeded = f => FD_DOCS.filter(([k]) => String(f.docs?.[k] || '').trim() !== 'لا يوجد');
@@ -1129,9 +1331,11 @@ const fdCanDocs = f => canEditFolders() || fdMine(f);
 const canSeeFolders = () => canManageSupport();
 function startFolders() {
   if (FD.unsub) return;
+  getDoc(doc(col('settings'), 'supportSteps')).then(s => { FD.tgt = s.exists() ? (s.data().days || {}) : {}; if (FD.view === 'folders') renderFolders(); }).catch(() => {});
   FD.unsub = onSnapshot(col('clientFolders'), snap => {
     snap.docChanges().forEach(ch => { if (ch.type === 'removed') FD.map.delete(ch.doc.id); else FD.map.set(ch.doc.id, { ...ch.doc.data(), _docId: ch.doc.id }); });
     if (state.tab === 'support' && FD.view === 'folders') renderFolders();
+    if (state.tab === 'support' && FD.view === 'acts') renderActs();
   }, e => { $('fdGrid').innerHTML = `<div class="card empty">تعذّر تحميل ملفات العملاء: ${esc(e.message)}</div>`; });
 }
 function setSupView(v) {
@@ -1139,9 +1343,10 @@ function setSupView(v) {
   FD.view = v;
   $('supView').classList.toggle('hidden', !canSeeFolders());
   $('supView').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-  $('supWork').classList.toggle('hidden', v !== 'work'); $('supFolders').classList.toggle('hidden', v !== 'folders');
+  $('supWork').classList.toggle('hidden', v !== 'work'); $('supFolders').classList.toggle('hidden', v !== 'folders'); $('supActs').classList.toggle('hidden', v !== 'acts');
   $('supAddTask').classList.toggle('hidden', v !== 'work' || !canManageSupport());
   if (v === 'folders') { startFolders(); renderFolders(); }
+  if (v === 'acts') { startFolders(); startSupport(); renderActs(); }
 }
 // الفلاتر السريعة من لوحة المتابعة (نفس بنود لوحة التحكم في الشيت)
 let FD_DUP = new Set(), FD_DKEY = new Map();
@@ -1179,6 +1384,10 @@ const FD_STATS = [
   ['u_basic', 'رفع البيانات الأساسية', f => f.uploadStatus === 'basic', '#2563eb'],
   ['u_progress', 'جاري الرفع', f => f.uploadStatus === 'progress', '#7c3aed'],
   ['remind', 'تحتاج تذكيرًا الآن', f => fdNeedsRemind(f), '#e11d48'],
+  ['st_late', 'متأخرة عن مدة الخطوة', f => fdStepState(f, FD.tgt).late, '#dc2626'],
+  ['st_block', 'ملفات متعطلة', f => fdBlocked(f), '#e11d48'],
+  ['tk_open', 'بلاغات ما بعد التفعيل المفتوحة', f => fdOpenTk(f).length > 0, '#f59e0b'],
+  ['handed', 'تم التسليم النهائي', f => !!f.steps?.handover?.at, '#16a34a'],
   ['fromsales', 'ملفات جديدة من المبيعات', f => f.source === 'sales' && f.uploadStatus === 'none', '#0891b2'],
   ['expiring', 'مستندات تنتهي خلال 30 يومًا', f => fdExpSoon(f).length > 0, '#d97706'],
   ['dups', 'ملفات متكررة (نفس الاسم أو الجوال)', f => FD_DUP.has(f._docId), '#be123c']
@@ -1243,6 +1452,9 @@ function renderFolders() {
   const specs = new Map();
   for (const f of all) { const k = specKey(f.specialty); if (!k) continue; const r = specs.get(k) || { l: String(f.specialty).trim(), n: 0 }; r.n++; specs.set(k, r); }
   const sl = [...specs.entries()].sort((a, b) => b[1].n - a[1].n);
+  { const br = new Map(); for (const f of all) if (fdBlocked(f)) br.set(f.block.reason, (br.get(f.block.reason) || 0) + 1);
+    $('fdBlockRep').innerHTML = br.size ? [...br.entries()].sort((x, y) => y[1] - x[1]).map(([r, n]) => `<div class="fstat"><span>${esc(r)}</span><b>${n}</b></div>`).join('') : '<div class="empty">لا توجد ملفات متعطلة</div>'; }
+  $('fdTgt').classList.toggle('hidden', !isMgr());
   $('fdSpec').innerHTML = sl.length ? sl.map(([k, r]) => `<div class="fstat ${FD.f.spec === k ? 'on' : ''}" data-fdspec="${esc(k)}"><span>${esc(r.l)}</span><b>${r.n}</b></div>`).join('') + `<div class="fstat tot"><span>الإجمالي</span><b>${all.length}</b></div>` : '<div class="empty">لا توجد بيانات</div>';
   // قوائم الفلاتر
   const keep = (id, html) => { const v = $(id).value; $(id).innerHTML = html; $(id).value = v; };
@@ -1256,6 +1468,14 @@ function renderFolders() {
   $('fdCount').textContent = `المعروض: ${list.length} من ${all.length}`;
   $('fdGrid').innerHTML = list.length ? list.map(fdCard).join('') : `<div class="card empty" style="grid-column:1/-1">${all.length ? 'لا توجد ملفات مطابقة للبحث' : 'لا توجد ملفات بعد. ابدأ بإضافة ملف عميل أو استيراد بيانات الشيت.'}</div>`;
 }
+function fdStepHtml(f) {
+  const s = fdStepState(f, FD.tgt), out = [];
+  if (fdOpenTk(f).length) out.push(`<div class="small amber" style="font-weight:700;margin-top:3px"><i class="fa-solid fa-life-ring"></i> ${fdOpenTk(f).length} بلاغ مفتوح</div>`);
+  if (fdBlocked(f)) out.push(`<div class="small" style="background:#fff1f2;color:#9f1239;border-radius:8px;padding:5px 8px;margin-top:4px"><b>متعطل:</b> ${esc(f.block.reason)}${f.block.note ? ' — ' + esc(f.block.note) : ''}</div>`);
+  if (s.tracked && !s.finished) out.push(`<div class="small ${s.late ? 'red' : 'muted'}" style="font-weight:700;margin-top:3px"><i class="fa-solid fa-list-check"></i> الخطوة الحالية: ${esc(s.cur[1])}${s.late ? ` — متأخرة ${Math.max(1, Math.floor((Date.now() - s.due) / DAY_MS))} يوم` : (s.due ? ` — المطلوب قبل ${esc(new Date(s.due).toLocaleDateString('ar-EG'))}` : '')}</div>`);
+  else if (s.tracked) out.push('<div class="small" style="color:var(--grn);font-weight:700;margin-top:3px"><i class="fa-solid fa-circle-check"></i> اكتملت كل الخطوات</div>');
+  return out.join('');
+}
 function fdCard(f) {
   const need = fdNeeded(f), done = fdDoneDocs(f), p = pct(done, need.length);
   const miss = need.filter(([k]) => fdMissing(f, k)).map(([, l]) => l);
@@ -1267,6 +1487,7 @@ function fdCard(f) {
       <div class="sub">${esc(f.specialty || 'بدون تخصص')}${f.agent ? ` · الموظف: <b>${esc(f.agent)}</b>` : ''}</div></div>${canDeleteFiles() ? `<button class="iconbtn" data-fddel="${esc(f._docId)}" title="حذف الملف (مكرر)"><i class="fa-solid fa-trash" style="color:#dc2626"></i></button>` : ''}</div>
     <div class="tags">${f.source === 'sales' && f.uploadStatus === 'none' ? '<span class="hs ret">جديد من المبيعات</span>' : ''}<span class="hs ${fdComplete(f) ? 'done' : 'wait'}">العقد: ${esc(f.contractStatus || 'غير مكتمل')}</span><span class="hs" style="background:${up[2]}1a;color:${up[2]}">${esc(up[1])}</span>${f.dashboard === 'تم' ? '<span class="hs sent">تم تسليم الداش بورد</span>' : ''}</div>
     <div class="prog"><i style="width:${p}%"></i></div><div class="small muted">المستندات: ${done} من ${need.length}</div>
+    ${fdStepHtml(f)}
     ${miss.length ? `<div class="miss">${miss.map(m => `<span>${esc(m)}</span>`).join('')}</div>` : '<div class="small" style="color:var(--grn);font-weight:700"><i class="fa-solid fa-circle-check"></i> جميع المستندات مكتملة</div>'}
     ${FD_DWHY.has(f._docId) ? `<div class="small" style="background:#fff1f2;color:#9f1239;border-radius:8px;padding:5px 8px;margin-top:4px"><b>مشتبه بتكراره:</b> ${esc(FD_DWHY.get(f._docId).join(' | '))}</div>` : ''}
     ${f.lastUpdate ? `<div class="small muted">آخر تحديث: ${esc(f.lastUpdate)}</div>` : ''}
@@ -1290,6 +1511,33 @@ function renderFdDocs() {
   $('fdDocs').innerHTML = sec(['fa-id-card', 'الملف الأساسي — الأوراق الثبوتية'], 'السجل التجاري، الشهادة الضريبية، الترخيص، العنوان الوطني، الآيبان', FD_DOCS.filter(([k]) => FD_BASIC.includes(k)))
     + sec(['fa-layer-group', 'ملف البيانات الإضافية — بيانات العرض على المنصة'], 'الشعار، الخدمات والباقات والأسعار، الأطباء، وأي بيانات ستُرفع على المنصة', FD_DOCS.filter(([k]) => !FD_BASIC.includes(k))) + ''
     + `<div class="fddoc" style="grid-column:1/-1"><b>ملفات أخرى (عقد موقّع، قائمة خدمات، أسعار…)</b>${fdFilesHtml('other')}</div>`;
+}
+function renderFdSteps() {
+  const f = FD.cur ? FD.map.get(FD.cur) : null, ed = fdCanDocs(f) || (!FD.cur && canEditFolders());
+  const tmp = { steps: FD.steps }, s = fdStepState(tmp, FD.tgt), fmt = t => new Date(t).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+  $('fdStepsHint').textContent = s.tracked ? '' : '— يبدأ التتبع عند تسجيل «استلام الملف»';
+  $('fdSteps').innerHTML = FD_STEPS.map(([k, l], i) => {
+    const d = FD.steps[k], isCur = s.tracked && s.cur && s.cur[0] === k, days = Number(FD.tgt[k]);
+    const info = d ? `<span class="muted small">${esc(d.by || '')} · ${esc(fmt(d.at))}</span>` : (isCur && s.due ? `<span class="small ${s.late ? 'red' : 'muted'}">${s.late ? 'متأخرة — ' : ''}المطلوب قبل ${esc(new Date(s.due).toLocaleDateString('ar-EG'))}</span>` : (days > 0 && i > 0 ? `<span class="muted small">المدة: ${days} يوم</span>` : ''));
+    return `<div class="fdstep ${d ? 'done' : ''}" style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 8px;border:1px solid #e5e0f0;border-radius:8px;margin-bottom:4px"><div><b>${i + 1}. ${esc(l)}</b> ${info}</div>${ed ? `<button type="button" class="btn line sm" data-fdstep="${k}">${d ? 'تراجع' : 'تم'}</button>` : ''}</div>`;
+  }).join('');
+}
+function renderFdExtra() {
+  const f = FD.cur ? FD.map.get(FD.cur) : null, ed = !!f && fdCanDocs(f), when = t => new Date(t).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+  ['fdCtWay', 'fdCtNote', 'fdCtAdd', 'fdTkTitle', 'fdTkAdd'].forEach(i => { $(i).disabled = !ed; });
+  const ct = (f?.contacts || []).slice(-10).reverse();
+  $('fdCtList').innerHTML = !FD.cur ? '<div class="muted small">احفظ الملف أولًا لتسجيل التواصل</div>' : ct.length ? ct.map(x => `<div class="fdlog"><b>${esc(x.by || '')}</b> <span class="muted">${esc(when(x.at))} · ${esc(x.way || '')}</span><div>${esc(x.note || '')}</div></div>`).join('') : '<div class="muted small">لا يوجد تواصل مسجل بعد</div>';
+  const tk = (f?.tickets || []).slice().reverse();
+  $('fdTkList').innerHTML = !FD.cur ? '' : tk.length ? tk.map(t => `<div class="fdlog"><b>${esc(t.title)}</b> <span class="muted">${esc(t.by || '')} · ${esc(when(t.at))}</span>
+    <div class="frow" style="gap:6px;margin-top:4px">${FD_TKS.map(([k, l]) => `<button type="button" class="btn ${t.status === k ? 'primary' : 'line'} sm" data-fdtk="${esc(t.id)}|${k}" ${ed ? '' : 'disabled'}>${l}</button>`).join('')}${t.status === 'done' && t.doneAt ? `<span class="small" style="color:var(--grn)">مدة الحل: ${esc(fdDur(t.doneAt - t.at))}</span>` : ''}</div></div>`).join('') : '<div class="muted small">لا توجد بلاغات</div>';
+  const edh = fdCanDocs(f) || (!FD.cur && canEditFolders());
+  $('fdHand').innerHTML = FD_HAND.map(([k, l]) => `<div class="frow" style="justify-content:space-between;margin:4px 0"><span>${esc(l)}</span><button type="button" class="btn ${FD.hand[k] ? 'primary' : 'line'} sm" data-fdhand="${k}" ${edh ? '' : 'disabled'}>${FD.hand[k] ? 'تم ✓' : 'لم يتم'}</button></div>`).join('');
+}
+async function fdPatch(patch, what) {
+  const id = FD.cur, cur = id && FD.map.get(id); if (!cur || !fdCanDocs(cur)) return false;
+  const rec = { ...patch, updatedAt: Date.now(), updatedBy: actor(), log: [...(cur.log || []), fdLogEntry(what)].slice(-200) };
+  try { await withTimeout(setDoc(doc(col('clientFolders'), id), rec, { merge: true }), 12000, 'تأخر الحفظ'); FD.map.set(id, { ...cur, ...rec, _docId: id }); renderFdExtra(); renderFdLog(FD.map.get(id)); renderFolders(); return true; }
+  catch (e) { toast(e.message, 'err'); return false; }
 }
 function renderFdLog(f) {
   const log = (f?.log || []).slice(-15).reverse();
@@ -1325,7 +1573,7 @@ async function fdRemoveFile(k, i) {
   catch (e) { toast(e.message, 'err'); }
 }
 function openFolder(id) {
-  const f = id ? FD.map.get(id) : null; FD.cur = f ? f._docId : null; FD.docs = { ...(f?.docs || {}) };
+  const f = id ? FD.map.get(id) : null; FD.cur = f ? f._docId : null; FD.docs = { ...(f?.docs || {}) }; FD.steps = JSON.parse(JSON.stringify(f?.steps || {})); FD.hand = { ...(f?.hand || {}) };
   const ro = !canEditFolders();
   $('fdTitle').innerHTML = `<i class="fa-solid fa-folder-open"></i> ${f ? esc(f.clientName) : 'ملف عميل جديد'}`;
   const set = (i, v) => { $(i).value = v || ''; };
@@ -1342,6 +1590,10 @@ function openFolder(id) {
   $('fdRemind').classList.toggle('hidden', !f || !canEditFolders() || !(fdNeeded(f).some(([k]) => fdMissing(f, k)) || !yes(f.signClient)));
   $('fdSave').classList.toggle('hidden', ro && !fdCanDocs(f));
   $('fdModal').querySelectorAll('input,select,textarea').forEach(x => { x.disabled = ro; });
+  if (ro && fdCanDocs(f)) ['fdBlock', 'fdBlockNote'].forEach(i => { $(i).disabled = false; });
+  { const cur = f?.block?.reason || ''; $('fdBlock').innerHTML = '<option value="">— غير متعطل —</option>' + [...new Set([...FD_BLOCKS, ...(cur ? [cur] : [])])].map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join(''); $('fdBlock').value = cur; set('fdBlockNote', f?.block?.note); }
+  $('fdCtWay').innerHTML = FD_WAYS.map(w => `<option>${w}</option>`).join(''); $('fdCtNote').value = ''; $('fdTkTitle').value = ''; $('fdReadyOut').innerHTML = '';
+  renderFdSteps(); renderFdExtra();
   $('fdMsg').textContent = ''; renderFdDocs(); renderFdLog(f);
   $('fdModal').classList.remove('hidden');
 }
@@ -1350,6 +1602,8 @@ function fdDiff(a, b) {
   if (a.uploadStatus !== b.uploadStatus) out.push(`حالة الرفع: ${fdUpLabel(b.uploadStatus)}`);
   for (const [k, l] of Object.entries(L)) if (String(a[k] || '') !== String(b[k] || '')) out.push(k === 'clientStatus' || k === 'lastUpdate' ? `تحديث ${l}` : `${l}: ${b[k] || '—'}`);
   for (const [k, l] of FD_DOCS) if (String(a.docs?.[k] || '') !== String(b.docs?.[k] || '')) out.push(`${l}: ${b.docs?.[k] === 'نعم' ? 'متوفر' : b.docs?.[k] === 'لا' ? 'ناقص' : b.docs?.[k] === 'لا يوجد' ? 'غير مطلوب' : '—'}`);
+  for (const [k, l] of FD_STEPS) { const x = a.steps?.[k]?.at, y = b.steps?.[k]?.at; if (!x && y) out.push(`خطوة «${l}»: تمت`); else if (x && !y) out.push(`خطوة «${l}»: تراجع`); }
+  if (String(a.block?.reason || '') !== String(b.block?.reason || '')) out.push(b.block?.reason ? `تعطّل الملف: ${b.block.reason}${b.block.note ? ' — ' + b.block.note : ''}` : 'زال التعطّل');
   return out.length ? out.join(' · ') : 'تعديل البيانات';
 }
 async function saveFolder() {
@@ -1362,7 +1616,9 @@ async function saveFolder() {
     clientName: name, centerName: $('fdCenter').value.trim(), specialty: $('fdSpec1').value.trim(), ownerName: $('fdOwner').value.trim(), ownerPhone: $('fdPhone').value.trim(), agent: $('fdAgent').value.trim(),
     contractStatus: $('fdContract').value, contractSentAt: $('fdSentAt').value.trim(), signClient: $('fdSignC').value, signMgmt: $('fdSignM').value,
     docs: { ...FD.docs }, uploadStatus: $('fdUpload').value, dashboard: $('fdDash').value, clientStatus: $('fdStatus').value.trim(), lastUpdate: $('fdLast').value.trim(), file: $('fdFile').value.trim(), notes: $('fdNotes').value.trim(),
+    steps: FD.steps, hand: FD.hand, block: $('fdBlock').value ? { reason: $('fdBlock').value, note: $('fdBlockNote').value.trim(), at: (old?.block?.reason === $('fdBlock').value ? old.block.at : Date.now()), by: (old?.block?.reason === $('fdBlock').value ? old.block.by : actor()) } : null,
     updatedAt: Date.now(), updatedBy: actor() };
+  if (rec.block?.reason === 'أخرى' && !rec.block.note) { msg.textContent = 'اكتب تفاصيل سبب التعطّل عند اختيار «أخرى»'; return; }
   rec.log = [...(old?.log || []), fdLogEntry(old ? fdDiff(old, rec) : 'إنشاء ملف العميل')].slice(-200);
   if (old && rec.uploadStatus === 'done' && old.uploadStatus !== 'done') rec.uploadDoneAt = Date.now();
   if (old && rec.contractStatus === 'مكتمل' && old.contractStatus !== 'مكتمل') rec.contractDoneAt = Date.now();
@@ -1486,7 +1742,7 @@ async function fdEnsureFromClient(c, stage, k) {
     for (const [ck, fk] of Object.entries(CLIENT_DOC_MAP)) { const d = c.docs?.[ck]; if (d?.url) { docs[fk] = 'نعم'; files[fk] = [{ ...d, by: c.addedBy || '' }]; } }
     const rec = { id, clientId: c.id, no: '', clientName: String(c.name || '').trim(), centerName: String(c.contractTradeName || c.name || '').trim(), specialty: fdCanonSpec(c.specialty), ownerName: c.contactPerson || '', ownerPhone: c.phone || '', agent: c.addedBy || actor(),
       contractStatus: 'غير مكتمل', contractSentAt: k ? String(k.approvedAt || k.created || '').slice(0, 10) : '', signClient: k ? '' : 'نعم', signMgmt: k ? 'نعم' : '', contractNo: k ? k.no : '', contractPdf: k ? (k.url || '') : '', docs, files, uploadStatus: 'none', dashboard: '', clientStatus: k ? 'تم اعتماد العقد من نبضي — بانتظار توقيع العميل واستكمال المستندات' : 'تم توقيع العقد من العميل — بانتظار استكمال المستندات', lastUpdate: '', file: c.supportPackage?.driveLink || '', notes: '',
-      source: 'sales', createdAt: now, createdBy: actor(), updatedAt: now, updatedBy: actor(), log: [{ at: now, by: actor(), what: k ? `إنشاء الملف تلقائيًا بعد اعتماد العقد ${k.no} من نبضي` : `إنشاء الملف تلقائيًا من المبيعات بعد «${FD_FROM_STAGE}»` }] };
+      source: 'sales', createdAt: now, createdBy: actor(), updatedAt: now, updatedBy: actor(), log: [{ at: now, by: 'النظام', what: k ? `إنشاء الملف تلقائيًا بعد اعتماد العقد ${k.no} من نبضي` : `إنشاء الملف تلقائيًا من المبيعات بعد «${FD_FROM_STAGE}»` }] };
     await setDoc(doc(col('clientFolders'), id), rec);
     if (FD.unsub) FD.map.set(id, { ...rec, _docId: id });
     toast('✓ تم إنشاء ملف العميل لدى الدعم الفني تلقائيًا', 'ok');
@@ -1563,6 +1819,10 @@ $('fdClear').onclick = () => { FD.f = { q: '', spec: '', miss: '', up: '', stat:
 $('fdAdd').onclick = () => openFolder(null);
 $('fdTidy').onclick = async () => { const b = $('fdTidy'); b.disabled = true; try { const n = await fdTidy(); toast(`✓ تم توحيد بيانات ${n} ملف`, 'ok'); } catch (e) { toast(e.message, 'err'); } finally { b.disabled = false; } };
 $('fdSave').onclick = saveFolder;
+$('fdTgt').onclick = () => { $('fdTgtBody').innerHTML = FD_STEPS.slice(1).map(([k, l]) => `<div class="frow" style="justify-content:space-between;margin:6px 0"><span>${esc(l)}</span><input type="number" min="0" step="1" data-tgt="${k}" value="${esc(FD.tgt[k] || '')}" style="width:90px" placeholder="أيام"></div>`).join(''); $('fdTgtMsg').textContent = ''; $('fdTgtModal').classList.remove('hidden'); };
+$('fdTgtSave').onclick = async () => { const days = {}; $('fdTgtBody').querySelectorAll('[data-tgt]').forEach(i => { const n = Math.floor(Number(i.value)); if (n > 0) days[i.dataset.tgt] = n; });
+  try { await withTimeout(setDoc(doc(col('settings'), 'supportSteps'), { id: 'supportSteps', days, updatedAt: Date.now(), updatedBy: actor() }), 10000, 'تأخر الحفظ'); FD.tgt = days; $('fdTgtModal').classList.add('hidden'); toast('✓ تم حفظ المدد', 'ok'); renderFolders(); }
+  catch (e) { $('fdTgtMsg').className = 'msg err'; $('fdTgtMsg').textContent = e.message; } };
 $('fdDel').onclick = deleteFolder;
 $('fdMeet').onclick = () => { const f = FD.cur && FD.map.get(FD.cur); if (f) openMeetingFor({ name: f.clientName, phone: f.ownerPhone, contactPerson: f.ownerName, addedBy: f.agent }); };
 if ($('dashMeet')) $('dashMeet').onclick = () => { window.open(MEETINGS_URL, '_blank', 'noopener'); };
@@ -1579,10 +1839,30 @@ $('supFolders').addEventListener('click', e => {
   const op = e.target.closest('[data-fdopen]'); if (op) openFolder(op.dataset.fdopen);
 });
 $('fdDocs').addEventListener('change', e => { const inp = e.target.closest('[data-fdup]'); if (inp) { const fl = [...inp.files]; inp.value = ''; fdUpload(inp.dataset.fdup, fl); } });
+$('fdRepStaff').onclick = () => setSupView('acts');
+$('saEmp').onchange = e => { SA.emp = e.target.value; renderActs(); }; $('saType').onchange = e => { SA.type = e.target.value; renderActs(); };
+$('saRange').onchange = e => { SA.range = e.target.value; renderActs(); }; $('saFrom').onchange = e => { SA.from = e.target.value; renderActs(); }; $('saTo').onchange = e => { SA.to = e.target.value; renderActs(); };
+$('saQ').oninput = e => { SA.q = e.target.value; renderActs(); }; $('saXls').onclick = saExcel;
+$('saClear').onclick = () => { Object.assign(SA, { emp: '', type: '', range: 'month', from: '', to: '', q: '' }); $('saQ').value = ''; renderActs(); };
+$('supActs').addEventListener('click', e => { const t = e.target.closest('[data-satype]'); if (t) { SA.type = t.dataset.satype; renderActs(); return; } const m = e.target.closest('[data-saemp]'); if (m) { SA.emp = SA.emp === m.dataset.saemp ? '' : m.dataset.saemp; renderActs(); } });
 $('fdRep').onclick = () => { setTab('reports'); RP.type = 'folders'; const b = document.querySelector('#repTypes [data-rtype="folders"]'); if (b) b.click(); runReport(); };
 $('fdDocs').addEventListener('click', e => { const ai = e.target.closest('[data-fdai]'); if (ai) { const [k, i] = ai.dataset.fdai.split('|'); fdAiReview(k, +i); return; } });
 $('fdRemind').onclick = () => { if (FD.cur) fdRemind(FD.cur); };
 $('fdDocs').addEventListener('click', e => { const rm = e.target.closest('[data-fdfdel]'); if (rm) { const [k, i] = rm.dataset.fdfdel.split('|'); fdRemoveFile(k, +i); return; } });
+$('fdSteps').addEventListener('click', e => { const b = e.target.closest('[data-fdstep]'); if (!b) return; const k = b.dataset.fdstep;
+  if (!FD.steps[k] && k === 'handover' && !fdHandOk(FD.hand)) { toast('أكّد بنود التسليم النهائي الثلاثة أولًا', 'err'); return; }
+  if (FD.steps[k]) delete FD.steps[k]; else FD.steps[k] = { at: Date.now(), by: actor() };
+  renderFdSteps(); });
+$('fdCtAdd').onclick = async () => { const note = $('fdCtNote').value.trim(); if (!note) { toast('اكتب ما تم مع العميل', 'err'); return; } const cur = FD.map.get(FD.cur);
+  if (await fdPatch({ contacts: [...(cur?.contacts || []), { at: Date.now(), by: actor(), way: $('fdCtWay').value, note }].slice(-200) }, `تواصل مع العميل (${$('fdCtWay').value})`)) $('fdCtNote').value = ''; };
+$('fdTkAdd').onclick = async () => { const title = $('fdTkTitle').value.trim(); if (!title) { toast('اكتب وصف المشكلة', 'err'); return; } const cur = FD.map.get(FD.cur);
+  if (await fdPatch({ tickets: [...(cur?.tickets || []), { id: 't' + Date.now(), at: Date.now(), by: actor(), title, status: 'new' }] }, `بلاغ جديد: ${title}`)) $('fdTkTitle').value = ''; };
+$('fdTkList').addEventListener('click', async e => { const b = e.target.closest('[data-fdtk]'); if (!b) return; const [tid, st] = b.dataset.fdtk.split('|'), cur = FD.map.get(FD.cur); if (!cur) return;
+  const list = (cur.tickets || []).map(t => t.id !== tid || t.status === st ? t : { ...t, status: st, doneAt: st === 'done' ? Date.now() : null, doneBy: st === 'done' ? actor() : null });
+  const t = list.find(x => x.id === tid); await fdPatch({ tickets: list }, `بلاغ «${t?.title || ''}»: ${(FD_TKS.find(x => x[0] === st) || [])[1]}`); });
+$('fdHand').addEventListener('click', e => { const b = e.target.closest('[data-fdhand]'); if (!b) return; const k = b.dataset.fdhand; FD.hand[k] = !FD.hand[k]; if (!fdHandOk(FD.hand) && FD.steps.handover) delete FD.steps.handover; renderFdExtra(); renderFdSteps(); });
+$('fdReady').onclick = () => { const f = FD.cur ? FD.map.get(FD.cur) : null; if (!f) { $('fdReadyOut').innerHTML = '<span class="red">احفظ الملف أولًا ثم افحص جاهزيته</span>'; return; }
+  const g = fdReadyGaps(f); $('fdReadyOut').innerHTML = g.length ? `<div style="background:#fff1f2;color:#9f1239;border-radius:8px;padding:8px"><b>الملف غير جاهز للإرسال. الناقص:</b><br>${g.map(x => '• ' + esc(x)).join('<br>')}</div>` : '<div style="background:#ecfdf5;color:#166534;border-radius:8px;padding:8px"><b>الملف جاهز للإرسال إلى المنصة ✓</b></div>'; };
 $('fdDocs').addEventListener('click', e => { const b = e.target.closest('[data-fddoc]'); if (!b || !fdCanDocs(FD.map.get(FD.cur))) return; const [k, v] = b.dataset.fddoc.split('|'); FD.docs[k] = FD.docs[k] === v ? '' : v; renderFdDocs(); });
 
 
@@ -1606,6 +1886,22 @@ async function finClientBox(c) {
   } catch (e) { if ($('clientFinanceBox') === box) box.innerHTML = `<div class="fdbox small muted">تعذّر تحميل الحركة المالية: ${esc(e.message || e)}</div>`; }
 }
 
+
+// ---------- فتح محادثة العميل في بيفاتيل (قراءة فقط) ----------
+async function bvClientBox(c) {
+  const box = $('clientBvBox'); if (!box || !AI_URL || !c.phone) return;
+  box.innerHTML = `<button class="btn line sm" id="bvOpen"><i class="fa-solid fa-comments"></i> افتح محادثة العميل في بيفاتيل</button>`;
+  $('bvOpen').onclick = async () => {
+    const b = $('bvOpen'); b.disabled = true;
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'bevatelLink', idToken, phone: c.phone }) }).then(r => r.json()), 30000, 'تأخر الرد');
+      if (!res.ok) throw new Error(res.error);
+      if (!res.result.found) { toast(res.result.reason || 'العميل غير مسجّل في بيفاتيل', 'err'); return; }
+      window.open(res.result.url, '_blank', 'noopener');
+    } catch (e) { toast('تعذّر فتح بيفاتيل: ' + (e.message || e), 'err'); } finally { b.disabled = false; }
+  };
+}
 
 // ================= مركز «مطلوب الآن» — كل ما يحتاج تصرّفًا ظاهر مباشرة =================
 const SI = s => STAGES.indexOf(normStage(s));
@@ -1646,16 +1942,17 @@ function finOf(c) {
 // ===== ربط برنامج الاجتماعات (قراءة فقط) =====
 const MT = { meetings: [], briefs: [], loaded: false, loading: null };
 function loadMeetings(force) {
-  if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous || !feat('meetings')) return Promise.resolve();
+  if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous || !(feat('meetings') || briefsOn())) return Promise.resolve();
   if (MT.loading && !force) return MT.loading;
   MT.loading = (async () => {
     try {
+      if (!MTMAP.loaded) await loadMeetStaffMap();
       const idToken = await auth.currentUser.getIdToken();
       const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'meetingsAll', idToken }) }).then(r => r.json()), 30000, 'تأخر التحميل');
       if (!res.ok) throw new Error(res.error);
       MT.meetings = res.result.meetings || []; MT.briefs = res.result.briefs || []; MT.loaded = true; MT.err = null;
-      refreshActionCenters();
-    } catch (e) { MT.err = e.message; }
+      refreshActionCenters(); updateBell();
+    } catch (e) { MT.err = e.message; try { renderBriefs(); } catch (e2) {} }
     setTimeout(() => { MT.loading = null; }, 5 * 60 * 1000);
   })();
   return MT.loading;
@@ -1844,6 +2141,107 @@ function meetClientBox(c) {
   };
   draw(); if (!MT.loaded) loadMeetings().then(draw);
 }
+// ===== بريفات الاجتماعات: تصل للموظفة صاحبة الاجتماع ومشرفتها =====
+// المصدر: سجل بريفات اجتماعات نبضي (عبر خدمة نبضي الذكية). صاحبة البريف = الموظفة المكتوب اسمها في الاجتماع،
+// وإن تعذّر التعرف عليها فصاحب العميل في الـCRM. الموظفة ترى بريفاتها فقط، والمشرف يرى بريفات فريقه، والمدير يرى الكل.
+const BRF_DAYS = 30;
+const MTMAP = { map: {}, loaded: false };
+function briefsOn() { return !!state.me; }
+async function loadMeetStaffMap() {
+  try { const s = await getDoc(doc(col('settings'), 'meetStaff')); MTMAP.map = s.exists() ? (s.data().map || {}) : {}; } catch (e) {}
+  MTMAP.loaded = true;
+}
+const briefKey = b => 'brf:' + (b.ff || (b.date + '|' + normName(b.title || b.client)));
+// تحديد الموظفة من الاسم المكتوب في سجل الاجتماعات: ربط يدوي من المدير أولًا، ثم الاسم الكامل، ثم الاسم الأول إن كان لموظفة واحدة فقط
+function staffEmp(name) {
+  const s = normName(name); if (!s || s === '—' || s === '-') return null;
+  const emps = state.employees.filter(e => !e.deletedAt);
+  const mapped = MTMAP.map[s]; if (mapped) return emps.find(e => e.id === mapped) || null;
+  const ex = emps.filter(e => normName(e.name) === s); if (ex.length === 1) return ex[0];
+  const f = s.split(' ')[0], fm = emps.filter(e => normName(e.name).split(' ')[0] === f); if (fm.length === 1) return fm[0];
+  return null;
+}
+function briefClient(b, clients) {
+  const m = MT.meetings.find(x => briefOfMeeting(b, x));
+  return (m && meetClientOf(m, clients)) || clients.find(c => nmExact(c.name, b.client) || nmExact(c.contractTradeName, b.client)) || null;
+}
+function briefOwner(b, clients) {
+  if (b.ownerId) { const o = state.employees.find(x => x.id === b.ownerId); if (o) return o; }
+  const e = staffEmp(b.staff); if (e) return e;
+  const c = briefClient(b, clients); if (!c) return null;
+  return state.employees.find(x => (c.addedById && x.id === c.addedById) || (!c.addedById && normName(x.name) === normName(c.addedBy))) || null;
+}
+function briefClients() { return accessOf(state.me) === 'employee' ? liveClients() : (all.clients.size ? [...all.clients.values()] : liveClients()); }
+function myBriefs() {
+  if (!state.me || !MT.loaded || !briefsOn()) return [];
+  const since = cairoDate(new Date(Date.now() - BRF_DAYS * 864e5)), lvl = accessOf(state.me), clients = briefClients();
+  const team = lvl === 'supervisor' ? new Set(supTeamOf(state.me).map(e => e.id)) : null;
+  return MT.briefs.filter(b => b.date >= since).map(b => ({ b, o: briefOwner(b, clients) })).filter(x => {
+    if (lvl === 'manager') return true;
+    if (!x.o) return false;
+    return x.o.id === state.me.id || (team && team.has(x.o.id));
+  }).sort((a, b) => (b.b.date + arTimeKey(b.b.timeEg)).localeCompare(a.b.date + arTimeKey(a.b.timeEg)));
+}
+const arTimeKey = t => { const m = arTimeMin(t); return m == null ? '0000' : String(m).padStart(4, '0'); };
+const isEmptyBrief = b => /فاضي|لم يُسجَّل|بدون تسجيل/.test(b.rec || '') || /^التسجيل فاضي/.test(b.brief || '');
+const briefHtml = t => esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
+function briefsCardHtml(list, showOwner) {
+  const read = getRead(), fresh = list.filter(x => !read.has(briefKey(x.b))).length;
+  const lvl = accessOf(state.me);
+  const head = lvl === 'employee' ? 'بريفات اجتماعاتي' : lvl === 'supervisor' ? 'بريفات اجتماعات الفريق' : 'بريفات الاجتماعات';
+  const row = (x, i) => { const b = x.b, empty = isEmptyBrief(b), nw = !read.has(briefKey(b));
+    return `<div class="acrow" data-brf="${i}"><div><b>${esc(b.client || b.title)}</b>${nw ? ' <span class="tag" style="background:#dcfce7;color:#166534">جديد</span>' : ''}${empty ? ' <span class="tag" style="background:#fef3c7;color:#92400e">بدون تسجيل</span>' : ''}${showOwner ? ` <span class="muted small">· ${esc(x.o ? x.o.name : (b.staff || '—'))}</span>` : ''}
+      <div class="small muted">${esc(fmtDate(b.date))}${b.timeEg ? ' · ' + esc(b.timeEg) + ' (مصر)' : ''}${b.next ? ' · <b>الخطوة التالية:</b> ' + esc(b.next) : ''}</div></div><button class="btn line sm" data-brf="${i}"><i class="fa-solid fa-file-lines"></i> عرض البريف</button></div>`; };
+  return `<div class="ac-head"><h3><i class="fa-solid fa-file-lines"></i> ${head} ${fresh ? `<span class="pill">${fresh} جديد</span>` : ''}</h3><span class="small muted">آخر ${BRF_DAYS} يومًا · من تسجيلات الاجتماعات</span></div>
+    <div class="aclist" style="max-height:340px;overflow:auto">${list.length ? list.slice(0, 60).map(row).join('') : '<div class="empty small">لا توجد بريفات اجتماعات في هذه الفترة</div>'}</div>`;
+}
+const BRF = { list: [] };
+function renderBriefs() {
+  const targets = [['briefsCard', false], ['briefsCardMgr', true]];
+  const lvl = state.me ? accessOf(state.me) : '';
+  for (const [id, mgrBox] of targets) {
+    const el = $(id); if (!el) continue;
+    const show = briefsOn() && (!mgrBox || lvl !== 'employee') && (mgrBox || lvl !== 'manager');
+    if (!show) { el.classList.add('hidden'); el.innerHTML = ''; continue; }
+    el.classList.remove('hidden');
+    if (!MT.loaded) { el.innerHTML = MT.err ? `<div class="small muted">تعذّر تحميل بريفات الاجتماعات: ${esc(MT.err)}</div>` : '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تحميل بريفات الاجتماعات…</div>'; continue; }
+    BRF.list = myBriefs();
+    el.innerHTML = briefsCardHtml(BRF.list, lvl !== 'employee') + (mgrBox && lvl === 'manager' ? staffMapHtml() : '');
+  }
+}
+function openBrief(x) {
+  const b = x.b, c = briefClient(b, briefClients());
+  $('brfTitle').textContent = b.client || b.title || '';
+  $('brfBody').innerHTML = `<div class="small muted" style="margin-bottom:8px">${esc(fmtDate(b.date))}${b.timeEg ? ' · ' + esc(b.timeEg) + ' (مصر)' : ''} · الموظفة: <b>${esc(x.o ? x.o.name : (b.staff || '—'))}</b>${b.title ? ' · ' + esc(b.title) : ''}</div>
+    ${isEmptyBrief(b) ? '<div class="small" style="margin-bottom:8px;color:#92400e;background:#fef3c7;border-radius:8px;padding:6px 10px;font-weight:700">لم يُسجَّل محتوى لهذا الاجتماع؛ يُرجى التأكد من انعقاده مع العميل.</div>' : ''}
+    <div style="white-space:pre-wrap;line-height:1.9;background:#faf9fd;border:1px solid #eee;border-radius:10px;padding:10px">${b.brief ? briefHtml(b.brief) : '—'}</div>
+    ${b.next ? `<div style="margin-top:10px"><b>الخطوة التالية:</b> ${esc(b.next)}</div>` : ''}
+    <p style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">${c ? `<button class="btn primary sm" data-aopen="${esc(c._docId)}"><i class="fa-solid fa-user"></i> فتح بطاقة العميل</button>` : ''}${/^https:\/\/app\.fireflies\.ai\//.test(b.ff || '') ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(b.ff)}"><i class="fa-solid fa-headphones"></i> التسجيل الكامل</a>` : ''}</p>`;
+  $('brfModal').classList.remove('hidden');
+  markRead(briefKey(b)); renderBriefs();
+}
+// ربط الأسماء المكتوبة في سجل الاجتماعات بحسابات الموظفين (للمدير فقط، يظهر عند وجود اسم لم يُتعرَّف عليه)
+function staffMapHtml() {
+  const since = cairoDate(new Date(Date.now() - 60 * 864e5));
+  const names = [...new Set(MT.briefs.concat(MT.meetings).filter(b => b.date >= since).map(b => String(b.staff || '').trim()).filter(n => n && n !== '—' && n !== '-'))];
+  const rows = names.map(n => ({ n, k: normName(n), e: staffEmp(n) })).filter(x => !x.e || MTMAP.map[x.k]);
+  if (!rows.length) return '';
+  const emps = state.employees.filter(e => !e.deletedAt);
+  return `<div class="fdbox" style="margin-top:10px"><div class="fsec" style="margin-top:0"><i class="fa-solid fa-link"></i> ربط أسماء الموظفات في برنامج الاجتماعات</div>
+    <div class="small muted" style="margin-bottom:6px">هذه الأسماء مكتوبة في الاجتماعات ولم يتعرف النظام على صاحبتها تلقائيًا (أو رُبطت يدويًا). اختر الموظفة لكل اسم حتى يصلها بريف اجتماعها ويصل لمشرفها.</div>
+    ${rows.map(x => `<div class="frow" style="align-items:center;gap:8px;margin:4px 0"><b style="min-width:110px">${esc(x.n)}</b><select data-mtmap="${esc(x.k)}"><option value="">— اختر —</option>${emps.map(e => `<option value="${esc(e.id)}" ${MTMAP.map[x.k] === e.id ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select></div>`).join('')}</div>`;
+}
+document.addEventListener('change', async e => {
+  const s = e.target.closest('[data-mtmap]'); if (!s) return;
+  if (!isMgr()) { toast('هذا الإعداد للمدير فقط', 'err'); return; }
+  const map = { ...MTMAP.map }; if (s.value) map[s.dataset.mtmap] = s.value; else delete map[s.dataset.mtmap];
+  try { await withTimeout(setDoc(doc(col('settings'), 'meetStaff'), { map, updatedAt: Date.now(), updatedBy: actor() }), 10000, 'تأخر الحفظ'); MTMAP.map = map; toast('✓ تم الحفظ', 'ok'); refreshActionCenters(); updateBell(); }
+  catch (err) { toast(err.message, 'err'); }
+});
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-brf]'); if (!t) return;
+  const x = BRF.list[+t.dataset.brf]; if (x) openBrief(x);
+});
 // العملاء الذين وقّعوا قبل هذا التاريخ سبق التعامل معهم ورفعهم، فلا يظهرون في «وقّع ولم يُحَل»
 const HANDOFF_SINCE = '2026-12-05';
 // ---------- جاهزية بيانات العقد + اختناقات القمع ----------
@@ -1870,7 +2268,7 @@ const COLD_DAYS = 10;
 const enDigits = v => String(v == null ? '' : v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
 const phoneNorm = v => { let d = digits(enDigits(v)); if (d.startsWith('00966')) d = d.slice(5); else if (d.startsWith('966')) d = d.slice(3); if (d.startsWith('0')) d = d.slice(1); return d; };
 function ibanOk(v) {
-  const s = enDigits(v).replace(/\s+/g, '').toUpperCase(); if (!/^SA\d{22}$/.test(s)) return false;
+  const s = enDigits(v).replace(/\s+/g, '').toUpperCase(); if (!/^SA\d{4}[A-Z0-9]{18}$/.test(s)) return false;
   const r = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, ch => ch.charCodeAt(0) - 55); let rem = 0;
   for (const ch of r) rem = (rem * 10 + Number(ch)) % 97; return rem === 1;
 }
@@ -1951,6 +2349,7 @@ function renderActionCenter() {
 }
 function renderMgrActionCenter() {
   try { renderSmartReview(); } catch (e) {}
+  try { renderTeamAssist(); } catch (e) {}
   const el = $('mgrActionCenter'); if (!el) return;
   if (!state.me || accessOf(state.me) === 'employee') { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.classList.remove('hidden');
@@ -1962,7 +2361,7 @@ async function loadAllClientsQuiet() {
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) {}
   AC.loadingAll = false; renderMgrActionCenter();
 }
-function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); try { renderSmartReview(); } catch (e) {} if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
+function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); try { renderSmartReview(); } catch (e) {} try { renderBriefs(); } catch (e) {} if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
 
 // ---------- المراجع الذكي: ما كان يجب تسجيله وما ينقص من إجراءات الموظف وعملائه ----------
 // القواعد مأخوذة من ملف «مراجعة الجودة والمتابعة» المعتمد (قواعد 1 و2 و5 و7 و8 و10 و12 و13 و14) إضافة إلى فحص البيانات وجاهزية العقد
@@ -1980,7 +2379,23 @@ const REV_KINDS = {
   ready: ['بيانات العقد', 6], bad: ['بيانات غير صحيحة', 7], cold: ['عميل برد', 8], contact: ['اسم المسؤول', 9], info: ['بيانات العميل', 10]
 };
 const REV_SINCE = '2026-12-17'; // المراجعة على الإجراءات تبدأ من هذا التاريخ، وما قبله لا يُحتسب
-const REV = { list: [], filter: '', loaded: false };
+const REV = { list: [], filter: '', loaded: false, from: '', to: '', appliedFrom: '', appliedTo: '', err: '' };
+// فلتر الفترة: كل ملاحظة تحمل الأيام التي وقع فيها الخطأ (يوم الإجراء، أو يوم استحقاق المتابعة، أو أيام نشاط العميل)
+const revDay = v => { if (v == null || v === '') return ''; const ms = typeof v === 'number' ? v : (/^\d{4}-\d{2}-\d{2}$/.test(String(v)) ? Date.parse(v + 'T12:00:00+02:00') : Date.parse(v)); return ms ? cairoDate(new Date(ms)) : ''; };
+const revIn = (d, from, to) => !!d && (!from || d >= from) && (!to || d <= to);
+function revFilter(list, from, to) {
+  if (!from && !to) return list.slice();
+  return list.filter(f => (f.days || []).some(d => revIn(d, from, to))).map(f => ({ ...f, date: (f.days || []).filter(d => revIn(d, from, to)).sort().pop() || f.date }));
+}
+function revRangeErr(from, to) { return from && to && from > to ? 'تاريخ البداية بعد تاريخ النهاية، يرجى تصحيح الفترة.' : ''; }
+function revRangeHtml(p, from, to) {
+  return `<div class="frow" style="margin:4px 0 6px"><label>من تاريخ</label><input type="date" id="${p}From" value="${esc(from)}" max="${cairoDate()}"><label>إلى تاريخ</label><input type="date" id="${p}To" value="${esc(to)}" max="${cairoDate()}"><span class="small muted">اترك الخانتين فارغتين لعرض كل الملاحظات، ثم اضغط زر العرض أو «تحديث».</span></div>`;
+}
+function revRangeNote(from, to, n) {
+  if (!from && !to) return '';
+  const txt = from && to ? `من ${from} إلى ${to}` : from ? `من ${from} حتى اليوم` : `حتى ${to}`;
+  return `<div class="small" style="color:#0369a1;margin-bottom:4px">الملاحظات المعروضة للفترة ${esc(txt)}: ${n} ملاحظة.${from && from < REV_SINCE ? ` فحص الملاحظات ومواعيد المتابعة يبدأ من ${REV_SINCE}، وما قبله لا يُحتسب.` : ''}</div>`;
+}
 function reviewFindings(clients, tasks, today = cairoDate()) {
   const out = [], from = REV_SINCE;
   const tk = tasks.filter(t => !t.deletedAt && t.category && t.taskType !== 'internal' && t.category !== 'مهمة داخلية');
@@ -1998,28 +2413,33 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
       const c = t.category, miss = [];
       if (c === 'مكالمة هاتفية' && tnote(t)) miss.push('ملخص المكالمة');
       if (REV_NOTE_STAGES.includes(c)) { if (tnote(t)) miss.push('الملاحظة'); if (t === latest && !t.nextFollowUpDate) miss.push('موعد المتابعة'); }
-      if (miss.length) add(miss.includes('موعد المتابعة') && miss.length === 1 ? 'follow' : 'note', { who: t.agent, name: t.customer, miss, guide: REV_GUIDE[c] || '', fix: { type: 'task', id: t._docId || t.id }, date: t.date, stage: c });
+      if (miss.length) add(miss.includes('موعد المتابعة') && miss.length === 1 ? 'follow' : 'note', { who: t.agent, name: t.customer, miss, guide: REV_GUIDE[c] || '', fix: { type: 'task', id: t._docId || t.id }, date: t.date, days: [t.date], stage: c });
     });
     if (latest.date >= from && latest.nextFollowUpDate && latest.nextFollowUpDate < today) {
       const d = Math.round((Date.parse(today) - Date.parse(latest.nextFollowUpDate)) / 864e5);
-      const c = cl(latest); if (c) add('overdue', { who: latest.agent, name: latest.customer, miss: [`موعد المتابعة مرّ منذ ${d} يوم ولم تُسجَّل حركة بعده`], guide: 'اتصل بالعميل وسجّل نتيجة الاتصال.', fix: { type: 'new', id: c._docId || c.id } });
+      const c = cl(latest); if (c) add('overdue', { who: latest.agent, name: latest.customer, miss: [`موعد المتابعة مرّ منذ ${d} يوم ولم تُسجَّل حركة بعده`], guide: 'اتصل بالعميل وسجّل نتيجة الاتصال.', fix: { type: 'new', id: c._docId || c.id }, date: latest.nextFollowUpDate, days: [latest.nextFollowUpDate] });
     }
   });
   clients.filter(c => !c.deletedAt).forEach(c => {
     const id = c._docId || c.id, a = byC.get(c.id) || byC.get(normName(c.name)) || [];
-    const seen = new Set(a.map(t => normStage(t.category))); (Array.isArray(c.stageHistory) ? c.stageHistory : []).forEach(x => seen.add(normStage(typeof x === 'string' ? x : x?.stage))); seen.add(normStage(c.stage));
-    Object.keys(REV_PRIOR).forEach(st => { if (seen.has(st) && !seen.has(REV_PRIOR[st])) add('skip', { who: c.addedBy, name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] } }); });
-    if ((c.contractNo || c.supportPackage) && jSI(c) < SI('توقيع العقد')) add('stage', { who: c.addedBy, name: c.name, miss: [`مرحلة العميل «${jStage(c)}» بينما للعميل عقد أو ملف دعم فني`], guide: 'حدّث مرحلة العميل بتسجيل إجراء «توقيع العقد».', fix: { type: 'new', id, cat: 'توقيع العقد' } });
-    if (needsReadiness(c) && contractMissing(c).length) add('ready', { who: c.addedBy, name: c.name, miss: contractMissing(c), guide: 'استكمل بيانات العقد من بطاقة العميل.', fix: { type: 'client', id } });
-    const di = dataIssues(c); if (di.length) add('bad', { who: c.addedBy, name: c.name, miss: di, guide: 'صحّح البيان المكتوب.', fix: { type: 'client', id } });
-    if (isCold(c)) add('cold', { who: c.addedBy, name: c.name, miss: [`لا نشاط منذ ${daysIdle(c)} يوم`], guide: 'تواصل مع العميل المهتم وسجّل النتيجة.', fix: { type: 'new', id } });
-    if (jSI(c) >= SI('عميل مهتم') && !String(c.contactPerson || '').trim()) add('contact', { who: c.addedBy, name: c.name, miss: ['اسم المسؤول / جهة الاتصال'], guide: 'اسأل العميل عن اسم المسؤول واكتبه.', fix: { type: 'client', id } });
+    const seen = new Set(a.map(t => normStage(t.category))), hist = Array.isArray(c.stageHistory) ? c.stageHistory : []; hist.forEach(x => seen.add(normStage(typeof x === 'string' ? x : x?.stage))); seen.add(normStage(c.stage));
+    // أيام نشاط العميل: إجراءاته منذ بدء المراجعة + يوم تسجيله + أيام تغيّر مرحلته
+    const cd = new Set(a.filter(t => t.date >= from).map(t => t.date)); [c.createdAt, c.registeredAt, c.stageUpdatedAt].forEach(v => cd.add(revDay(v))); hist.forEach(x => cd.add(revDay(x?.at)));
+    cd.delete(''); const cdays = [...cd];
+    const addC = (kind, o) => add(kind, { days: cdays, ...o });
+    Object.keys(REV_PRIOR).forEach(st => { if (seen.has(st) && !seen.has(REV_PRIOR[st])) { const sd = new Set(cdays); a.filter(t => normStage(t.category) === st).forEach(t => sd.add(t.date)); hist.filter(x => normStage(x?.stage) === st).forEach(x => sd.add(revDay(x.at))); sd.delete(''); add('skip', { who: c.addedBy, name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] }, days: [...sd] }); } });
+    if ((c.contractNo || c.supportPackage) && jSI(c) < SI('توقيع العقد')) addC('stage', { who: c.addedBy, name: c.name, miss: [`مرحلة العميل «${jStage(c)}» بينما للعميل عقد أو ملف دعم فني`], guide: 'حدّث مرحلة العميل بتسجيل إجراء «توقيع العقد».', fix: { type: 'new', id, cat: 'توقيع العقد' } });
+    if (needsReadiness(c) && contractMissing(c).length) addC('ready', { who: c.addedBy, name: c.name, miss: contractMissing(c), guide: 'استكمل بيانات العقد من بطاقة العميل.', fix: { type: 'client', id } });
+    const di = dataIssues(c); if (di.length) addC('bad', { who: c.addedBy, name: c.name, miss: di, guide: 'صحّح البيان المكتوب.', fix: { type: 'client', id } });
+    if (isCold(c)) addC('cold', { who: c.addedBy, name: c.name, miss: [`لا نشاط منذ ${daysIdle(c)} يوم`], guide: 'تواصل مع العميل المهتم وسجّل النتيجة.', fix: { type: 'new', id } });
+    if (jSI(c) >= SI('عميل مهتم') && !String(c.contactPerson || '').trim()) addC('contact', { who: c.addedBy, name: c.name, miss: ['اسم المسؤول / جهة الاتصال'], guide: 'اسأل العميل عن اسم المسؤول واكتبه.', fix: { type: 'client', id } });
     const im = []; if (!String(c.specialty || '').trim()) im.push('التخصص'); const ci = String(c.city || '').trim(); if (!ci) im.push('المدينة'); else if (ci === 'مدينة أخرى') im.push('المدينة الفعلية (مكتوب «مدينة أخرى»)');
-    if (im.length) add('info', { who: c.addedBy, name: c.name, miss: im, guide: 'استكمل البيانات من بطاقة العميل.', fix: { type: 'client', id } });
+    if (im.length) addC('info', { who: c.addedBy, name: c.name, miss: im, guide: 'استكمل البيانات من بطاقة العميل.', fix: { type: 'client', id } });
   });
   return out.sort((x, y) => x.pr - y.pr || String(y.date || '').localeCompare(String(x.date || '')));
 }
 function renderSmartReview() {
+  const ae = document.activeElement; if (ae && /^revm?(From|To)$/.test(ae.id || '')) return; // لا نعيد الرسم أثناء كتابة التاريخ
   const el = $('smartReview'), mg = !!state.me && accessOf(state.me) !== 'employee';
   if (mg) { const m = $('smartReviewMgr'); if (m) { if (feat('reviewer')) renderTeamReview(m); else { m.classList.add('hidden'); m.innerHTML = ''; } } }
   if (!el) return;
@@ -2027,26 +2447,31 @@ function renderSmartReview() {
   if (!(state.synced.tasks && state.synced.clients)) { el.classList.add('hidden'); return; }
   const head = n => `<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي ${n == null ? '' : `<span class="pill">${n}</span>`}</h3><button class="btn line sm" id="revMyLoad"><i class="fa-solid fa-rotate"></i> ${REV.loaded ? 'تحديث' : 'عرض المراجعة'}</button></div>`;
   el.classList.remove('hidden');
-  if (!REV.loaded) { el.innerHTML = head(null) + '<div class="small muted">اضغط «عرض المراجعة» لمعرفة ما كان يجب تسجيله وما ينقص من إجراءاتك وعملائك.</div>'; return; }
-  const list = REV.list;
-  if (!list.length) { el.innerHTML = head(0) + '<div class="empty small">لا توجد ملاحظات — ما سجّلته مكتمل.</div>'; return; }
+  const rng = revRangeHtml('rev', REV.from, REV.to);
+  if (REV.err) { el.innerHTML = head(REV.loaded ? REV.list.length : null) + rng + `<div class="msg err">${esc(REV.err)}</div>`; return; }
+  if (!REV.loaded) { el.innerHTML = head(null) + rng + '<div class="small muted">اضغط «عرض المراجعة» لمعرفة ما كان يجب تسجيله وما ينقص من إجراءاتك وعملائك، ويمكنك تحديد الفترة من تاريخ إلى تاريخ.</div>'; return; }
+  const list = REV.list, note = revRangeNote(REV.appliedFrom, REV.appliedTo, list.length);
+  if (!list.length) { el.innerHTML = head(0) + rng + note + `<div class="empty small">${REV.appliedFrom || REV.appliedTo ? 'لا توجد ملاحظات في هذه الفترة.' : 'لا توجد ملاحظات — ما سجّلته مكتمل.'}</div>`; return; }
   const counts = {}; list.forEach(f => { counts[f.kind] = (counts[f.kind] || 0) + 1; });
   const shown = list.filter(f => !REV.filter || f.kind === REV.filter);
   const chips = Object.keys(REV_KINDS).filter(k => counts[k]).map(k => `<button class="btn ${REV.filter === k ? 'primary' : 'line'} sm" data-revf="${k}">${REV_KINDS[k][0]} (${counts[k]})</button>`).join(' ');
-  el.innerHTML = head(list.length) + `
+  el.innerHTML = head(list.length) + rng + note + `
   <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REV.filter ? `<button class="btn line sm" data-revf="">الكل</button> ` : ''}${chips}</div>
   <div class="aclist">${shown.slice(0, 40).map(f => { const i = list.indexOf(f); return `<div class="acrow"><div><b>${esc(f.name || 'بدون اسم')}</b> <span class="tag">${esc(f.label)}</span>${f.date ? ` <span class="small muted">${esc(f.date)}</span>` : ''}<div class="small muted">ينقص: ${f.miss.map(esc).join('، ')}</div>${f.guide ? `<div class="small" style="color:#0369a1">المطلوب: ${esc(f.guide)}</div>` : ''}</div><button class="btn line sm" data-rev="${i}"><i class="fa-solid fa-pen-to-square"></i> استكمال</button></div>`; }).join('')}${shown.length > 40 ? `<div class="small muted">و${shown.length - 40} ملاحظة أخرى — أكملها وستظهر البقية</div>` : ''}</div>`;
 }
 // عرض المدير: مراجعة الفريق كله (تُحمَّل عند الطلب: إجراءات الفترة منذ بدء المراجعة وكل العملاء)
-const REVM = { loaded: false, loading: false, tasks: new Map(), list: [], who: '', kind: '', err: '' };
+const REVM = { loaded: false, loading: false, tasks: new Map(), list: [], who: '', kind: '', err: '', from: '', to: '', appliedFrom: '', appliedTo: '' };
 async function loadTeamReview() {
-  if (REVM.loading) return; REVM.loading = true; REVM.err = ''; renderSmartReview();
+  if (REVM.loading) return;
+  const re = revRangeErr(REVM.from, REVM.to); if (re) { REVM.err = re; renderSmartReview(); return; }
+  REVM.loading = true; REVM.err = ''; renderSmartReview();
   try {
     const from = REV_SINCE;
     const [ts, cs] = await Promise.all([getDocs(query(col('tasks'), where('date', '>=', from))), all.loaded ? Promise.resolve(null) : getDocs(col('clients'))]);
     REVM.tasks.clear(); ts.forEach(d => { const t = d.data(); REVM.tasks.set(d.id, { ...t, _docId: d.id }); });
     if (cs) { cs.forEach(d => putDoc(all.clients, d)); all.loaded = true; }
-    REVM.list = reviewFindings([...all.clients.values()], [...REVM.tasks.values()]);
+    REVM.list = revFilter(reviewFindings([...all.clients.values()], [...REVM.tasks.values()]), REVM.from, REVM.to);
+    REVM.appliedFrom = REVM.from; REVM.appliedTo = REVM.to; if (REVM.who && !REVM.list.some(f => (f.who || 'غير محدد') === REVM.who)) REVM.who = '';
     if (accessOf(state.me) === 'supervisor') { const mine = new Set(supTeamOf(state.me).map(e => normName(e.name))); REVM.list = REVM.list.filter(f => mine.has(normName(f.who))); }
     REVM.loaded = true;
   } catch (e) { REVM.err = e.message || String(e); }
@@ -2055,15 +2480,16 @@ async function loadTeamReview() {
 function renderTeamReview(el) {
   el.classList.remove('hidden');
   const head = `<div class="ac-head"><h3><i class="fa-solid fa-user-check"></i> المراجع الذكي — مراجعة الفريق ${REVM.loaded ? `<span class="pill">${REVM.list.length}</span>` : ''}</h3><button class="btn line sm" id="revLoad"${REVM.loading ? ' disabled' : ''}><i class="fa-solid fa-rotate"></i> ${REVM.loaded ? 'تحديث' : 'تحميل المراجعة'}</button></div>`;
-  if (REVM.loading) { el.innerHTML = head + '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ مراجعة إجراءات الفريق وعملائه…</div>'; return; }
-  if (REVM.err) { el.innerHTML = head + `<div class="msg err">تعذّر التحميل: ${esc(REVM.err)}</div>`; return; }
-  if (!REVM.loaded) { el.innerHTML = head + '<div class="small muted">اضغط «تحميل المراجعة» لمراجعة إجراءات الفترة منذ بدء المراجعة وكل العملاء، موزّعة على الموظفين.</div>'; return; }
+  const rng = revRangeHtml('revm', REVM.from, REVM.to);
+  if (REVM.loading) { el.innerHTML = head + rng + '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ مراجعة إجراءات الفريق وعملائه…</div>'; return; }
+  if (REVM.err) { el.innerHTML = head + rng + `<div class="msg err">${revRangeErr(REVM.from, REVM.to) ? '' : 'تعذّر التحميل: '}${esc(REVM.err)}</div>`; return; }
+  if (!REVM.loaded) { el.innerHTML = head + rng + '<div class="small muted">اضغط «تحميل المراجعة» لمراجعة إجراءات الفريق وعملائه موزّعة على الموظفين، ويمكنك تحديد الفترة من تاريخ إلى تاريخ.</div>'; return; }
   const list = REVM.list, byWho = {}, byKind = {}; list.forEach(f => { const w = f.who || 'غير محدد'; byWho[w] = (byWho[w] || 0) + 1; });
   const sub = list.filter(f => !REVM.who || (f.who || 'غير محدد') === REVM.who); sub.forEach(f => { byKind[f.kind] = (byKind[f.kind] || 0) + 1; });
   const shown = sub.filter(f => !REVM.kind || f.kind === REVM.kind);
   const whoChips = Object.entries(byWho).sort((a, b) => b[1] - a[1]).map(([w, n]) => `<button class="btn ${REVM.who === w ? 'primary' : 'line'} sm" data-revmw="${esc(w)}">${esc(w)} (${n})</button>`).join(' ');
   const kindChips = Object.keys(REV_KINDS).filter(k => byKind[k]).map(k => `<button class="btn ${REVM.kind === k ? 'primary' : 'line'} sm" data-revmk="${k}">${REV_KINDS[k][0]} (${byKind[k]})</button>`).join(' ');
-  el.innerHTML = head + `<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REVM.who ? '<button class="btn line sm" data-revmw="">كل الموظفين</button> ' : ''}${whoChips}</div>
+  el.innerHTML = head + rng + revRangeNote(REVM.appliedFrom, REVM.appliedTo, list.length) + `<div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REVM.who ? '<button class="btn line sm" data-revmw="">كل الموظفين</button> ' : ''}${whoChips}</div>
   <div style="margin:6px 0;display:flex;flex-wrap:wrap;gap:6px">${REVM.kind ? '<button class="btn line sm" data-revmk="">كل الأنواع</button> ' : ''}${kindChips}</div>
   <div class="aclist">${shown.slice(0, 60).map(f => `<div class="acrow"><div><b>${esc(f.name || 'بدون اسم')}</b> <span class="tag">${esc(f.label)}</span> <span class="small muted">${esc(f.who || 'غير محدد')}${f.date ? ' · ' + esc(f.date) : ''}</span><div class="small muted">ينقص: ${f.miss.map(esc).join('، ')}</div></div><button class="btn line sm" data-revm="${REVM.list.indexOf(f)}"><i class="fa-solid fa-pen-to-square"></i> فتح</button></div>`).join('') || '<div class="empty small">لا توجد ملاحظات</div>'}${shown.length > 60 ? `<div class="small muted">و${shown.length - 60} ملاحظة أخرى — اختر موظفًا أو نوعًا لتضييق القائمة</div>` : ''}</div>`;
 }
@@ -2091,19 +2517,29 @@ function updateActionGuide() {
   const g = $('aGuide'); if (!g) return;
   const t = feat('reviewer') && REV_GUIDE[$('aCategory').value];
   g.textContent = t ? 'المطلوب: ' + t : ''; g.classList.toggle('hidden', !t);
+  try { updateGuardBox(); } catch (e) {}
 }
 document.addEventListener('click', e => {
-  if (e.target.closest('#revMyLoad')) { REV.list = reviewFindings(liveClients(), [...state.tasks.values()]); REV.loaded = true; REV.filter = ''; renderSmartReview(); return; }
+  if (e.target.closest('#revMyLoad')) {
+    REV.err = revRangeErr(REV.from, REV.to);
+    if (!REV.err) { REV.list = revFilter(reviewFindings(liveClients(), [...state.tasks.values()]), REV.from, REV.to); REV.appliedFrom = REV.from; REV.appliedTo = REV.to; REV.loaded = true; REV.filter = ''; }
+    renderSmartReview(); return;
+  }
   const f = e.target.closest('[data-revf]'); if (f) { REV.filter = f.dataset.revf; renderSmartReview(); return; }
   const b = e.target.closest('[data-rev]'); if (b) { const it = REV.list[+b.dataset.rev]; if (it) reviewGo(it); }
 });
+// حفظ الفترة المكتوبة دون إعادة الرسم؛ تُطبَّق عند الضغط على زر العرض أو «تحديث»
+['input', 'change'].forEach(ev => document.addEventListener(ev, e => {
+  const id = e.target && e.target.id; if (!/^revm?(From|To)$/.test(id || '')) return;
+  const o = id.startsWith('revm') ? REVM : REV; o[id.endsWith('From') ? 'from' : 'to'] = e.target.value || '';
+}));
 function findAnyClient(id) { return state.clients.get(id) || all.clients.get(id); }
 document.addEventListener('click', e => {
   const ct = e.target.closest('[data-acontract]'); if (ct) { e.stopPropagation(); const c = findAnyClient(ct.dataset.acontract); if (c) openContractFor(c); return; }
   const rd = e.target.closest('[data-aready]'); if (rd) { e.stopPropagation(); const c = findAnyClient(rd.dataset.aready); if (c) { if (canEditClient(c)) openClientForm(c); else (state.clients.has(rd.dataset.aready) ? openClient(c) : openAnyClient(c)); } return; }
   const ho = e.target.closest('[data-ahandoff]'); if (ho) { e.stopPropagation(); const c = findAnyClient(ho.dataset.ahandoff); if (c) openHandoff(c); return; }
   const fm = e.target.closest('[data-afin]'); if (fm) { e.stopPropagation(); const c = findAnyClient(fm.dataset.afin); if (c) openFinanceDetails(c); return; }
-  const op = e.target.closest('[data-aopen]'); if (op && op.closest('#finModal')) $('finModal').classList.add('hidden');
+  const op = e.target.closest('[data-aopen]'); if (op && op.closest('#finModal')) $('finModal').classList.add('hidden'); if (op && op.closest('#brfModal')) $('brfModal').classList.add('hidden');
   if (op) { const c = findAnyClient(op.dataset.aopen); if (c) (state.clients.has(op.dataset.aopen) ? openClient(c) : openAnyClient(c)); }
 }, true);
 
@@ -2641,6 +3077,78 @@ function repSupport(from, to, empId) {
     <div class="rsec"><h3>الملفات المستلمة (${recv.length})</h3>${recv.length ? `<table class="rtbl">${head}<tbody>${pRows(recv)}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>
     <div class="rsec"><h3>المهام المتأخرة (${late.length})</h3>${late.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th class="l">المهمة</th><th>المسؤول</th><th>تاريخ التسليم</th><th>الحالة</th></tr></thead><tbody>${late.map((t, i) => `<tr><td>${i + 1}</td><td class="l">${esc(t.client)}</td><td class="l">${esc(t.title)}</td><td>${esc(t.agent || '')}</td><td>${fmtDate(t.due)}</td><td>${esc(t.status || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا توجد مهام متأخرة</div>'}</div>`;
 }
+const SA_TYPES = ['رفع مستند', 'خطوة دعم', 'تواصل مع العميل', 'حل بلاغ', 'استلام ملف من المبيعات', 'تسليم الملف للعميل', 'مهمة منجزة', 'تذكير العميل', 'تعطّل', 'تحديث الملف', 'إنشاء ملف', 'بلاغ'];
+// كل إجراءات الدعم الفني المسجلة (بدون تصفية بالتاريخ): [{by, at, client, type, what}]
+function supActsAll() {
+  const acts = [];
+  const ms = v => !v ? 0 : (typeof v === 'number' ? v : (new Date(v).getTime() || 0));
+  const add = (by, at, client, type, what) => { at = ms(at); if (!at) return; acts.push({ by: String(by || '').trim() || 'غير مسجّل', at, client: client || '—', type, what: what || '' }); };
+  for (const f of fdLive()) {
+    const cn = f.clientName;
+    for (const x of (f.log || [])) {
+      const w = String(x.what || '');
+      if (/^إرفاق \d+ ملف/.test(w) || w.startsWith('تواصل مع العميل')) continue;
+      if (w.startsWith('إنشاء الملف تلقائيًا')) continue; // حدث آلي من النظام عند توقيع العقد، وليس إجراءً لموظف الدعم
+      const type = /^خطوة «/.test(w) ? 'خطوة دعم' : /^بلاغ/.test(w) ? 'بلاغ' : /^تعطّل|^زال التعطّل/.test(w) ? 'تعطّل' : /تذكير/.test(w) ? 'تذكير العميل' : w.startsWith('إنشاء') ? 'إنشاء ملف' : 'تحديث الملف';
+      add(x.by, x.at, cn, type, w);
+    }
+    for (const [k, arr] of Object.entries(f.files || {})) {
+      const lab = k === 'other' ? 'ملفات أخرى' : (FD_DOCS.find(z => z[0] === k) || [, k])[1];
+      for (const x of (Array.isArray(arr) ? arr : [])) add(x.by || f.updatedBy, x.uploadedAt, cn, 'رفع مستند', `${lab}: ${x.name || ''}`);
+    }
+    for (const c of (f.contacts || [])) add(c.by, c.at, cn, 'تواصل مع العميل', `${c.way || ''}: ${c.note || ''}`);
+    for (const t of (f.tickets || [])) if (t.status === 'done' && t.doneAt) add(t.doneBy || t.by, t.doneAt, cn, 'حل بلاغ', t.title);
+  }
+  for (const p of liveProjects()) {
+    add(p.receivedBy, p.receivedAt, p.clientName, 'استلام ملف من المبيعات', '');
+    add(p.completedBy || p.receivedBy, p.completedAt, p.clientName, 'تسليم الملف للعميل', '');
+    for (const t of liveSTasks(p)) if (isDoneSt(t.status)) add(t.agent, t.completedAt, p.clientName, 'مهمة منجزة', t.title);
+  }
+  const sup = new Set(state.employees.filter(hasSupport).map(e => normName(e.name)));
+  return acts.filter(x => sup.has(normName(x.by)));
+}
+// ---------- شاشة «متابعة الإجراءات» داخل صفحة الدعم الفني ----------
+const SA = { emp: '', type: '', range: 'month', from: '', to: '', q: '' };
+function saPeriod() {
+  const t = cairoDate(), m = t.slice(0, 7);
+  switch (SA.range) {
+    case 'today': return [t, t];
+    case 'yest': { const y = addDays(t, -1); return [y, y]; }
+    case '7': return [addDays(t, -6), t];
+    case 'month': return [m + '-01', t];
+    case 'last': { const d = new Date(m + '-15T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); const lm = d.toISOString().slice(0, 7); const e = new Date(m + '-01T12:00:00Z'); e.setUTCDate(0); return [lm + '-01', e.toISOString().slice(0, 10)]; }
+    case 'custom': return [SA.from || '2000-01-01', SA.to || t];
+    default: return ['2000-01-01', '2999-12-31'];
+  }
+}
+function saFiltered(skip) {
+  const [from, to] = saPeriod(), q = plain(SA.q);
+  return supActsAll().filter(x => { const d = cairoDate(new Date(x.at)); return d >= from && d <= to; })
+    .filter(x => (skip === 'emp' || !SA.emp || x.by === SA.emp) && (skip === 'type' || !SA.type || x.type === SA.type) && (!q || plain(x.client).includes(q) || plain(x.what).includes(q)))
+    .sort((a, b) => b.at - a.at);
+}
+function renderActs() {
+  if (!$('supActs') || $('supActs').classList.contains('hidden')) return;
+  const keep = (id, html, v) => { $(id).innerHTML = html; $(id).value = v; };
+  const base = saFiltered('emp'), byEmp = new Map(); base.forEach(x => byEmp.set(x.by, (byEmp.get(x.by) || 0) + 1));
+  if (SA.emp && !byEmp.has(SA.emp)) byEmp.set(SA.emp, 0);
+  const names = [...byEmp.keys()].sort((x, y) => byEmp.get(y) - byEmp.get(x));
+  keep('saEmp', '<option value="">كل الموظفين</option>' + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join(''), SA.emp);
+  keep('saType', '<option value="">كل أنواع الإجراءات</option>' + SA_TYPES.map(t => `<option>${t}</option>`).join(''), SA.type);
+  $('saRange').value = SA.range; $('saFrom').classList.toggle('hidden', SA.range !== 'custom'); $('saTo').classList.toggle('hidden', SA.range !== 'custom');
+  const noType = saFiltered('type'), list = saFiltered('');
+  $('saKpis').innerHTML = SA_TYPES.map(t => { const n = noType.filter(x => x.type === t).length; return n || SA.type === t ? `<div class="fstat ${SA.type === t ? 'on' : ''}" data-satype="${esc(t)}"><span>${esc(t)}</span><b>${n}</b></div>` : ''; }).join('') + `<div class="fstat tot ${SA.type ? '' : 'on'}" data-satype=""><span>إجمالي الإجراءات</span><b>${noType.length}</b></div>`;
+  $('saEmps').innerHTML = names.length ? names.map(n => `<div class="fstat ${SA.emp === n ? 'on' : ''}" data-saemp="${esc(n)}"><span>${esc(n)}</span><b>${byEmp.get(n)}</b></div>`).join('') : '<div class="empty">لا توجد إجراءات في هذه الفترة</div>';
+  const when = at => `${fmtDate(cairoDate(new Date(at)))} ${fmtTime(at)}`, cap = 400;
+  $('saCount').textContent = `المعروض: ${Math.min(list.length, cap)} من ${list.length}`;
+  $('saTable').innerHTML = list.length ? `<table class="rtbl"><thead><tr><th>#</th><th>التاريخ والوقت</th><th class="l">الموظف</th><th class="l">العميل</th><th>الإجراء</th><th class="l">التفاصيل</th></tr></thead><tbody>${list.slice(0, cap).map((x, i) => `<tr><td>${i + 1}</td><td>${esc(when(x.at))}</td><td class="l">${esc(x.by)}</td><td class="l">${esc(x.client)}</td><td>${esc(x.type)}</td><td class="l note">${esc(x.what)}</td></tr>`).join('')}</tbody></table>${list.length > cap ? '<div class="small muted" style="margin-top:6px">ضيّق الفترة أو اختر موظفًا لعرض باقي الإجراءات</div>' : ''}` : '<div class="card empty">لا توجد إجراءات مطابقة</div>';
+}
+function saExcel() {
+  const list = saFiltered(''), [from, to] = saPeriod();
+  const rows = list.map(x => `<tr><td>${esc(fmtDate(cairoDate(new Date(x.at))))}</td><td>${esc(fmtTime(x.at))}</td><td>${esc(x.by)}</td><td>${esc(x.client)}</td><td>${esc(x.type)}</td><td>${esc(x.what)}</td></tr>`).join('');
+  const html = `<html dir="rtl"><head><meta charset="utf-8"></head><body><table border="1"><tr><td colspan="6"><b>متابعة إجراءات الدعم الفني — ${esc(fmtDate(from))} إلى ${esc(fmtDate(to))}${SA.emp ? ' — ' + esc(SA.emp) : ''}</b></td></tr><tr><th>التاريخ</th><th>الوقت</th><th>الموظف</th><th>العميل</th><th>الإجراء</th><th>التفاصيل</th></tr>${rows}</table></body></html>`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + html], { type: 'application/vnd.ms-excel;charset=utf-8' })); a.download = 'إجراءات-الدعم-الفني.xls'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
 function repFolders(from, to, empId) {
   RP.sheet = null; RP.rows = null;
   const emp = state.employees.find(e => e.id === empId);
@@ -2714,7 +3222,7 @@ const CF = { client: null, docs: {}, files: {} };
 const canEditClient = c => !c || isMgr() || owns('clients', c);
 function openClientForm(c = null) {
   if (c && !canEditClient(c)) { toast('هذا العميل تابع لموظف آخر ولا يمكن تعديله من حسابك', 'err'); return; }
-  CF.client = c; { const w = $('cfNameWarn'); if (w) w.innerHTML = ''; } CF.docs = JSON.parse(JSON.stringify(c?.docs || {})); CF.files = {};
+  CF.client = c; { const w = $('cfNameWarn'); if (w) w.innerHTML = ''; } gMark('cf', []); document.querySelectorAll('#cfModal .gchk').forEach(x => { x.textContent = ''; }); CF.docs = JSON.parse(JSON.stringify(c?.docs || {})); CF.files = {};
   fillSelect('cfEntity', ENTITIES); fillCityList(); fillSelect('cfStage', STAGES);
   const v = (id, val) => { $(id).value = val || ''; };
   $('cfTitle').textContent = c ? `تعديل بيانات: ${c.name}` : 'تسجيل عميل جديد';
@@ -2772,6 +3280,19 @@ async function saveClientForm() {
   const name = $('cfName').value.trim(), phone = $('cfPhone').value.trim(), nid = digits($('cfNid').value);
   if (!name || digits(phone).length < 8) { msg.textContent = 'يرجى إدخال اسم المنشأة ورقم جوال صحيح'; return; }
   if (nid && !/^[12]\d{9}$/.test(nid)) { msg.textContent = 'رقم الهوية / الإقامة يجب أن يتكون من 10 أرقام ويبدأ بـ 1 أو 2'; return; }
+  // منع أخطاء الإدخال: يُفحص ما كُتب جديدًا أو عُدّل فقط، والقيم القديمة التي لم تتغير لا تمنع الحفظ
+  let gRemind = [];
+  if (gOn()) {
+    const t = v => String(v == null ? '' : v).trim(), chg = (k, v) => !c || t(v) !== t(c[k]);
+    const ibanV = $('cfIban').value.trim().replace(/\s+/g, '').toUpperCase(), errs = [], keys = [];
+    const chk = (k, v, fn) => { if (chg(k, v)) { const r = fn(v); if (!r.ok) { errs.push(r.msg); keys.push(k); } } };
+    chk('phone', phone, phoneCheck); chk('contractCrNumber', $('cfCr').value, crCheck); chk('contractVatNumber', $('cfVat').value, vatCheck); chk('iban', ibanV, ibanCheck);
+    if (errs.length) { gMark('cf', keys); msg.innerHTML = `<div class="gbox stop"><b><i class="fa-solid fa-ban"></i> لم يُحفظ — يرجى تصحيح ما يلي:</b><ul>${errs.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`; return; }
+    const gd = { name, phone, city: $('cfCity').value.trim(), contactPerson: $('cfContact').value.trim(), specialty: $('cfSpecialty').value.trim(), contractCrNumber: $('cfCr').value.trim(), contractVatNumber: $('cfVat').value.trim(), contractSignerName: $('cfSigner').value.trim(), iban: ibanV, commission: $('cfCommission').value.trim() };
+    const to = SI($('cfStage').value), g = stageGaps(gd, STAGES, c ? jSI(c) : -1, to);
+    if (g.block.length) { gMark('cf', g.block.flatMap(x => x.items.map(i => i.key))); msg.innerHTML = `<div class="gbox stop"><b><i class="fa-solid fa-ban"></i> لا يمكن ${c ? 'نقل العميل إلى' : 'تسجيل العميل في'} مرحلة «${esc(STAGES[to])}» قبل استكمال هذه البيانات:</b><ul>${gItems(g.block)}</ul><div class="small">الخانات المطلوبة محددة باللون الأحمر.</div></div>`; return; }
+    gRemind = gapLabels(g.remind);
+  }
   const btn = $('cfSave'); btn.disabled = true; btn.textContent = 'جارٍ الحفظ…';
   try {
     const city = $('cfCity').value.trim();
@@ -2786,11 +3307,21 @@ async function saveClientForm() {
       const ex = (await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى')).filter(x => x._docId !== c._docId);
       if (ex.length) throw new Error(`هذا الرقم مسجّل مسبقًا للعميل «${ex[0].name}» باسم ${ex[0].addedBy || 'موظف آخر'}`);
     }
+    // منع تكرار السجل التجاري: عميل موظف آخر يُمنع، وعميل لنفس الموظف (أو للمدير) يُسأل هل هو فرع آخر
+    if (gOn()) {
+      const crc = crCheck($('cfCr').value);
+      if (crc.ok && !crc.empty && (!c || digits(toEn(c.contractCrNumber)) !== crc.norm)) {
+        const dups = (await withTimeout(findByCr(crc.norm), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى')).filter(x => !c || x._docId !== c._docId);
+        const other = dups.find(x => !owns('clients', x));
+        if (other && accessOf(me) === 'employee') { gMark('cf', ['contractCrNumber']); throw new Error(`السجل التجاري ${crc.norm} مسجّل مسبقًا للعميل «${other.name}» لدى الموظف ${other.addedBy || 'آخر'}، ولا يمكن تسجيله مرة أخرى. يرجى الرجوع إلى المشرف.`); }
+        if (dups.length && !confirm(`السجل التجاري ${crc.norm} مسجّل مسبقًا للعميل «${dups[0].name}» لدى ${dups[0].addedBy || 'موظف'}.\n\nهل هو فرع آخر لنفس المنشأة وتريد الحفظ؟`)) { gMark('cf', ['contractCrNumber']); throw new Error('لم يُحفظ. راجع السجل التجاري.'); }
+      }
+    }
     const id = c?.id || canonicalClientId(name, phone, city), docId = c?._docId || id;
     const docs = { ...CF.docs };
     for (const [k, f] of Object.entries(CF.files)) { btn.textContent = `جارٍ رفع ${f.name}…`; docs[k] = await uploadDoc(f, id, k); }
     const stage = $('cfStage').value;
-    const data = { id, ...keyFields(name, phone), name, contactPerson: $('cfContact').value.trim(), phone, nationalId: nid, entityType: $('cfEntity').value, specialty: $('cfSpecialty').value.trim(), city, stage, address: $('cfAddress').value.trim(), notes: $('cfNotes').value.trim(), statusNote: $('cfStatusNote').value.trim(), accountNumber: $('cfAccount').value.trim(), iban: $('cfIban').value.trim().replace(/\s+/g, '').toUpperCase(), commission: $('cfCommission').value.trim(), contractTradeName: $('cfTrade').value.trim(), contractCrNumber: $('cfCr').value.trim(), contractVatNumber: $('cfVat').value.trim(), contractSignerName: $('cfSigner').value.trim(), docs, updatedAt: now };
+    const data = { id, ...keyFields(name, phone), name, contactPerson: $('cfContact').value.trim(), phone, nationalId: nid, entityType: $('cfEntity').value, specialty: $('cfSpecialty').value.trim(), city, stage, address: $('cfAddress').value.trim(), notes: $('cfNotes').value.trim(), statusNote: $('cfStatusNote').value.trim(), accountNumber: $('cfAccount').value.trim(), iban: $('cfIban').value.trim().replace(/\s+/g, '').toUpperCase(), commission: $('cfCommission').value.trim(), contractTradeName: $('cfTrade').value.trim(), contractCrNumber: $('cfCr').value.trim(), cr10: crCheck($('cfCr').value).norm || '', contractVatNumber: $('cfVat').value.trim(), contractSignerName: $('cfSigner').value.trim(), docs, updatedAt: now };
     if (c && data.statusNote !== String(c.statusNote || '').trim()) { data.statusUpdatedAt = now; data.statusUpdatedBy = actor(); }
     if (c && normStage(c.stage) !== stage) { const h = Array.isArray(c.stageHistory) ? c.stageHistory.slice() : []; h.push({ stage, at: new Date(now).toISOString(), by: actor() }); data.stageHistory = h; data.stageUpdatedAt = new Date(now).toISOString(); }
     if (!c) Object.assign(data, { addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, stageHistory: [{ stage, at: new Date(now).toISOString() }] });
@@ -2804,7 +3335,8 @@ async function saveClientForm() {
       setDoc(doc(col('tasks'), tid), t).then(() => { state.tasks.set(tid, { ...t, _docId: tid }); render(); }).catch(() => {});
     }
     $('cfModal').classList.add('hidden');
-    toast(c ? '✓ تم حفظ بيانات العميل' : '✓ تم تسجيل العميل بنجاح', 'ok');
+    toast((c ? '✓ تم حفظ بيانات العميل' : '✓ تم تسجيل العميل بنجاح') + (gRemind.length ? `. تذكير: ينقص ${gRemind.join('، ')}` : ''), 'ok');
+    if (!$('actionModal').classList.contains('hidden') && state.actionClient && (state.actionClient._docId || state.actionClient.id) === docId) setChosen(merged);
     render(); if (state.tab === 'allclients') renderAllClients();
     fdEnsureFromClient(merged, stage);
     if (stage === 'إرفاق رابط Google Drive بالبيانات' || stage === 'إرسال البيانات إلى الدعم الفني') setTimeout(() => openHandoff(merged), 200);
@@ -3282,6 +3814,7 @@ function bellItems() {
   const out = [];
   if (state.me?.id !== 'manager') for (const t of myInternalTasks()) if (itState(t) !== 'مكتملة') out.push({ key: 'it:' + t._docId, title: `مهمة مسندة: ${t.title || ''}`, sub: `من ${t.assignedBy || 'الإدارة'} · التسليم ${fmtDate(t.date)}`, at: t.createdAt || 0, go: () => { setTab('today'); openItDetail(t._docId); } });
   if (isMgr() || isSup()) for (const t of IT.map.values()) if (isInternal(t)) { const l = (t.activityLog || []).slice(-1)[0]; if (l && !['تعديل الإسناد', 'إعادة إسناد المهمة'].includes(l.type) && Date.now() - Date.parse(l.at) < 7 * 864e5) out.push({ key: 'itl:' + t._docId + ':' + l.at, title: `${l.type}: ${t.title || ''}`, sub: `${l.by || ''} — ${l.comment || ''}`, at: Date.parse(l.at), go: () => { setTab('itasks'); openItDetail(t._docId); } }); }
+  try { if (MT.loaded && accessOf(state.me) !== 'manager') { const since = cairoDate(new Date(Date.now() - 3 * 864e5)); for (const x of myBriefs()) if (x.b.date >= since) out.push({ key: briefKey(x.b), title: `بريف اجتماع: ${x.b.client || x.b.title || ''}`, sub: `${fmtDate(x.b.date)}${x.o && x.o.id !== state.me.id ? ' · ' + x.o.name : ''}${x.b.next ? ' — ' + x.b.next : ''}`, at: Date.parse(x.b.date + 'T12:00:00+02:00') + (arTimeMin(x.b.timeEg) || 0) * 6e4, go: () => openBrief(x) }); } } catch (e) {}
   if (canSeeBulletins()) for (const b of BL.list.slice(0, 10)) out.push({ key: 'bul:' + b._docId, title: `تعميم: ${b.title}`, sub: b.assignedBy || '', at: b.createdAt || 0, go: () => setTab('support') });
   if (S.projects.size) {
     const recent = t => Date.now() - (Date.parse(t) || 0) < 3 * 864e5, mineName = normName(actor());
@@ -3441,6 +3974,7 @@ async function checkByName(box, q) {
 async function checkActionPhone() {
   const el = $('aPhoneChk'), phone = $('aPhone').value.trim();
   if (state.actionClient || digits(phone).length < 9) { el.textContent = ''; return; }
+  if (gOn()) { const pc = phoneCheck(phone); if (!pc.ok) { el.className = 'small'; el.style.color = '#be123c'; el.textContent = '⛔ ' + pc.msg; $('aPhone').classList.add('gerr'); return; } }
   el.className = 'small muted'; el.textContent = 'جارٍ التحقق من الرقم…';
   try {
     const found = await lookupPhone(phone);
@@ -3654,7 +4188,7 @@ function initVoiceCrm() {
     if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
     return r.result;
   };
-  import('./voice-crm.js?v=20261216d').then(m => m.init({ $, esc, aiCall, cairoTime: () => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()),
+  import('./voice-crm.js?v=20261219g').then(m => m.init({ $, esc, aiCall, cairoTime: () => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()),
     transcribe: async (blob, hints) => { const { blobToBase64 } = await import('../admin/stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; },
     hints: () => liveClients().slice(0, 40).map(c => c.name), cairoDate: () => cairoDate(),
     voiceOk: () => !!state.me && !$('appView').classList.contains('hidden') && feat('voiceCrm'),
@@ -3667,6 +4201,7 @@ function startApp(emp) {
   state.me = emp;
   initVoice();
   initVoiceCrm(); wireNameWarn('aName', 'aNameWarn', () => null); wireNameWarn('cfName', 'cfNameWarn', () => CF.client);
+  wireLiveCheck('cfPhone', phoneCheck); wireLiveCheck('cfCr', crCheck); wireLiveCheck('cfVat', vatCheck); wireLiveCheck('cfIban', ibanCheck);
   loadFeatures();
   try { startSupport(); } catch (e) {}
   loadScope().then(() => { try { if (accessOf(emp) === 'supervisor' && supIsCS(emp)) document.querySelector('[data-tab="kpi"]')?.classList.remove('hidden'); if (hasSupport(emp)) { document.querySelector('.supnav')?.classList.remove('hidden'); startSupport(); } setTab(state.tab); } catch (e) {} });
