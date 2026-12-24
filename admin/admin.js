@@ -1103,7 +1103,7 @@ const NG = { app, aiRead: aiReadFile, upload: uploadFile,
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
 ERPM = await import('./erp.js?v=20261221d'); ERPM.init(NG);
 try { NG.erp = ERPM.api; const CARSM = await import('./cars.js?v=20261221d'); CARSM.init(NG); } catch (e) { console.warn('cars', e); }
-try { const IMPM = await import('./imp.js?v=20261224a'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
+try { const IMPM = await import('./imp.js?v=20261224c'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
 try { const VOICEM = await import('./voice.js?v=20261216d'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
