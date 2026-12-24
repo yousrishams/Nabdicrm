@@ -135,6 +135,7 @@ export function alerts(recs, today) {
     const rd = readiness(x); if (si >= 0 && si < STG.indexOf('في الطريق') && rd.preMiss.length && x.etd && diff(x.etd, today) <= 14) out.push({ cls: 'warn', id: r.id, m: `الشحنة ${name} ${x.etd < today ? 'تجاوزت موعد الشحن المتوقع (' + x.etd + ')' : 'موعد شحنها خلال ' + diff(x.etd, today) + ' يومًا'} وينقصها ${rd.preMiss.length} بندًا قبل الشحن` });
     const g = invoiceGap(x); if (g && g.bad) out.push({ cls: 'bad', id: r.id, m: `الشحنة ${name}: قيمة الفاتورة المقروءة (${fmt(g.read)}) تختلف عن مجموع الأصناف (${fmt(g.goods)})` });
     const c = calcShip(x); if (si >= STG.indexOf('قُدّم الإقرار الجمركي') && c.missDuty) out.push({ cls: 'warn', id: r.id, m: `الشحنة ${name}: ${c.missDuty} صنفًا بلا نسبة رسوم جمركية` });
+    if (x.wh && STG.indexOf(x.stage) >= STG.indexOf('في المستودع')) stock(x).forEach(q => { if (q.bal > 0 && q.ex && q.ex <= today) out.push({ cls: 'bad', id: r.id, m: `الشحنة ${name}: رصيد «${q.n}» (${q.bal}) منتهي الصلاحية بتاريخ ${q.ex}` }); });
     const cl = x.clr || {}, dlEta = x.eta ? diff(x.eta, today) : null;
     if (si >= STG.indexOf('جاهزة للشحن') && si < STG.indexOf('قُدّم الإقرار الجمركي') && !cl.decl && dlEta !== null && dlEta <= 3 && dlEta >= 0) out.push({ cls: dlEta <= 2 ? 'bad' : 'warn', id: r.id, m: `الشحنة ${name} تصل بعد ${dlEta} يومًا ولم يُقدَّم إقرارها الجمركي (توصي الهيئة بتقديمه قبل الوصول بـ72 ساعة)` });
     if (si >= STG.indexOf('وصلت إلى المنفذ') && si < STG.indexOf('قُدّم الإقرار الجمركي') && !cl.decl) out.push({ cls: 'bad', id: r.id, m: `الشحنة ${name} وصلت إلى المنفذ ولم يُقدَّم إقرارها الجمركي` });
@@ -148,6 +149,35 @@ export function alerts(recs, today) {
   });
   recs.filter(r => r.erp === 'imp_set' && !r.void).forEach(r => Object.entries(r.x.items || {}).forEach(([k, v]) => { const it = SETUP.find(s => s[0] === k); if (it && v.exp && v.st !== 'لا ينطبق') { const d = diff(v.exp, today); if (d < 0) out.push({ cls: 'bad', set: 1, co: r.company_id, m: `انتهى «${it[1]}» في ${v.exp}` }); else if (d <= 60) out.push({ cls: 'warn', set: 1, co: r.company_id, m: `«${it[1]}» ينتهي خلال ${d} يومًا` }); } }));
   return out;
+}
+
+// ---------- المخزن ----------
+export const MVT = [['out_sale', 'خروج: بيع أو توزيع', -1], ['out_dmg', 'خروج: تالف أو منتهي الصلاحية', -1], ['out_ret', 'خروج: مرتجع للمورد', -1], ['in_adj', 'تسوية جرد بالزيادة', 1], ['out_adj', 'تسوية جرد بالنقص', -1]];
+export const WHLOC = ['مستودع جمركي', 'مستودع الشركة', 'مستودع طرف ثالث'];
+export function stock(x) {
+  const w = x.wh || {}, c = calcShip(x), L = x.lines || [];
+  return L.map((l, i) => {
+    const rec = has((w.rec || {})[i]) ? num(w.rec[i]) : 0;
+    const mv = (w.mv || []).filter(m => +m.i === i), net = mv.reduce((a, m) => { const t = MVT.find(z => z[0] === m.t); return a + (t ? t[2] * num(m.q) : 0); }, 0);
+    const out = mv.filter(m => { const t = MVT.find(z => z[0] === m.t); return t && t[2] < 0; }).reduce((a, m) => a + num(m.q), 0);
+    const bal = rec + net, unit = c.rows[i] ? c.rows[i].unit : 0;
+    return { i, n: l.n || '', ex: l.ex || '', ord: num(l.q), rec, out, bal, unit, val: bal * unit, sp: num(l.sp) };
+  });
+}
+// كشف حساب الشحنة: ما على المنشأة وما سُدِّد وما بقي
+export function statement(x) {
+  const c = calcShip(x), cl = x.clr || {}, rate = c.rate, rows = [];
+  const pays = (x.pays || []).filter(p => p.st === 'مدفوع' && num(p.amt) > 0);
+  const supplier = { due: c.goodsS, paid: pays.reduce((a, p) => a + num(p.amt) * rate, 0) };
+  const clr = [];
+  if (c.pre) clr.push({ t: 'شحن وتأمين وأخرى قبل الوصول', a: c.pre });
+  if (c.duty) clr.push({ t: 'الرسوم الجمركية', a: c.duty });
+  FEES.forEach(f => { const a = num((x.fees || {})[f[0]]); if (a) clr.push({ t: f[1], a }); });
+  (x.ex || []).forEach(e => { if (num(e.a)) clr.push({ t: e.n || 'بند آخر', a: num(e.a) }); });
+  const cleared = !!cl.paidDate;
+  const vat = { a: c.vat, mode: x.vatMode };
+  const clrTotal = clr.reduce((a, r) => a + r.a, 0);
+  return { c, supplier, supplierDue: supplier.due - supplier.paid, pays, clr, clrTotal, vat, cleared, paidDate: cl.paidDate || '', due: cl.dueDate || '', payMode: cl.payMode || '', total: supplier.due + clrTotal };
 }
 
 // الخطوة التالية المقترحة لكل شحنة — لمن لا يملك خلفية جمركية
@@ -189,7 +219,7 @@ async function load() {
 }
 const ships = () => (S.recs || []).filter(r => r.erp === 'imp_ship' && !r.void && inScope(r));
 const nextNo = co => { const n = (S.recs || []).filter(r => r.erp === 'imp_ship' && r.company_id === co).length + 1; return 'IMP-' + String(co).toUpperCase().slice(0, 3) + '-' + String(n).padStart(4, '0'); };
-const newShip = () => ({ id: 'erp_imp_ship_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), x: { co: '', line: '', stage: STG[0], no: '', supplier: '', country: '', mode: '', incoterm: '', pol: '', pod: '', etd: '', eta: '', blNo: '', vessel: '', cur: '', fx: '', vatRate: 15, freight: '', insurance: '', otherPre: '', fees: {}, ex: [], lines: [], pays: [], checks: {}, docs: [], vins: '', clr: { decl: '', arrDate: '', declDate: '', payMode: '', dueDate: '', paidDate: '', relDate: '', custInv: '' }, vatMode: '', log: [], notes: '' }, isNew: true });
+const newShip = () => ({ id: 'erp_imp_ship_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), x: { co: '', line: '', stage: STG[0], no: '', supplier: '', country: '', mode: '', incoterm: '', pol: '', pod: '', etd: '', eta: '', blNo: '', vessel: '', cur: '', fx: '', vatRate: 15, freight: '', insurance: '', otherPre: '', fees: {}, ex: [], lines: [], pays: [], checks: {}, docs: [], vins: '', clr: { decl: '', arrDate: '', declDate: '', payMode: '', dueDate: '', paidDate: '', relDate: '', custInv: '' }, vatMode: '', wh: { loc: '', name: '', date: '', rec: {}, mv: [] }, log: [], notes: '' }, isNew: true });
 
 // ---------- أدوات العرض ----------
 const tag = (t, c) => `<span class="tag ${c || ''}">${esc(t)}</span>`;
@@ -218,7 +248,7 @@ function dash() {
 }
 
 // ---------- ملف الشحنة ----------
-const TABS = [['data', 'البيانات'], ['lines', 'الأصناف'], ['cost', 'التكلفة'], ['chk', 'الامتثال'], ['docs', 'المستندات'], ['pay', 'السداد والتخليص'], ['log', 'سجل المتابعة']];
+const TABS = [['data', 'البيانات'], ['lines', 'الأصناف'], ['cost', 'التكلفة'], ['chk', 'الامتثال'], ['docs', 'المستندات'], ['pay', 'السداد والتخليص'], ['wh', 'المخزن'], ['stm', 'كشف الحساب'], ['log', 'سجل المتابعة']];
 function summaryHtml(x) {
   const c = calcShip(x), rd = readiness(x), g = invoiceGap(x), cur = x.cur || '';
   const warn = [];
@@ -267,6 +297,24 @@ function tabBody(x) {
       <tr><td data-l="الحساب">1131 — المخزون (بالتكلفة الواصلة)</td><td data-l="مدين" class="num">${money(c.landed)}</td><td></td></tr><tr><td data-l="الحساب">1123 — ضريبة القيمة المضافة (مدخلات)</td><td data-l="مدين" class="num">${money(c.vat)}</td><td></td></tr>
       <tr><td data-l="الحساب">2101 — الموردون (قيمة البضاعة)</td><td></td><td data-l="دائن" class="num">${money(c.goodsS)}</td></tr><tr><td data-l="الحساب">1112 — البنك أو الجهة الدافعة (الشحن والتأمين والرسوم والضريبة)</td><td></td><td data-l="دائن" class="num">${money(c.landed - c.goodsS + c.vat)}</td></tr></tbody></table>
       <small style="color:var(--mute)">للإرشاد فقط، ولا يُرحَّل شيء تلقائيًا. تُعدَّل الحسابات بحسب جهة السداد الفعلية (مثل جاري الشريك).</small></div>`;
+  }
+  if (S.tab === 'wh') {
+    const w = x.wh || {}, st = stock(x), today = N.cairoDate(), mv = w.mv || [];
+    const tot = st.reduce((a, r) => { a.bal += r.bal; a.val += r.val; return a; }, { bal: 0, val: 0 });
+    if (!(x.lines || []).length) return '<div class="card empty">أضف الأصناف في تبويب «الأصناف» أولًا ليظهر المخزن.</div>';
+    return `<div class="card"><h3>موقع التخزين</h3>${grid(fld('نوع المستودع', sv('w.loc', w.loc, WHLOC, 'اختر')) + fld('اسم المستودع أو رقمه', iv('w.name', w.name)) + fld('تاريخ الاستلام في المستودع', iv('w.date', w.date, { type: 'date' })))}</div>
+    <div class="card" style="margin-top:12px"><h3>أرصدة الأصناف</h3><table class="stack"><thead><tr><th>الصنف</th><th>الكمية المطلوبة</th><th>الكمية المستلمة</th><th>الخارج</th><th>الرصيد</th><th>تكلفة الوحدة</th><th>قيمة الرصيد</th><th>الصلاحية</th></tr></thead><tbody>${st.map(r => `<tr><td data-l="الصنف">${esc(r.n || '—')}</td><td data-l="المطلوبة" class="num">${fmt(r.ord)}</td><td data-l="المستلمة">${iv('w.rec.' + r.i, (w.rec || {})[r.i], { num: 1, type: 'number', step: 'any' })}</td><td data-l="الخارج" class="num">${fmt(r.out)}</td><td data-l="الرصيد" class="num"><b>${fmt(r.bal)}</b></td><td data-l="التكلفة" class="num">${money(r.unit)}</td><td data-l="القيمة" class="num">${money(r.val)}</td><td data-l="الصلاحية">${r.ex ? tag(r.ex, r.ex <= today && r.bal > 0 ? 'bad' : '') : '—'}</td></tr>`).join('')}</tbody><tfoot><tr><td><b>الإجمالي</b></td><td></td><td></td><td></td><td class="num"><b>${fmt(tot.bal)}</b></td><td></td><td class="num"><b>${money(tot.val)}</b></td><td></td></tr></tfoot></table><small style="color:var(--mute)">تُحتسب تكلفة الوحدة من التكلفة الواصلة (البضاعة والشحن والرسوم) موزعة على الأصناف. الضريبة القابلة للخصم خارجها.</small></div>
+    <div class="card" style="margin-top:12px"><h3>حركات المخزن${ro ? '' : `<button class="btn g" data-im="addmv">+ حركة</button>`}</h3>${mv.length ? `<table class="stack"><thead><tr><th>التاريخ</th><th>الصنف</th><th>نوع الحركة</th><th>الكمية</th><th>الجهة أو المرجع</th><th>ملاحظة</th><th></th></tr></thead><tbody>${mv.map((m, i) => `<tr><td data-l="التاريخ">${iv('m.' + i + '.d', m.d, { type: 'date' })}</td><td data-l="الصنف">${sv('m.' + i + '.i', m.i === '' || m.i == null ? '' : String(m.i), (x.lines || []).map((l, k) => [String(k), l.n || ('صنف ' + (k + 1))]), 'اختر')}</td><td data-l="النوع">${sv('m.' + i + '.t', m.t, MVT.map(z => [z[0], z[1]]), 'اختر')}</td><td data-l="الكمية">${iv('m.' + i + '.q', m.q, { num: 1, type: 'number', step: 'any' })}</td><td data-l="الجهة">${iv('m.' + i + '.ref', m.ref)}</td><td data-l="ملاحظة">${iv('m.' + i + '.note', m.note)}</td><td>${ro ? '' : `<button class="btn g" data-im="delmv:${i}">حذف</button>`}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد حركات بعد. سجّل كل خروج أو تسوية جرد ليبقى الرصيد صحيحًا.</div>'}</div>`;
+  }
+  if (S.tab === 'stm') {
+    const t = statement(x), c = t.c, cur = x.cur || '';
+    const row = (a, b, cls) => `<tr><td>${a}</td><td class="num" style="${cls || ''}">${b}</td></tr>`;
+    return `<div class="card" id="impStm"><div style="display:flex;justify-content:space-between;align-items:center"><h3 style="margin:0">كشف حساب الشحنة ${esc(x.no || '')}</h3><button class="btn g" data-im="print">طباعة الكشف</button></div>
+    <small style="color:var(--mute)">${esc(N.coName(x.co))} · ${esc(x.supplier || '')} · ${esc(LINES[x.line] || '')}</small>
+    <h3 style="margin-top:16px">أولًا: المورد</h3><table class="stack"><tbody>${row('قيمة البضاعة بالريال' + (cur && cur !== 'SAR' ? ' (' + fmt(c.goods) + ' ' + esc(cur) + ' بسعر ' + fmt(c.rate) + ')' : ''), money(t.supplier.due))}${t.pays.map(p => row('دفعة ' + esc(p.t || '') + (p.date ? ' بتاريخ ' + esc(p.date) : ''), '(' + money(num(p.amt) * c.rate) + ')')).join('')}${row('<b>المتبقي للمورد</b>', '<b>' + money(t.supplierDue) + '</b>', t.supplierDue > 0.5 ? 'color:#b42318' : '')}</tbody></table>
+    <h3 style="margin-top:16px">ثانيًا: الشحن والتخليص</h3><table class="stack"><tbody>${t.clr.length ? t.clr.map(r => row(esc(r.t), money(r.a))).join('') : row('لا توجد بنود مسجلة', '—')}${row('<b>إجمالي الشحن والتخليص</b>', '<b>' + money(t.clrTotal) + '</b>')}${row('حالة السداد', t.cleared ? 'سُدِّدت بتاريخ ' + esc(t.paidDate) : (t.payMode ? esc(t.payMode) + (t.due ? ' — استحقاق ' + esc(t.due) : '') : 'لم تُسدَّد بعد'))}</tbody></table>
+    <h3 style="margin-top:16px">ثالثًا: ضريبة القيمة المضافة على الاستيراد (${fmt(c.vatRate)}%)</h3><table class="stack"><tbody>${row('الضريبة', money(t.vat.a))}${row('طريقة السداد', t.vat.mode === 'return' ? 'يُبلَّغ عنها في الإقرار الضريبي' : t.vat.mode === 'border' ? 'تُسدَّد عند الحدود' : 'لم تُحدَّد')}</tbody></table><small style="color:var(--mute)">الضريبة قابلة للخصم وليست جزءًا من تكلفة المخزون.</small>
+    <h3 style="margin-top:16px">الخلاصة</h3><table class="stack"><tbody>${row('<b>التكلفة الواصلة للشحنة</b>', '<b>' + money(c.landed) + '</b>')}${row('إجمالي ما يُدفع (بضاعة وتخليص)', money(t.total))}${row('المسدَّد للمورد', money(t.supplier.paid))}${row('<b>المتبقي على المنشأة (مورد)</b>', '<b>' + money(t.supplierDue) + '</b>')}</tbody></table></div>`;
   }
   if (S.tab === 'log') {
     const L = [...(x.log || [])].sort((a, b) => b.at - a.at);
@@ -331,6 +379,18 @@ function repPage() {
   <div class="card" style="overflow:auto">${L.length ? `<table style="width:100%;border-collapse:collapse;direction:rtl"><thead><tr>${['الشحنة', 'الشركة', 'الخط', 'المرحلة', 'قيمة البضاعة', 'قيمة CIF', 'الرسوم', 'الضريبة', 'التكلفة الواصلة', 'المسدَّد للمورد', 'المتبقي للمورد'].map(th).join('')}</tr></thead><tbody>${L.map(o => `<tr>${td(esc(o.r.x.no || '—'))}${td(esc(N.coName(o.r.x.co)))}${td(esc(LINES[o.r.x.line] || ''))}${td(esc(o.r.x.stage || ''))}${td(money(o.c.goodsS))}${td(money(o.c.cif))}${td(money(o.c.duty))}${td(money(o.c.vat))}${td(money(o.c.landed))}${td(money(o.c.supPaid))}${td(money(o.c.supDue))}`).join('')}</tbody><tfoot><tr style="font-weight:700">${td('الإجمالي')}${td('')}${td('')}${td('')}${td(money(T.goodsS))}${td(money(T.cif))}${td(money(T.duty))}${td(money(T.vat))}${td(money(T.landed))}${td(money(T.supPaid))}${td('')}</tr></tfoot></table>` : '<div class="empty">لا توجد شحنات بعد.</div>'}</div>`;
 }
 
+// ---------- صفحة المخزن (كل الشحنات) ----------
+function whPage() {
+  if (!S.recs) { load(); return head('مخزن الاستيراد', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; }
+  const today = N.cairoDate(), rows = [];
+  ships().forEach(r => { const w = r.x.wh || {}; stock(r.x).forEach(q => { if (q.rec || q.out || q.bal) rows.push({ r, q, loc: w.loc || '', name: w.name || '' }); }); });
+  const open = rows.filter(o => o.q.bal !== 0), val = open.reduce((a, o) => a + o.q.val, 0);
+  const th = h => `<th style="text-align:right;padding:8px;border-bottom:2px solid var(--line2)">${h}</th>`, td = v => `<td style="padding:8px;border-bottom:1px solid var(--line2)">${v}</td>`;
+  return head('مخزن الاستيراد', 'أرصدة الأصناف المستلمة من كل الشحنات بتكلفتها الواصلة، مع تنبيه الصلاحية.') + `<div style="margin-bottom:12px"><button class="btn g" data-im="print">طباعة</button></div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:16px">${kpi('أصناف لها رصيد', fmt(open.length))}${kpi('قيمة المخزون بالتكلفة (ر.س)', fmt(val))}${kpi('أرصدة منتهية الصلاحية', fmt(open.filter(o => o.q.ex && o.q.ex <= today && o.q.bal > 0).length))}</div>
+  <div class="card" style="overflow:auto">${rows.length ? `<table style="width:100%;border-collapse:collapse;direction:rtl"><thead><tr>${['الشحنة', 'الشركة', 'الصنف', 'المستودع', 'المستلم', 'الخارج', 'الرصيد', 'تكلفة الوحدة', 'قيمة الرصيد', 'الصلاحية'].map(th).join('')}</tr></thead><tbody>${rows.map(o => `<tr>${td(`<a class="more" href="#imp" data-im="open:${o.r.id}">${esc(o.r.x.no || '—')}</a>`)}${td(esc(N.coName(o.r.x.co)))}${td(esc(o.q.n || '—'))}${td(esc((o.loc || '—') + (o.name ? ' · ' + o.name : '')))}${td(fmt(o.q.rec))}${td(fmt(o.q.out))}${td('<b>' + fmt(o.q.bal) + '</b>')}${td(money(o.q.unit))}${td(money(o.q.val))}${td(o.q.ex ? tag(o.q.ex, o.q.ex <= today && o.q.bal > 0 ? 'bad' : '') : '—')}</tr>`).join('')}</tbody></table>` : '<div class="empty">لا توجد أرصدة بعد. سجّل الكمية المستلمة من تبويب «المخزن» داخل الشحنة.</div>'}</div>`;
+}
+
 // ---------- تأسيس المستورد ----------
 function setupPage() {
   const co = N.CO.cur === 'all' ? '' : N.CO.cur;
@@ -391,6 +451,8 @@ const setPath = (d, p, v) => {
   else if (k === 'f') { (x.fees ||= {})[a] = v; }
   else if (k === 'e') { x.ex[+a][b] = v; }
   else if (k === 'p') { x.pays[+a][b] = v; }
+  else if (k === 'w') { const w = (x.wh ||= { loc: '', name: '', date: '', rec: {}, mv: [] }); if (a === 'rec') (w.rec ||= {})[b] = v; else w[a] = v; }
+  else if (k === 'm') { ((x.wh ||= { rec: {}, mv: [] }).mv ||= [])[+a][b] = v; }
   else if (k === 'k') { (x.clr ||= {})[a] = v; }
   else if (k === 'c') { const o = ((x.checks ||= {})[a] ||= {}); o[b] = v; if (b === 'done' && v && !o.date) o.date = N.cairoDate(); }
 };
@@ -431,8 +493,8 @@ export function init(NG) {
   { const gi = P.findIndex(p => p[0] === 'g' && p[1] === 'نبضي والاستيراد'); if (gi >= 0) P[gi] = [P[gi][0], 'نبضي', P[gi][2]]; }
   let calc = null; { const fi = P.findIndex(p => p[0] === 'f_imp'); if (fi >= 0) { calc = P.splice(fi, 1)[0].slice(); calc[1] = 'حاسبة قرار الاستيراد'; } }
   let at = P.findIndex(p => p[0] === 'g' && p[1] === 'استيراد السيارات'); if (at < 0) at = P.findIndex(p => p[0] === 'g' && p[1] === 'الموارد البشرية'); if (at < 0) at = P.length;
-  P.splice(at, 0, ['g', 'الاستيراد والتخليص الجمركي', 0], ['imp_home', 'لوحة المتابعة', 'sales'], ['imp', 'الشحنات', 'card'], ['imp_rep', 'التقارير', 'sales'], ['imp_set', 'تأسيس المستورد', 'perms'], ['imp_guide', 'دليل الإجراءات', 'spark'], ...(calc ? [calc] : []));
-  N.V.imp_home = homePage; N.V.imp_rep = repPage;
+  P.splice(at, 0, ['g', 'الاستيراد والتخليص الجمركي', 0], ['imp_home', 'لوحة المتابعة', 'sales'], ['imp', 'الشحنات', 'card'], ['imp_wh', 'المخزن', 'card'], ['imp_rep', 'التقارير', 'sales'], ['imp_set', 'تأسيس المستورد', 'perms'], ['imp_guide', 'دليل الإجراءات', 'spark'], ...(calc ? [calc] : []));
+  N.V.imp_home = homePage; N.V.imp_rep = repPage; N.V.imp_wh = whPage;
   N.V.imp = () => { if (!S.recs) { load(); return head('الاستيراد والتخليص الجمركي', '') + '<div class="card empty"><span class="spin"></span> جارٍ التحميل…</div>'; } return S.sel && S.d ? detail() : dash(); };
   N.V.imp_set = setupPage; N.V.imp_guide = guidePage;
   const upd = () => { const e = $('impSum'); if (e && S.d) e.innerHTML = summaryHtml(S.d.x); const dl = $('impDirty'); if (dl) dl.textContent = S.dirty ? 'تغييرات غير محفوظة' : ''; const sd = $('impSetDirty'); if (sd) sd.textContent = S.setDirty ? 'تغييرات غير محفوظة' : ''; };
@@ -442,7 +504,7 @@ export function init(NG) {
     if (!S.d) return;
     if (p === 'x.stage' && ev.type === 'change') { const old = S.d.x.stage; S.d.x.stage = v; const miss = gateStage(S.d.x); if (miss.length && !confirm('لم تكتمل بنود ما قبل الشحن التالية:\n- ' + miss.map(m => m.t).join('\n- ') + '\n\nهل تريد نقل الشحنة رغم ذلك؟')) { S.d.x.stage = old; el.value = old; return; } S.dirty = true; N.render(); return; }
     setPath(S.d, p, v); S.dirty = true;
-    if (['x.line', 'x.cur', 'x.co', 'k.payMode'].includes(p) && ev.type === 'change') { N.render(); return; }
+    if ((['x.line', 'x.cur', 'x.co', 'k.payMode'].includes(p) || p.startsWith('w.rec.') || p.startsWith('m.')) && ev.type === 'change') { N.render(); return; }
     upd();
   };
   document.addEventListener('input', onEdit); document.addEventListener('change', ev => { if (ev.target.id === 'impUp' && ev.target.files[0]) { upload(ev.target.files[0]); ev.target.value = ''; return; } onEdit(ev); });
@@ -465,6 +527,8 @@ export function init(NG) {
       else if (a === 'delex') x.ex.splice(+arg, 1);
       else if (a === 'addp') (x.pays ||= []).push({ t: '', amt: '', date: '', st: '', note: '' });
       else if (a === 'delp') x.pays.splice(+arg, 1);
+      else if (a === 'addmv') ((x.wh ||= { loc: '', name: '', date: '', rec: {}, mv: [] }).mv ||= []).push({ d: '', i: '', t: '', q: '', ref: '', note: '' });
+      else if (a === 'delmv') x.wh.mv.splice(+arg, 1);
       else if (a === 'addlog') { const t = (($('impLogT') || {}).value || '').trim(); if (!t) return; (x.log ||= []).push({ at: Date.now(), d: N.cairoDate(), by: N.ME.name, t }); await saveShip(true); N.render(); return; }
       else if (a === 'deld') { if (!confirm('إزالة المستند من ملف الشحنة؟')) return; x.docs.splice(+arg, 1); }
       else return;
