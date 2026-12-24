@@ -225,6 +225,45 @@ export function shipCtx(x, today) {
   };
 }
 
+// ---------- الإنشاء التلقائي من المستندات ----------
+export function detectKind(t, name) {
+  const s = String(t || '') + ' ' + String(name || '');
+  if (/customs\s*invoice|فاتورة جمركية/i.test(s)) return 'فاتورة جمركية';
+  if (/customs\s*declaration|إقرار/i.test(s)) return 'إقرار جمركي';
+  if (/packing|قائمة تعبئة/i.test(s)) return 'قائمة تعبئة';
+  if (/waybill|lading|\bawb\b|\bb\/l\b|بوليصة/i.test(s)) return 'بوليصة شحن';
+  if (/origin|منشأ/i.test(s)) return 'شهادة منشأ';
+  if (/insurance|تأمين/i.test(s)) return 'وثيقة تأمين';
+  if (/conformity|مطابقة/i.test(s)) return 'شهادة مطابقة';
+  if (/lab|analysis|test report|تحليل/i.test(s)) return 'تقرير تحليل';
+  if (/authori[sz]ation|تفويض/i.test(s)) return 'تفويض من العلامة التجارية';
+  if (/receipt|payment|سداد/i.test(s)) return 'إيصال سداد';
+  if (/invoice|فاتورة/i.test(s)) return 'فاتورة تجارية';
+  return 'أخرى';
+}
+// يملأ الحقول الفارغة فقط مما قُرئ من المستندات، ولا يفترض أي قيمة غير مكتوبة فيها. يعيد ما ملأه.
+export function autofill(x) {
+  const filled = [], put = (k, v, label) => { if (v != null && v !== '' && !has(x[k])) { x[k] = v; filled.push(label); } };
+  const inv = lastOf(x, 'فاتورة تجارية'), bl = lastOf(x, 'بوليصة شحن');
+  put('supplier', rdv(inv, 'supplier') || rdv(bl, 'supplier'), 'المورد');
+  put('country', rdv(inv, 'origin_country') || rdv(lastOf(x, 'شهادة منشأ'), 'origin_country'), 'بلد المنشأ');
+  const cu = String(rdv(inv, 'currency') || '').toUpperCase(); if (CURS.includes(cu)) put('cur', cu, 'العملة');
+  put('incoterm', rdv(inv, 'incoterm'), 'شروط التسليم');
+  if (bl && !has(x.mode)) { const t = String(bl.rd.detected_type || ''); const m = /air/i.test(t) ? 'air' : /lading|sea|ocean/i.test(t) ? 'sea' : ''; if (m) { x.mode = m; filled.push('وسيلة الشحن'); } }
+  if (inv && !(x.lines || []).length && (inv.rd.items || []).length) {
+    x.lines = inv.rd.items.filter(i => i && (i.desc || i.qty)).map(i => ({ n: i.desc || '', q: i.qty == null ? '' : i.qty, up: i.unit_price == null ? '' : i.unit_price, hs: i.hs || '', duty: '', reg: '', ex: '', sp: '' }));
+    if (x.lines.length) filled.push('الأصناف (' + x.lines.length + ')');
+  }
+  return filled;
+}
+async function autoIngest(files) {
+  const x = S.d.x; if (!x.co || !x.line) { N.alertMsg('اختر الشركة المستوردة وخط الاستيراد أولًا ثم ارفع المستندات'); return; }
+  for (const f of files) await upload(f, true);
+  const filled = autofill(S.d.x); await saveShip(true);
+  S.msg = filled.length ? 'ملأ النظام من المستندات: ' + filled.join('، ') + '. راجع البيانات وأكمل الناقص (نسب الرسوم وسعر الصرف لا يُفترضان).' : (S.msg || 'رُفعت المستندات، ولم يُملأ شيء تلقائيًا؛ راجع «المستندات».');
+  S.busy = ''; N.render();
+}
+
 // ---------- المخزن ----------
 export const MVT = [['out_sale', 'خروج: بيع أو توزيع', -1], ['out_dmg', 'خروج: تالف أو منتهي الصلاحية', -1], ['out_ret', 'خروج: مرتجع للمورد', -1], ['in_adj', 'تسوية جرد بالزيادة', 1], ['out_adj', 'تسوية جرد بالنقص', -1]];
 export const WHLOC = ['مستودع جمركي', 'مستودع الشركة', 'مستودع طرف ثالث'];
@@ -357,7 +396,7 @@ function readCards(x, ro) {
 }
 function tabBody(x) {
   const ro = !canEdit();
-  if (S.tab === 'data') return `<div class="card"><h3>بيانات الشحنة</h3>${grid(
+  if (S.tab === 'data') return (ro ? '' : `<div class="card" style="margin-bottom:12px"><h3>ابدأ من المستندات</h3><div style="color:var(--mute);margin-bottom:8px">اختر الشركة والخط ثم ارفع ما لديك (فاتورة، بوليصة شحن، قائمة تعبئة…). يتعرف النظام على نوع كل مستند ويملأ بيانات الشحنة والأصناف بنفسه ويبيّن لك الفروقات.</div><label class="btn" style="cursor:pointer">${S.busy ? '<span class="spin"></span> ' + esc(S.busy) : 'رفع المستندات'}<input type="file" id="impMulti" multiple style="display:none" accept=".pdf,.png,.jpg,.jpeg,.webp"></label></div>`) + `<div class="card"><h3>بيانات الشحنة</h3>${grid(
     fld('الشركة المستوردة', sv('x.co', x.co, cos().map(c => [c, N.coName(c)]), 'اختر الشركة')) + fld('خط الاستيراد', sv('x.line', x.line, Object.entries(LINES), 'اختر الخط')) + fld('المرحلة', sv('x.stage', x.stage, STG)) +
     fld('المورد أو المصنّع', iv('x.supplier', x.supplier)) + fld('بلد المنشأ', iv('x.country', x.country)) + fld('وسيلة الشحن', sv('x.mode', x.mode, Object.entries(MODES), 'اختر')) + fld('شروط التسليم (Incoterms)', iv('x.incoterm', x.incoterm, { ph: 'مثال: FOB' })) +
     fld('ميناء أو مطار الشحن', iv('x.pol', x.pol)) + fld('منفذ الدخول إلى المملكة', iv('x.pod', x.pod)) + fld('موعد الشحن المتوقع', iv('x.etd', x.etd, { type: 'date' })) + fld('موعد الوصول المتوقع', iv('x.eta', x.eta, { type: 'date' })) +
@@ -591,8 +630,8 @@ async function saveSet() {
   const rec = { id: 'erp_impset_' + co, erp: 'imp_set', erpLabel: 'تأسيس المستورد', company_id: co, file: 'تأسيس المستورد', type: 'تأسيس المستورد', dir: 'none', at: old ? old.at : Date.now(), by: N.ME.name, done: true, total: 0, result: '{}', plan: true, x: { ...cur, co } };
   await N.setDoc(N.doc(N.col('adm_docs'), rec.id), rec); S.recs = [rec, ...(S.recs || []).filter(r => r.id !== rec.id)]; S.setDirty = false; N.audit('تحديث تأسيس المستورد: ' + N.coName(co)); N.alertMsg('✓ حُفظ', true); N.render();
 }
-async function upload(file) {
-  const x = S.d.x, kind = ($('impDk') || {}).value || 'أخرى';
+async function upload(file, auto) {
+  const x = S.d.x; let kind = auto ? 'أخرى' : (($('impDk') || {}).value || 'أخرى');
   if (file.size > 15 * 1024 * 1024) { N.alertMsg('الحد الأقصى لحجم الملف 15 ميجابايت'); return; }
   if (!x.no) { const ok = await saveShip(true); if (!ok) return; }
   S.busy = 'جارٍ الرفع…'; N.render();
@@ -600,10 +639,11 @@ async function upload(file) {
     const path = 'imp/' + S.d.id + '/' + Date.now() + '_' + file.name.replace(/[^\w.\-\u0600-\u06FF]/g, '_'), ref = storageRef(getStorage(N.app), path);
     await new Promise((ok, no) => { const t = uploadBytesResumable(ref, file, { contentType: file.type || 'application/octet-stream' }); t.on('state_changed', null, no, ok); });
     const entry = { name: file.name, kind, url: await getDownloadURL(ref), path, at: Date.now(), by: N.ME.name };
-    if (READ_KINDS.includes(kind) && N.ai && /\.(pdf|png|jpe?g|webp)$/i.test(file.name)) {
+    if ((auto || READ_KINDS.includes(kind)) && N.ai && /\.(pdf|png|jpe?g|webp)$/i.test(file.name)) {
       S.busy = 'جارٍ قراءة المستند…'; N.render();
       try {
-        const r = await N.ai('impRead', { data: await N.b64(file), mimeType: file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'image/jpeg'), kind, fileName: file.name });
+        const r = await N.ai('impRead', { data: await N.b64(file), mimeType: file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'image/jpeg'), kind: auto ? '' : kind, fileName: file.name });
+        if (auto) entry.kind = detectKind(r.detected_type, file.name);
         entry.rd = r; entry.rd0 = JSON.parse(JSON.stringify(r));
         entry.read = { party: r.supplier || '', date: r.date || '', currency: r.currency || '', total: num(r.total), summary: r.notes || '' };
       } catch (e) {
@@ -639,7 +679,7 @@ export function init(NG) {
     if ((['x.line', 'x.cur', 'x.co', 'k.payMode'].includes(p) || p.startsWith('w.rec.') || p.startsWith('m.') || p.startsWith('d.')) && ev.type === 'change') { N.render(); return; }
     upd();
   };
-  document.addEventListener('input', onEdit); document.addEventListener('change', ev => { if (ev.target.id === 'impUp' && ev.target.files[0]) { upload(ev.target.files[0]); ev.target.value = ''; return; } onEdit(ev); });
+  document.addEventListener('input', onEdit); document.addEventListener('change', ev => { if (ev.target.id === 'impMulti' && ev.target.files.length) { const fs = [...ev.target.files]; ev.target.value = ''; autoIngest(fs); return; } if (ev.target.id === 'impUp' && ev.target.files[0]) { upload(ev.target.files[0]); ev.target.value = ''; return; } onEdit(ev); });
   document.addEventListener('click', async ev => {
     const b = ev.target.closest('[data-im]'); if (!b) return; const [a, ...r] = b.dataset.im.split(':'), arg = r.join(':');
     try {
