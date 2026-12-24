@@ -47,6 +47,7 @@ function lv(k) {
   if (k.startsWith('f_')) k = 'finance';
   if (k.startsWith('car_')) k = 'cars';
   if (k.startsWith('hr_')) k = 'hr';
+  if (k.startsWith('imp')) k = 'imp';
   if (k === 'perms' || k === 'next' || k === 'companies') return 0;
   if (k === 'myreq') return ME.emp ? 1 : 0;
   const a = ME.acc; if (!a || a.active === false) return 0;
@@ -257,7 +258,7 @@ V.next = () => head('المراحل القادمة', 'هذه هي المرحلة
 
 // ---------------- الصلاحيات (للمدير العام) ----------------
 const P = { list: null, audit: null, sel: '', err: '' };
-const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['docs', 'المستندات الذكية'], ['finance', 'مالية الشركات'], ['cars', 'استيراد السيارات'], ['apps', 'جميع البرامج']];
+const PERM_PAGES = [['home', 'لوحة القيادة'], ['team', 'الفريق والحضور'], ['contracts', 'متابعة العقود'], ['sales', 'مسار المبيعات'], ['meetings', 'الاجتماعات'], ['settle', 'تسويات مقدمي الخدمة'], ['approvals', 'مركز الموافقات'], ['hr', 'ملفات الموظفين'], ['payroll', 'الرواتب'], ['docs', 'المستندات الذكية'], ['finance', 'مالية الشركات'], ['cars', 'استيراد السيارات'], ['imp', 'الاستيراد والتخليص'], ['apps', 'جميع البرامج']];
 async function loadPerms() {
   try {
     const [a, l] = await Promise.all([getDocs(col('adm_access')), getDocs(col('adm_audit')).catch(() => null)]);
@@ -283,7 +284,7 @@ V.perms = () => {
     <fieldset class="cbx"><legend>نطاق الشركات (إلزامي)</legend>${COMPANIES.map(c => `<label><input type="checkbox" name="pCo" value="${c[0]}" ${(A.cos || []).includes(c[0]) ? 'checked' : ''}> ${c[1]}</label>`).join('')}</fieldset>
     <fieldset class="cbx"><legend>الأقسام (اتركها فارغة لكل الأقسام)</legend>${[...new Set([...emps.map(e => e.department || 'غير محدد'), ...COMPANIES.flatMap(c => c[2] || [])])].map(d => `<label><input type="checkbox" name="pDep" value="${esc(d)}" ${(A.deps || []).includes(d) ? 'checked' : ''}> ${esc(d)}</label>`).join('')}</fieldset>
     <label style="display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:14px"><input type="checkbox" id="pSal" ${A.sal ? 'checked' : ''} style="width:18px;height:18px"> يرى الرواتب وبيانات الموظفين المالية</label>
-    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${(['approvals', 'hr', 'payroll', 'docs', 'cars'].includes(p[0]) ? LV : LV.slice(0, 2)).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
+    <table class="pm"><tbody>${PERM_PAGES.map(p => `<tr><td style="padding:6px 0">${p[1]}</td><td style="padding:6px 0"><select name="pPerm" data-k="${p[0]}">${(['approvals', 'hr', 'payroll', 'docs', 'cars', 'imp'].includes(p[0]) ? LV : LV.slice(0, 2)).map((l, i) => `<option value="${i}" ${(+((A.perms || {})[p[0]] || 0)) === i ? 'selected' : ''}>${l}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
     <p style="color:var(--mute);font-size:12.5px">مركز الموافقات: «يعتمد» تتيح قبول الطلبات ورفضها. ملفات الموظفين والرواتب: لا تظهر إلا مع تفعيل «يرى الرواتب»، و«يعدّل» تتيح التعديل. صفحات الـCRM تتطلب وجود «نبضي» ضمن نطاق الشركات.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" id="pSave">حفظ الصلاحيات</button>${P.list[accId(sel)] && P.list[accId(sel)].active !== false ? '<button class="btn g" id="pOff" style="color:var(--bad)">إيقاف الدخول</button>' : ''}<button class="btn g" data-psel="">إغلاق</button></div>`
     : '<h3>تعديل الصلاحيات</h3><div class="empty">اختر موظفًا من القائمة لمنحه دخولًا أو تعديل صلاحياته.</div>'}</div>
@@ -1094,7 +1095,7 @@ function enter(name, role) {
   $('meName').textContent = name; $('meRole').textContent = role; $('meAv').textContent = String(name || 'م').trim().slice(0, 1);
   render(); if (!ME.basic) loadAll();
 }
-const NG = { aiRead: aiReadFile, upload: uploadFile,
+const NG = { app, aiRead: aiReadFile, upload: uploadFile,
   get ME() { return ME; }, get CO() { return CO; }, get FIN() { return FIN; }, get FX() { return FX; }, get HR() { return HR; }, get X() { return X; }, get DC() { return DC; }, get COMPANIES() { return COMPANIES; }, V, PAGES,
   esc, sar, fmt, kfmt, inp, $, mLabel, lastMonths, coName, toSar, nm, pnum, cairoDate, lv, allowedCos, dirOf, render: () => render(), alertMsg: (m, ok) => alertMsg(m, ok), audit: w => audit(w),
   setDoc, doc, col, getDocs, loadJS, XLSX_URL, svc, aiCall, transcribe: async (blob, hints) => { const { blobToBase64 } = await import('./stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; }, voiceOk: () => lv('meetings') >= 2 && !$('app').classList.contains('hidden'), meName: () => ME.name, onMeetingCreated: () => { delete X.meetingsAll; render(); }, finLoad, finBusy, finSeries, finChart, donut, bar, monthPick, canPayRead, loadPayAll, people: () => people(), loadHr: () => loadHr(), onApproved: null, onBeforeRender: null
@@ -1102,6 +1103,7 @@ const NG = { aiRead: aiReadFile, upload: uploadFile,
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
 ERPM = await import('./erp.js?v=20261221d'); ERPM.init(NG);
 try { NG.erp = ERPM.api; const CARSM = await import('./cars.js?v=20261221d'); CARSM.init(NG); } catch (e) { console.warn('cars', e); }
+try { const IMPM = await import('./imp.js?v=20261224a'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
 try { const VOICEM = await import('./voice.js?v=20261216d'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
