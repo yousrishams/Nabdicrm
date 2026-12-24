@@ -36,6 +36,8 @@ function doPost(e) {
     if (body.action === 'contractsAll') return json({ ok: true, result: contractsData_() });
     if (body.action === 'meetingsAll') return json({ ok: true, result: meetingsFor_(user, body) });
     if (body.action === 'analyze') return json({ ok: true, result: analyzeDoc_(body, user) });
+    if (body.action === 'impRead') return json({ ok: true, result: impRead_(body, user) });
+    if (body.action === 'impAsk') return json({ ok: true, result: impAsk_(body, user) });
     if (body.action === 'voiceMeetingParse') return json({ ok: true, result: voiceMeetingParse_(body) });
     if (body.action === 'voiceMeetingCreate') return json({ ok: true, result: voiceMeetingCreate_(body, user) });
     if (body.action === 'transcribe') return json({ ok: true, result: transcribe_(body) });
@@ -485,6 +487,77 @@ function analyzeDoc_(b, user) {
   r.analyzedBy = user.email || '';
   return r;
 }
+
+// ================= (4ب) الاستيراد والتخليص الجمركي: قراءة المستندات والمساعد =================
+function claudeCall_(content, system, maxTokens) {
+  const apiKey = prop('ANTHROPIC_API_KEY'); if (!apiKey) throw new Error('لم يتم إعداد مفتاح Claude بعد');
+  const payload = { model: CFG.model, max_tokens: maxTokens || 4000, messages: [{ role: 'user', content }] }; if (system) payload.system = system;
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify(payload) });
+  const out = JSON.parse(res.getContentText());
+  if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
+  return { text: (out.content || []).filter(c => c.type === 'text').map(c => c.text).join(''), stop: out.stop_reason };
+}
+const IMP_KINDS_ = {
+  'فاتورة تجارية': 'Commercial Invoice',
+  'بوليصة شحن': 'Bill of Lading أو Air Waybill',
+  'شهادة منشأ': 'Certificate of Origin',
+  'قائمة تعبئة': 'Packing List',
+  'وثيقة تأمين': 'Insurance certificate',
+  'شهادة مطابقة': 'Certificate of Conformity',
+  'تقرير تحليل': 'Lab test report',
+  'تفويض من العلامة التجارية': 'Brand authorization letter',
+  'إقرار جمركي': 'Customs declaration',
+  'فاتورة جمركية': 'Customs invoice',
+  'إيصال سداد': 'Payment receipt'
+};
+/** قراءة مستند استيراد وإرجاع حقول منظمة مع درجة الثقة لكل حقل — لا تخمين أبدًا */
+function impRead_(b, user) {
+  if (!b.data) throw new Error('لا يوجد ملف');
+  if (String(b.data).length > CFG.maxFileBytes * 1.4) throw new Error('حجم الملف أكبر من المسموح (15 ميجابايت)');
+  const type = String(b.mimeType || '').toLowerCase(), content = [];
+  if (type.includes('pdf')) content.push({ type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: b.data } });
+  else if (/image\/(png|jpe?g|gif|webp)/.test(type)) content.push({ type: 'image', source: { type: 'base64', media_type: type.replace('jpg', 'jpeg'), data: b.data } });
+  else throw new Error('نوع الملف غير مدعوم');
+  const kind = IMP_KINDS_[b.kind] || 'مستند استيراد';
+  content.push({ type: 'text', text: [
+    'أنت مدقق مستندات استيراد وتخليص جمركي. المستند المتوقع: ' + kind + ' (اسم الملف: ' + String(b.fileName || '').slice(0, 150) + ').',
+    'استخرج الحقول التالية وأعد كائن JSON فقط بلا أي نص قبله أو بعده:',
+    '{"detected_type":"النوع الفعلي الذي تراه في المستند","matches_expected":true,"doc_no":"","date":"YYYY-MM-DD","supplier":"اسم البائع أو الشاحن","buyer":"اسم المشتري أو المرسل إليه","currency":"SAR|USD|EUR|...","total":0,"incoterm":"","origin_country":"","hs_codes":[""],"items":[{"desc":"","qty":0,"unit_price":0,"amount":0,"hs":""}],"packages":0,"gross_weight":0,"net_weight":0,"weight_unit":"kg","bl_or_awb_no":"","container_no":"","vessel_or_flight":"","port_loading":"","port_discharge":"","vins":[""],"expiry_dates":[""],"stamps_or_signatures":"present|missing|unclear","confidence":{"اسم_الحقل":"high|low"},"unreadable":["حقول موجودة لكنها غير مقروءة"],"notes":"ملاحظات قصيرة بالفصحى"}',
+    'قواعد صارمة: انقل الأرقام والأسماء كما هي حرفيًا. إذا لم يرد الحقل في المستند اجعله null ولا تستنتجه. لا تحسب مجاميع من عندك: إن لم يُكتب الإجمالي فاجعله null. ضع في confidence قيمة low لأي حقل شككت في قراءته (خط غير واضح، ختم فوق النص، صورة منخفضة الجودة). إن كان المستند غير النوع المتوقع فاجعل matches_expected=false.'
+  ].join('\n') });
+  const r = claudeCall_(content, '', 6000), res = parseLoose_(r.text);
+  if (!res) throw new Error('تعذّرت قراءة نتيجة التحليل، أعد المحاولة بصورة أوضح');
+  res.readBy = user.email || ''; return res;
+}
+const IMP_KB_ = [
+  'قاعدة معرفة (مصدرها صفحات رسمية سعودية، وبعض البنود تحتاج تأكيدًا):',
+  '- كل التخليص يتم عبر منصة فسح (هيئة الزكاة والضريبة والجمارك). التسجيل يلزمه سجل تجاري. توكيل مخلص جمركي اختياري.',
+  '- المستندات الأساسية: الفاتورة التجارية، بوليصة الشحن أو الجوي، شهادة المنشأ، وغالبًا قائمة التعبئة.',
+  '- تقديم الإقرار: توصي الهيئة بـ72 ساعة قبل الوصول، وتعليماتها المنشورة تشترط 48 ساعة على الأقل.',
+  '- سابر: شهادة مطابقة المنتج PCoC وشهادة الشحنة SCoC؛ وتُطلب شهادة الشحنة قبل تقديم الإقرار منذ أكتوبر 2025 بحسب مصدر تجاري.',
+  '- الرمز الجمركي 12 رقمًا. أغلب البنود 5% على قيمة CIF وبعضها أعلى أو معفى. ضريبة القيمة المضافة 15% على (CIF + الرسم).',
+  '- تأجيل الرسوم 30 يومًا بضمان بنكي أو بعد تقديم البيان. وبموافقة الهيئة يمكن الإبلاغ عن ضريبة الاستيراد في الإقرار الضريبي.',
+  '- مستحضرات التجميل: تسجيل المنتج في نظام غد، وشهادة مطابقة لكل إرسالية عبر فسح الغذاء والدواء، وترخيص منشأة ومستودع، ومنع مشتقات شحم الخنزير. المنتج غير المسجل يحتاج إذن استيراد قبل الوصول.',
+  '- المركبات: شهادة مطابقة الطراز PCoC وشهادة الشحنة SCoC عبر سابر، وشهادة كفاءة الطاقة. ضوابط الهيئة المنشورة موجّهة للأفراد (عمر الطراز حتى 5 سنوات)، وانطباقها على الاستيراد التجاري للبيع يُؤكَّد مع الجهة.',
+  '- الخطأ في التصنيف أو القيمة أو المنشأ مخالفة، ويمكن الإفصاح الطوعي عنه قبل اكتشاف الهيئة. القرار الجمركي المسبق يخفف الشك في التصنيف والقيمة.'
+].join('\n');
+/** مساعد القسم: يجيب من بيانات الشحنة وقاعدة المعرفة فقط ويحذّر من الأخطاء */
+function impAsk_(b, user) {
+  const q = String(b.question || '').slice(0, 1500); if (!q) throw new Error('اكتب سؤالك');
+  const hist = (Array.isArray(b.history) ? b.history : []).slice(-6).map(h => (h.role === 'user' ? 'المستخدم: ' : 'المساعد: ') + String(h.text || '').slice(0, 800)).join('\n');
+  const system = [
+    'أنت مساعد استيراد وتخليص جمركي داخل نظام إدارة شركة سعودية. المستخدم مدير مالي ليست لديه خلفية جمركية، فاشرح ببساطة وبالفصحى المبسطة وبدون مصطلحات إلا مع شرحها.',
+    'مهمتك: تعريف المستخدم بالصواب من الخطأ ومنع وقوعه في المخالفات. أجب فقط من (1) بيانات الشحنة المرفقة و(2) قاعدة المعرفة أدناه. لا تخترع أرقامًا ولا نسب رسوم ولا شروطًا. إن لم تكن متأكدًا فقل: «يُؤكَّد مع مخلص جمركي مرخّص أو هيئة الزكاة والضريبة والجمارك (19993)» ولا تخمّن.',
+    'لا تقدّم قرارًا نهائيًا في التصنيف الجمركي أو القيمة، بل وجّه إلى المخلص أو القرار الجمركي المسبق.',
+    'قدّم الخطر الأهم أولًا، ثم ما يجب فعله بخطوات قصيرة. لا تطل. أعد JSON فقط: {"answer":"","risks":["خطر قصير"],"next":["إجراء قصير"],"confirm":["ما يحتاج تأكيدًا من جهة رسمية"]}',
+    IMP_KB_
+  ].join('\n');
+  const ctx = JSON.stringify(b.context || {}).slice(0, 14000);
+  const r = claudeCall_([{ type: 'text', text: 'بيانات الشحنة والنظام:\n' + ctx + '\n\n' + (hist ? 'المحادثة السابقة:\n' + hist + '\n\n' : '') + 'سؤال المستخدم: ' + q }], system, 2500);
+  const res = parseLoose_(r.text) || { answer: String(r.text || '').slice(0, 1500), risks: [], next: [], confirm: [] };
+  return res;
+}
+
 /** استخراج JSON من رد النموذج حتى لو كان داخل أسوار ``` أو مقطوعًا في آخره */
 function parseLoose_(text) {
   let t = String(text || '').replace(/```(?:json)?/gi, ''); const a = t.indexOf('{'); if (a < 0) return null; t = t.slice(a);
