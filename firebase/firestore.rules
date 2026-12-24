@@ -52,8 +52,8 @@ service cloud.firestore {
 
     // المدخل الإداري: أرشيف المستندات الذكية
     match /artifacts/{workspaceId}/public/data/adm_docs/{id} {
-      allow read: if isMgrAcct() || admLevel(workspaceId, 'docs') >= 1;
-      allow write: if isMgrAcct() || admLevel(workspaceId, 'docs') >= 2;
+      allow read: if isMgrAcct() || admLevel(workspaceId, 'docs') >= 1 || (admLevel(workspaceId, 'imp') >= 1 && resource.data.get('erp', '') in ['imp_ship', 'imp_set']);
+      allow write: if isMgrAcct() || admLevel(workspaceId, 'docs') >= 2 || (admLevel(workspaceId, 'imp') >= 2 && request.resource.data.get('erp', '') in ['imp_ship', 'imp_set']);
     }
 
     // المدخل الإداري: شركات المجموعة وأقسامها — يقرؤها أصحاب الحسابات، ولا يعدّلها إلا المدير العام
