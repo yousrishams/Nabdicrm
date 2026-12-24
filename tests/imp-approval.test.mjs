@@ -1,6 +1,6 @@
 // اختبار اعتماد مستندات الشحنة، وانتقال المراحل، ودمج الحفظ المتزامن
 import assert from 'assert';
-import { STG, CHK, docSig, apprState, stageReq, stageGapsTo, nextStage, advance, mergeShip, nextStep } from '../admin/imp.js';
+import { STG, CHK, docSig, apprState, stageReq, stageGapsTo, nextStage, advance, mergeShip, nextStep, guard } from '../admin/imp.js';
 const T = '2026-12-24', cp = o => JSON.parse(JSON.stringify(o)), I = n => STG.indexOf(n);
 const ship = () => ({ co: 'imp', line: 'care', stage: STG[0], lines: [{ n: 'كريم', q: 10, up: 5 }], pays: [], checks: {}, docs: [{ kind: 'فاتورة تجارية', name: 'a.pdf', at: 1, path: 'p1', rd: { total: 50, date: '2026-12-10' } }], clr: {}, wh: { rec: {}, mv: [] }, log: [] });
 const tick = (x, w) => [...CHK.common, ...CHK.care].filter(c => w.includes(c[4])).forEach(c => { x.checks[c[0]] = { done: true }; });
@@ -39,4 +39,6 @@ const appr = x => { x.appr = { st: 'approved', by: 'المدير', at: 5, sig: d
   m.docs.shift(); r = mergeShip(b, m, t); assert.deepEqual(r.x.docs.map(d => d.path).sort(), ['pm', 'pt']); m.supplier = 'أ'; t.supplier = 'ب'; r = mergeShip(b, m, t); assert.equal(r.x.supplier, 'أ'); assert.deepEqual(r.clash, ['المورد']); }
 // قرار أحدث يغلب
 { const b = ship(), m = cp(b), t = cp(b); m.appr = { st: 'pending', reqAt: 3 }; t.appr = { st: 'returned', at: 8, reqAt: 2 }; assert.equal(mergeShip(b, m, t).x.appr.st, 'returned'); }
+// حارس الأخطاء لا يكرر الفرق نفسه
+{ const x = ship(); x.no = 'IMP-IMP-0001'; x.docs.push({ kind: 'بوليصة شحن', name: 'b', at: 2, path: 'p2', rd: { packages: 40 } }, { kind: 'قائمة تعبئة', name: 'c', at: 3, path: 'p3', rd: { packages: 42 } }); const g = guard(x, T).map(i => i.m); assert.equal(new Set(g).size, g.length); assert.equal(g.filter(m => m.includes('عدد الطرود')).length, 1); }
 console.log('✓ اعتماد الشحنات: كل الاختبارات نجحت');
