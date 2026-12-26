@@ -1,7 +1,7 @@
 // نماذج الاستيراد: تعبئة من بيانات الشحنة، وإظهار الناقص، ثم الطباعة أو الحفظ PDF.
 // المواصفة في imp-forms-spec.js، وفيها: المفتاح نفسه يعني المعلومة نفسها في كل النماذج.
-import SPEC from './imp-forms-spec.js?v=20261226a';
-import { param } from './imp-rules.js?v=20261226a';
+import SPEC from './imp-forms-spec.js?v=20261226b';
+import { param } from './imp-rules.js?v=20261226b';
 export { SPEC };
 export const FORMS = SPEC.forms;
 export const formById = id => FORMS.find(f => f.id === id);
