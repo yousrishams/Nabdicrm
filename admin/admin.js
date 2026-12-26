@@ -926,8 +926,9 @@ function approvalsBlock() {
   if (canAp) ctrWait.forEach(c => it.push(`<div class="ap"><span class="apb">عقد</span><div style="flex:1;min-width:0"><b>${esc(c.trade || c.name)}</b><small>عقد انضمام ${esc(c.no || '')} — أعدّه ${esc(c.staff || '—')}</small></div><a class="btn" style="min-height:34px" href="#ctrapp">مراجعة واعتماد</a></div>`));
   if (payReady) it.push(`<div class="ap"><span class="apb">رواتب</span><div style="flex:1"><b>مسير رواتب ${esc(mLabel(m, 1))}</b><small>أعدّه ${esc(pay.updatedBy || '—')}</small></div><a class="btn" style="min-height:34px" href="#payroll">مراجعة</a></div>`);
   const impP = NG.impPend ? NG.impPend() : null; (impP || []).forEach(r => it.push(`<div class="ap"><span class="apb">شحنة</span><div style="flex:1;min-width:0"><b>مستندات الشحنة ${esc(r.no)}</b><small>${esc(r.sup)}${r.sup ? ' — ' : ''}${r.n} مستندات — أرسلها ${esc(r.by)}</small></div><button class="btn" data-im="open:${esc(r.id)}" style="min-height:34px">مراجعة واعتماد</button></div>`));
-  if (!canAp && !canPay && lv('approvals') < 1 && !impP) return '';
-  return `<div class="card"><h3>بانتظار اعتمادك <span class="tag ${it.length ? 'warn' : 'ok'}">${loading && !it.length ? '…' : it.length}</span></h3>${loading && !it.length ? '<div class="empty"><span class="spin"></span> جارٍ التحميل…</div>' : it.length ? `<div class="aps">${it.slice(0, 8).join('')}</div>${it.length > 8 ? `<a href="#approvals" class="more">عرض الكل (${it.length})</a>` : ''}` : '<div class="allok">✓ لا يوجد ما ينتظر اعتمادك</div>'}</div>`;
+  const impU = NG.impUrgent ? NG.impUrgent() : [], urg = impU.length ? `<div class="card"><h3>عاجل في الاستيراد <span class="tag bad">${impU.length}</span></h3>${impU.slice(0, 3).map(a => `<div style="padding:7px 0;border-bottom:1px solid var(--line2)">${esc(a.m)}</div>`).join('')}<a class="more" href="#imp_home">فتح متابعة الاستيراد${impU.length > 3 ? ` (${impU.length})` : ''}</a></div>` : '';
+  if (!canAp && !canPay && lv('approvals') < 1 && !impP) return urg;
+  return `${urg ? `<div style="display:grid;gap:16px">${urg}` : ''}<div class="card"><h3>بانتظار اعتمادك <span class="tag ${it.length ? 'warn' : 'ok'}">${loading && !it.length ? '…' : it.length}</span></h3>${loading && !it.length ? '<div class="empty"><span class="spin"></span> جارٍ التحميل…</div>' : it.length ? `<div class="aps">${it.slice(0, 8).join('')}</div>${it.length > 8 ? `<a href="#approvals" class="more">عرض الكل (${it.length})</a>` : ''}` : '<div class="allok">✓ لا يوجد ما ينتظر اعتمادك</div>'}</div>${urg ? '</div>' : ''}`;
 }
 function groupHome() {
   if (!canFin()) return head('لوحة القيادة', '') + (approvalsBlock() || '<div class="card empty">لا توجد عناصر تتطلب إجراءً منك الآن.</div>');
@@ -1104,7 +1105,7 @@ const NG = { app, aiRead: aiReadFile, upload: uploadFile, ai: aiCall, b64,
 HRSAM = await import('./hrsa.js?v=20261215n'); HRSAM.init(NG);
 ERPM = await import('./erp.js?v=20261221d'); ERPM.init(NG);
 try { NG.erp = ERPM.api; const CARSM = await import('./cars.js?v=20261221d'); CARSM.init(NG); } catch (e) { console.warn('cars', e); }
-try { const IMPM = await import('./imp.js?v=20261224g'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
+try { const IMPM = await import('./imp.js?v=20261226a'); IMPM.init(NG); } catch (e) { console.warn('imp', e); }
 try { const VOICEM = await import('./voice.js?v=20261216d'); VOICEM.init(NG); } catch (e) { console.warn('voice', e); }
 onAuthStateChanged(auth, async user => {
   if (!user) { showLogin(); signInAnonymously(auth).catch(() => {}); return; }
