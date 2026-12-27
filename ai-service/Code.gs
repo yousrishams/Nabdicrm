@@ -358,9 +358,12 @@ function financeMonthly_() {
   return { months: Object.keys(m).sort().map(k => { const r = m[k]; ['sales', 'commission', 'commNet', 'unpaid'].forEach(f => r[f] = Math.round(r[f] * 100) / 100); return r; }) };
 }
 
-// ===== قفل بريفات الاجتماعات: كل موظفة تتسلّم بريفاتها فقط، والمشرف بريفات فريقه، والمدير الكل =====
+// ===== قفل بريفات الاجتماعات: كل موظفة تتسلّم بريفاتها فقط، والمدير الكل =====
+// من المشرفين لا ترى بريفات الآخرين إلا المشرفة المحددة هنا (بقرار المدير في 27 ديسمبر 2026: يمنى فقط)، وتراها لكل الاجتماعات
+// كبريد البريف. باقي المشرفين يرون بريفات اجتماعاتهم هم فقط. المطابقة بمعرّف حساب الموظفة لا باسمها.
 // تُقرأ بيانات الموظفين بصلاحية حساب المستخدم نفسه (قواعد قاعدة البيانات)، ولا يُرسل للمتصفح إلا المسموح له
 const MGR_EMAIL_ = 'yousri.shams@gmail.com', STAFF_DOMAIN_ = 'staff.nabdicrm.app';
+const BRIEF_ALL_SUP_IDS_ = ['emp_1787322429525']; // يمنى
 const nn_ = v => String(v || '').normalize('NFKC').replace(/[\u064B-\u0670\u065F\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim().toLowerCase();
 function fsGet_(path, idToken) {
   const base = `https://firestore.googleapis.com/v1/projects/${CFG.projectId}/databases/(default)/documents/artifacts/${CFG.appId}/public/data/`;
@@ -392,21 +395,18 @@ function meetingsFor_(user, body) {
   const emps = meetEmployees_(user.idToken);
   const ms = fsGet_('settings/meetStaff', user.idToken), map = (ms && fsObj_(ms).map) || {};
   const tag = b => Object.assign({}, b, { ownerId: briefOwnerId_(b.staff, emps, map) });
+  // علامة «انعقد الاجتماع» فقط (التاريخ واسم العميل والعنوان، بلا محتوى البريف) حتى تبقى شاشة الاجتماعات صحيحة لمن لا يرى البريف
+  const held = data.briefs.map(b => ({ date: b.date, client: b.client, title: b.title }));
+  const out = (briefs, scope, me) => ({ meetings: data.meetings, briefs, held, at: data.at, scope, me });
   let me = null;
   if (email === MGR_EMAIL_) {
     // معاينة المدير بعين موظف معيّن (للتجربة فقط)
-    if (!body.asEmp) return { meetings: data.meetings, briefs: data.briefs.map(tag), at: data.at, scope: 'all' };
+    if (!body.asEmp) return out(data.briefs.map(tag), 'all');
     me = emps.find(e => e.id === body.asEmp); if (!me) throw new Error('الموظف غير موجود');
   } else me = emps.find(e => staffEmail_(e) === email);
-  if (!me) return { meetings: data.meetings, briefs: [], at: data.at, scope: 'none' };
-  const lvl = lvl_(me); if (lvl === 'manager') return { meetings: data.meetings, briefs: data.briefs.map(tag), at: data.at, scope: 'all' };
-  const ids = new Set([me.id]);
-  if (lvl === 'supervisor') {
-    let extra = ''; try { const sc = fsGet_('supScope/' + encodeURIComponent(me.id), user.idToken); extra = (sc && fsObj_(sc).dept) || ''; } catch (e) {}
-    const depts = [me.department, extra].filter(Boolean);
-    emps.forEach(e => { if (e.id !== me.id && lvl_(e) === 'employee' && depts.indexOf(e.department) >= 0) ids.add(e.id); });
-  }
-  return { meetings: data.meetings, briefs: data.briefs.map(tag).filter(b => b.ownerId && ids.has(b.ownerId)), at: data.at, scope: lvl === 'supervisor' ? 'team' : 'own', me: me.id };
+  if (!me) return out([], 'none');
+  if (lvl_(me) === 'manager' || BRIEF_ALL_SUP_IDS_.indexOf(me.id) >= 0) return out(data.briefs.map(tag), 'all', me.id);
+  return out(data.briefs.map(tag).filter(b => b.ownerId === me.id), 'own', me.id);
 }
 
 // ================= (4) برنامج اجتماعات نبضي (قراءة فقط) =================
