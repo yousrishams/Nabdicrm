@@ -91,6 +91,7 @@ function applyAction(r, s) {
   if (r.nextDate) { put('aNextDate', r.nextDate, 'موعد المتابعة', s); put('aNextTime', r.nextTime, 'وقت المتابعة', s); }
   if (r.alsoWa === 'yes') { $('aAlsoWa').checked = true; s.filled.push('واتساب إضافي'); }
   s.q = r.unclear || [];
+  if (N.afterFill) N.afterFill(); // إظهار خانات الإجراء المختار
 }
 function applyClient(r, s) {
   ['cfName', 'cfPhone', 'cfEntity', 'cfCity'].forEach(unmark);

@@ -8,7 +8,7 @@
 <title>نبضي CRM</title>
 <link href="../vendor/cairo/cairo.css" rel="stylesheet">
 <link rel="stylesheet" href="../vendor/fontawesome/css/all.min.css">
-<link rel="stylesheet" href="./app.css?v=274">
+<link rel="stylesheet" href="./app.css?v=275">
 </head>
 <body>
 
@@ -63,6 +63,7 @@
       <div class="frow mgrsup hidden" style="margin-bottom:8px"><button class="btn line sm" id="dashMeet"><i class="fa-solid fa-video"></i> فتح برنامج الاجتماعات</button></div>
       <div class="card hidden" id="supDailyDash"></div>
       <div class="card actioncenter" id="mgrActionCenter"></div>
+      <div class="card actioncenter hidden" id="lostMgr"></div>
       <div class="card actioncenter daily hidden" id="assistTeam"></div>
       <div class="card actioncenter hidden" id="briefsCardMgr"></div>
       <div class="card actioncenter hidden" id="smartReviewMgr"></div>
@@ -235,13 +236,14 @@
         <button class="btn primary sm" id="dupScan"><i class="fa-solid fa-magnifying-glass"></i> بحث عن المكرر</button>
         <div id="dupList" style="margin-top:10px"></div></div>
       <div class="card" id="lossCard"><h3 style="margin-top:0"><i class="fa-solid fa-chart-simple"></i> أسباب الرفض وعدم الاستمرار <span class="small muted">(للمدير فقط)</span></h3>
-        <div class="small muted" style="margin-bottom:8px">مجمّعة من الخانة الاختيارية في «تسجيل إجراء». تظهر الأسباب بعد أن يبدأ الموظفون بكتابتها.</div>
+        <div class="small muted" style="margin-bottom:8px">مجمّعة من إجراء «عميل غير مهتم»، ومن الأسباب التي سُجّلت قبله دون إقفال الملف. وللأرقام حسب الفترة والموظف: «تقرير العملاء غير المهتمين» في التقارير.</div>
         <button class="btn primary sm" id="lossLoad"><i class="fa-solid fa-rotate"></i> عرض التحليل</button>
         <div id="lossList2" style="margin-top:10px"></div></div>
     </section>
     <!-- شغلي النهارده -->
     <section id="tab-today" class="hidden">
       <div class="card hidden" id="supDaily"></div>
+      <div class="card actioncenter hidden" id="lostToday"></div>
       <div class="card daily" id="dailyAssist"></div>
       <div class="card actioncenter hidden" id="briefsCard"></div>
       <div class="card actioncenter" id="actionCenter"></div>
@@ -311,6 +313,7 @@
       <div class="pagehead"><h1>جميع العملاء</h1></div>
       <div class="card">
         <input id="allSearch" placeholder="ابحث بالاسم أو رقم الجوال في جميع العملاء…">
+        <div class="seg hidden" id="allSeg" style="margin-top:8px"></div>
         <div class="muted small" id="allCount"></div>
         <div id="allList" class="list"></div>
       </div>
@@ -354,22 +357,33 @@
       <div><label>التخصص</label><input id="aSpecialty"></div>
       <div><label>اسم الشخص المسؤول</label><input id="aContact"></div>
     </div>
+    <div id="aShut" class="gbox stop hidden"></div>
+    <div id="aBody">
     <div class="grid2">
       <div><label>الإجراء *</label><select id="aCategory"></select><div id="aGuide" class="small hidden" style="color:#0369a1;margin-top:4px"></div></div>
       <div><label>القناة</label><select id="aChannel"></select></div>
+    </div>
+    <div class="grid2" id="aStPrWrap">
       <div><label>الحالة</label><select id="aStatus"></select></div>
       <div><label>الأولوية</label><select id="aPriority"></select></div>
     </div>
+    <div id="aLossWrap" class="grid2 hidden">
+      <div id="aLossPick"><label>سبب عدم الاهتمام *</label><select id="aLossSel"><option value="">— اختر السبب —</option></select></div>
+      <div id="aLossOther" class="hidden"><label id="aLossLbl">اكتب السبب *</label><input id="aLoss" list="lossList" maxlength="80" autocomplete="off"><datalist id="lossList"></datalist></div>
+    </div>
     <div id="aGuardBox" class="gbox hidden"></div>
-    <label>ملاحظات الإجراء</label><textarea id="aNotes" rows="2"></textarea>
-    <label>ملاحظة حالة العميل (اختياري)</label><input id="aStatusNote">
-    <div id="aLossWrap"><label>سبب عدم الاستمرار أو الرفض (اختياري — اكتبه فقط إن ذكره العميل)</label><input id="aLoss" list="lossList" autocomplete="off"><datalist id="lossList"></datalist></div>
-    <div class="grid2">
+    <label id="aNotesLbl">ملاحظات الإجراء</label><textarea id="aNotes" rows="2"></textarea>
+    <div id="aLostHint" class="gbox warn hidden"><b><i class="fa-solid fa-triangle-exclamation"></i> الملاحظة تفيد بأن العميل غير مهتم</b><div>هل تريد إقفال ملفه الآن بدل إبقائه في المتابعات؟</div><button type="button" class="btn line sm" id="aLostGo" style="margin-top:6px"><i class="fa-solid fa-user-xmark"></i> تسجيل «عميل غير مهتم»</button></div>
+    <div id="aStatusNoteWrap"><label>ملاحظة حالة العميل (اختياري)</label><input id="aStatusNote"></div>
+    <div class="grid2" id="aFollowWrap">
       <div><label>موعد المتابعة التالية</label><input id="aNextDate" type="date"></div>
       <div><label>الوقت</label><input id="aNextTime" type="time"></div>
     </div>
-    <label class="check"><input type="checkbox" id="aAlsoWa"> تسجيل «إرسال واتساب» إضافي بعد المكالمة</label>
+    <label class="check" id="aAlsoWaWrap"><input type="checkbox" id="aAlsoWa"> تسجيل «إرسال واتساب» إضافي بعد المكالمة</label>
+    <label class="check hidden" id="aAlsoCallWrap"><input type="checkbox" id="aAlsoCall"> تسجيل «مكالمة هاتفية» أيضًا، إن كان الرفض في مكالمة تم الرد عليها</label>
+    <div id="aLostInfo" class="gbox info hidden"><b>بعد الإقفال:</b> تتوقف متابعات العميل ويخرج من قوائم اليوم، ويبقى ملفه وإجراءاته في تبويب «غير مهتم». ويمكن للمشرف إعادة فتحه في مرحلته نفسها.</div>
     <button id="aSave" class="btn primary block">حفظ الإجراء</button>
+    </div>
     <div id="aMsg" class="msg"></div>
   </div>
 </div>
@@ -648,6 +662,6 @@
 <div id="bellPanel" class="bellpanel hidden"><div class="bphead"><b>الإشعارات</b><button class="btn line sm" id="bellRead">تحديد الكل كمقروء</button></div><div id="bellList"></div></div>
 <div class="backdrop" id="backdrop"></div>
 <div id="toast" class="toast hidden"></div>
-<script type="module" src="./app.js?v=314"></script>
+<script type="module" src="./app.js?v=315"></script>
 </body>
 </html>

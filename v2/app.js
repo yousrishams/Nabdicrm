@@ -9,6 +9,7 @@ import {
   updatePassword, getStorage, storageRef, uploadBytesResumable, getDownloadURL
 } from '../firebase-11.6.1-b3.bundle.js';
 import { phoneCheck, crCheck, vatCheck, ibanCheck, stageGaps, gapLabels, toEn } from './guard.js?v=20261220a';
+import { LOST_CAT, LOST_OTHER, LOST_REASONS, LOST_NO_ANSWER, LOST_FIELDS, isLost, lostHint, autoNumber, autoShouldClose, noAnswerStreak, closePatch, reopenPatch, closuresIn } from './lost.js?v=20261227a';
 
 const firebaseConfig = {
   apiKey: 'AIzaSyDI1SJ696IKaAk8567rXWeyDRz6Yjv94Nc',
@@ -148,7 +149,9 @@ function ownerQueries(name) {
   const pairs = name === 'tasks' ? [['agentId', me.id], ['agent', me.name]] : [['addedById', me.id], ['addedBy', me.name]];
   return pairs.filter(p => p[1]).map(([k, v]) => query(base, where(k, '==', v)));
 }
-function putDoc(map, d) { const data = d.data(); map.set(d.id, { ...data, id: data.id || d.id, _docId: d.id }); }
+// إقفال سجّله الإشراف على عميل موظف آخر: يظهر الاسم للمدير وصاحب الإجراء فقط، ولغيرهما «الإشراف»
+const veilAgent = t => t.lostBy === 'supervisor' && state.me && !isMgr() && t.agentId !== state.me.id ? { ...t, agent: 'الإشراف' } : t;
+function putDoc(map, d) { const data = veilAgent(d.data()); map.set(d.id, { ...data, id: data.id || d.id, _docId: d.id }); }
 function syncMsg() {
   const bar = $('syncBar');
   if (bar.classList.contains('err')) return;
@@ -202,6 +205,8 @@ function latestByClient() {
     const k = clientKeyOfTask(t); const cur = m.get(k);
     if (!cur || (t.createdAt || 0) > (cur.createdAt || 0)) m.set(k, t);
   }
+  // الملف المقفول (غير مهتم) لا متابعات له؛ وتعود كما كانت عند إعادة فتحه
+  if ([...state.clients.values()].some(isLost)) for (const [k, t] of [...m]) if (isLost(findClientForTask(t))) m.delete(k);
   return m;
 }
 function findClientForTask(t) {
@@ -215,7 +220,7 @@ let renderQueued = false;
 function render() { try { updateBell(); } catch (e) {} if (renderQueued) return; renderQueued = true; requestAnimationFrame(() => { renderQueued = false; if (!state.me) return; if (state.tab === 'today') renderToday(); else if (state.tab === 'clients') renderClients(); else renderLog(); }); }
 
 function itemHtml(t, extra = '') {
-  return `<div class="item" data-task="${esc(t.id)}"><div class="t">${esc(t.customer || 'بدون اسم')} <span class="tag">${esc(t.category || '')}</span></div><div class="s">${esc(t.phone || '')} · ${esc(t.city || '')} ${extra}</div>${t.notes ? `<div class="s">${esc(t.notes).slice(0, 120)}</div>` : ''}</div>`;
+  return `<div class="item" data-task="${esc(t.id)}"><div class="t">${esc(t.customer || 'بدون اسم')} <span class="tag">${esc(t.category || '')}</span></div><div class="s">${esc(t.phone || '')} · ${esc(t.city || '')} ${extra}</div>${tNote(t) ? `<div class="s">${esc(tNote(t)).slice(0, 120)}</div>` : ''}</div>`;
 }
 function renderToday() {
   const today = cairoDate();
@@ -316,12 +321,13 @@ const DA_CFG = { days: 5 }; // القيمة المعمول بها سابقًا �
 const DA_RS = { late: { t: 'متابعة متأخرة', c: '#dc2626', p: 0 }, due: { t: 'متابعة اليوم', c: '#7c3aed', p: 1 }, quiet: { t: 'بلا تواصل', c: '#ea580c', p: 2 }, noans: { t: 'لم يرد — أعد الاتصال', c: '#64748b', p: 3 } };
 const daDays = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 864e5);
 function dailyPlan(clients, tasks, today = cairoDate(), quietDays = DA_CFG.days) {
-  const live = clients.filter(c => !c.deletedAt);
+  const live = clients.filter(c => !c.deletedAt).sort((a, b) => isLost(b) - isLost(a)); // المفتوح يغلب المقفول عند تشابه الاسم
   const ck = new Map(); live.forEach(c => { [c.id, c._docId, ...(c._duplicateIds || [])].filter(Boolean).forEach(k => ck.set('id:' + k, c)); ck.set('n:' + plain(c.name), c); });
   const latest = new Map();
   for (const t of tasks) {
     if (t.deletedAt || t.taskType === 'internal' || t.category === 'مهمة داخلية' || t.affectsFollowUp === false) continue;
     const c = (t.clientId && ck.get('id:' + t.clientId)) || ck.get('n:' + plain(t.customer));
+    if (isLost(c)) continue; // ملف مقفول: لا يظهر في الخطة
     const k = c ? 'c:' + (c._docId || c.id) : clientKeyOfTask(t); const cur = latest.get(k);
     if (!cur || (t.createdAt || 0) > (cur.t.createdAt || 0)) latest.set(k, { t, c });
   }
@@ -337,7 +343,7 @@ function dailyPlan(clients, tasks, today = cairoDate(), quietDays = DA_CFG.days)
   if (quietDays > 0) {
     const iA = SI('عميل مهتم'), iS = SI('توقيع العقد');
     live.forEach(c => {
-      const i = jSI(c); if (i < iA || i >= iS || c.supportPackage) return;
+      const i = jSI(c); if (i < iA || i >= iS || c.supportPackage || isLost(c)) return;
       const k = 'c:' + (c._docId || c.id); if (items.has(k)) return;
       const t = latest.get(k)?.t; if (t && t.nextFollowUpDate && t.nextFollowUpDate >= today) return;
       const last = t ? (t.date || '') : (c.createdAt ? cairoDate(new Date(+c.createdAt)) : '');
@@ -378,7 +384,7 @@ function renderAssistant(d) {
   el.classList.remove('hidden');
   if (hidden) { el.innerHTML = `<div class="frow" style="justify-content:space-between"><span class="small muted"><i class="fa-solid fa-wand-magic-sparkles"></i> خطة اليوم مخفية (${list.length} عميل)</span><button class="btn line sm" id="daShow">إظهار</button></div>`; $('daShow').onclick = () => { try { localStorage.removeItem('nb_da_hide'); } catch (e) {} renderAssistant(); }; return; }
   el.innerHTML = `<div class="frow" style="justify-content:space-between;align-items:center"><h3 style="margin:0"><i class="fa-solid fa-wand-magic-sparkles"></i> ${greet} يا ${esc(name)} — خطة يومك ${list.length ? `<span class="pill">${list.length}</span>` : ''}</h3><button class="btn line sm" id="daHide">إخفاء اليوم</button></div>
-    ${meet.length ? `<div class="small" style="margin:8px 0"><i class="fa-solid fa-video" style="color:#0891b2"></i> <b>اجتماعاتك اليوم:</b> ${meet.map(m => `<b>${esc(m.timeEg)}</b> ${esc(m.org)}${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">دخول</a>` : ''}`).join(' · ')}</div>` : ''}
+    ${meet.length ? `<div class="small" style="margin:8px 0"><i class="fa-solid fa-video" style="color:#0891b2"></i> <b>اجتماعاتك اليوم:</b> ${meet.map(m => `<b>${esc(m.timeEg)}</b> ${esc(m.org)}${meetLostTag(m, liveClients())}${m.link ? ` <a href="${esc(m.link)}" target="_blank" rel="noopener">دخول</a>` : ''}`).join(' · ')}</div>` : ''}
     ${list.length ? `<div class="small muted" style="margin:6px 0">تواصلي مع العملاء بهذا الترتيب: الأقرب للتعاقد أولًا. ${daSummary(list)}</div><div class="aclist">${daRowsHtml(list, { all: DA.all })}</div>${list.length > 15 ? `<button class="btn line sm" id="daAll" style="margin-top:6px">${DA.all ? 'عرض أول 15 فقط' : `عرض الكل (${list.length})`}</button>` : ''}`
       : '<div class="empty small">لا يوجد عملاء مطلوب التواصل معهم اليوم — وقت مناسب للتواصل مع عملاء جدد.</div>'}`;
   $('daHide').onclick = () => { try { localStorage.setItem('nb_da_hide', today); } catch (e) {} renderAssistant(); };
@@ -451,6 +457,7 @@ const FEAT_LIST = [
   ['coldClients', 'عملاء بردوا (لم يُتابَعوا)', 'صندوق في «مطلوب الآن» بالعملاء المهتمين الذين مرّ على آخر نشاط معهم 10 أيام أو أكثر'],
   ['dataCheck', 'فحص صحة البيانات', 'تنبيه في بطاقة العميل و«مطلوب الآن» عند وجود رقم جوال أو سجل تجاري أو رقم ضريبي أو آيبان غير صحيح، قبل كتابة العقد'],
   ['guard', 'منع أخطاء الإدخال', 'لا يُنقل العميل إلى مرحلة جديدة قبل استكمال بياناتها، ويوقف البرنامج حفظ رقم جوال أو سجل تجاري أو رقم ضريبي أو آيبان غير صحيح أو سجل تجاري مكرر، ويذكّر بنواقص العملاء القدامى دون منعهم'],
+  ['lost', 'عميل غير مهتم (إقفال الملف)', 'إجراء «عميل غير مهتم» بسبب وملاحظة يقفل ملف العميل، فتتوقف متابعاته ويخرج من «خطة يومك» و«عملاء بردوا» و«مطلوب الآن»، وينتقل إلى تبويب «غير مهتم». ويطلب من الموظف إقفال الملف إذا كتب أن العميل غير مهتم. إعادة الفتح للمشرفين والإدارة'],
   ['readiness', 'جاهزية بيانات العقد', 'شريط في بطاقة العميل وصندوق في «مطلوب الآن» يوضّحان ما ينقص من بيانات التعاقد قبل إنشاء العقد'],
   ['voiceCrm', 'التسجيل الصوتي للإجراءات والعملاء (تجريبي)', 'زر ميكروفون داخل «تسجيل إجراء» و«تسجيل عميل جديد»: يتكلم الموظف فتُملأ الخانات للمراجعة، ولا يُحفظ شيء إلا بعد ضغطه زر الحفظ'],
   ['voice', 'المساعد الصوتي (تجريبي)', 'زر ميكروفون: يقول الموظف «اعملي اجتماع…» فيُجهَّز الاجتماع للمراجعة، ولا يُنشأ إلا بعد ضغط «تأكيد وإنشاء»'],
@@ -465,13 +472,13 @@ const SUP_LIST = [
 function supFeat(k) { return !!state.me && (accessOf(state.me) === 'manager' || (accessOf(state.me) === 'supervisor' && FEAT['sup_' + k] === true)); }
 function feat(k) { return !state.me || accessOf(state.me) !== 'employee' || FEAT[k] === true; }
 async function loadFeatures() {
-  try { const s = await getDoc(doc(col('settings'), 'features')); Object.assign(FEAT, s.exists() ? (s.data().flags || {}) : {}); const dd = s.exists() ? Number(s.data().assistantDays) : 0; if (dd >= 1) DA_CFG.days = dd; } catch (e) {}
+  try { const s = await getDoc(doc(col('settings'), 'features')); Object.assign(FEAT, s.exists() ? (s.data().flags || {}) : {}); const dd = s.exists() ? Number(s.data().assistantDays) : 0; if (dd >= 1) DA_CFG.days = dd; LOST.auto = s.exists() ? autoNumber(s.data().lostAutoAttempts) : null; } catch (e) {}
   applyFeatures();
 }
 function applyFeatures() {
   const ac = $('actionCenter'); if (ac) ac.classList.toggle('hidden', !feat('actionCenter'));
   if (feat('actionCenter')) renderActionCenter();
-  try { renderSmartReview(); } catch (e) {}
+  try { renderSmartReview(); } catch (e) {} try { renderLost(); } catch (e) {}
   const box = $('featList'); if (!box) return;
   const sw = on => `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${on ? 'background:#dcfce7;color:#166534' : 'background:#f1f5f9;color:#64748b'}">${on ? '✓ ظاهرة للموظفين' : 'مخفية عن الموظفين'}</span>`;
   const supTbl = `<h4 style="margin:16px 0 6px">أدوات المشرفين <span class="pill" style="background:#fef3c7;color:#92400e">تجريبي</span></h4><div class="small muted" style="margin-bottom:6px">تظهر لك دائمًا للتجربة، ولا تظهر للمشرفين إلا بعد وضع علامة ✓.</div><table class="tbl" style="width:100%"><tr><th style="text-align:right">الأداة</th><th style="text-align:right">ماذا تفعل</th><th>المدير</th><th>المشرفون</th></tr>${SUP_LIST.map(([k, t, d]) => `<tr><td><b>${t}</b></td><td class="small">${d}</td><td style="text-align:center"><span style="color:#166534;font-weight:700">✓ تظهر دائمًا</span></td><td style="text-align:center"><label style="display:inline-flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-feat="sup_${k}" ${FEAT['sup_' + k] ? 'checked' : ''}> <span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:700;${FEAT['sup_' + k] ? 'background:#dcfce7;color:#166534">✓ ظاهرة للمشرفين' : 'background:#f1f5f9;color:#64748b">مخفية عن المشرفين'}</span></label></td></tr>`).join('')}</table>`;
@@ -485,6 +492,7 @@ document.addEventListener('change', async e => {
   catch (err) { c.checked = !c.checked; toast('تعذّر الحفظ: ' + err.message, 'err'); }
 });
 function clientFlags(c) {
+  if (isLost(c)) return '<span class="flag f-lost">غير مهتم</span>';
   const i = SI(c.stage), out = [];
   if (i >= 0 && i < SI('إرسال العقد') && (i >= SI('الاتفاق على التعاقد') || hasContractData(c))) out.push('<span class="flag f-contract">يحتاج عقد</span>');
   if (i === SI('إرسال العقد')) out.push('<span class="flag f-sign">بانتظار التوقيع</span>');
@@ -508,17 +516,19 @@ function renderClients() {
       list = list.filter(c => { const d = last.get(c._docId); return d && d >= from && d <= to; });
     } else list = list.filter(c => { const ts = c.createdAt || c.registeredAt; if (!ts) return false; const d = cairoDate(new Date(ts)); return d >= from && d <= to; });
   }
+  const lostList = list.filter(isLost); list = list.filter(c => !isLost(c)); // المقفولون في تبويبهم فقط
   const touched = new Set(); for (const t of liveTasks()) if (t.category !== 'تسجيل جهة جديدة') touched.add(clientKeyOfTask(t));
   const isNewC = c => !touched.has('id:' + c.id) && !touched.has('id:' + c._docId) && !touched.has('n:' + plain(c.name));
   const nNew = list.filter(isNewC).length;
   const cnt = new Map(); list.forEach(c => { const s = jStage(c); cnt.set(s, (cnt.get(s) || 0) + 1); });
   const sel = window._cStage || '';
-  $('clientStageSeg').innerHTML = `<button data-cst="" class="${sel ? '' : 'on'}">الكل (${list.length})</button>` + (nNew ? `<button data-cst="__new" class="${sel === '__new' ? 'on' : ''}" style="border-color:#16a34a;color:#166534">🆕 جهات جديدة لم يُتواصل معها (${nNew})</button>` : '') + STAGES.filter(s => cnt.get(s)).map(s => `<button data-cst="${esc(s)}" class="${sel === s ? 'on' : ''}">${esc(s)} (${cnt.get(s)})</button>`).join('');
-  if (sel === '__new') list = list.filter(isNewC); else if (sel) list = list.filter(c => jStage(c) === sel);
+  $('clientStageSeg').innerHTML = `<button data-cst="" class="${sel ? '' : 'on'}">الكل (${list.length})</button>` + (nNew ? `<button data-cst="__new" class="${sel === '__new' ? 'on' : ''}" style="border-color:#16a34a;color:#166534">🆕 جهات جديدة لم يُتواصل معها (${nNew})</button>` : '') + STAGES.filter(s => cnt.get(s)).map(s => `<button data-cst="${esc(s)}" class="${sel === s ? 'on' : ''}">${esc(s)} (${cnt.get(s)})</button>`).join('') + (lostList.length ? `<button data-cst="__lost" class="${sel === '__lost' ? 'on' : ''}" style="color:#475569"><i class="fa-solid fa-lock"></i> غير مهتم (${lostList.length})</button>` : '');
+  if (sel === '__lost') list = lostList; else if (sel === '__new') list = list.filter(isNewC); else if (sel) list = list.filter(c => jStage(c) === sel);
+  if (q && !sel) list = list.concat(lostList); // البحث يصل إلى الملفات المقفولة أيضًا
   if (q) list = list.filter(c => plain(c.name).includes(q) || (qd.length >= 3 && digits(c.phone).includes(qd)));
   list.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   $('clientCount').textContent = `${list.length} عميل`;
-  $('clientList').innerHTML = list.length ? list.slice(0, 300).map(c => `<div class="item" data-client="${esc(c._docId)}"><div class="t">${esc(c.name)} <span class="tag">${esc(jStage(c))}</span>${normStage(c.stage) !== jStage(c) ? ` <span class="small muted">· آخر إجراء: ${esc(normStage(c.stage))}</span>` : ''}${clientFlags(c)}</div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')} · ${esc(c.entityType || '')}</div>${c.statusNote ? `<div class="s">${esc(c.statusNote)}</div>` : ''}</div>`).join('') : '<div class="empty">لا يوجد عملاء</div>';
+  $('clientList').innerHTML = list.length ? list.slice(0, 300).map(c => `<div class="item" data-client="${esc(c._docId)}"><div class="t">${esc(c.name)} <span class="tag">${esc(jStage(c))}</span>${normStage(c.stage) !== jStage(c) ? ` <span class="small muted">· آخر إجراء: ${esc(normStage(c.stage))}</span>` : ''}${clientFlags(c)}</div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')} · ${esc(c.entityType || '')}</div>${isLost(c) ? `<div class="s lostline">${lostLine(c)}</div>` : c.statusNote ? `<div class="s">${esc(c.statusNote)}</div>` : ''}</div>`).join('') : '<div class="empty">لا يوجد عملاء</div>';
 }
 function renderLog() {
   if (!$('logDate').value) $('logDate').value = cairoDate();
@@ -533,10 +543,10 @@ function openClient(c) {
   const ph = digits(c.phone);
   const wa = ph ? `https://wa.me/${ph.startsWith('0') ? '966' + ph.slice(1) : ph}` : '';
   $('clientBody').innerHTML = `<h2>${esc(c.name)}</h2>
-    <div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')}</div>
+    <div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')}</div>${lostBannerHtml(c)}
     <p><span class="tag">${esc(normStage(c.stage))}</span> ${c.statusNote ? esc(c.statusNote) : ''}</p>
     <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm"><i class="fa-solid fa-phone"></i> ${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm"><i class="fa-brands fa-whatsapp"></i> واتساب</a>` : ''}
-    <button class="btn primary sm" id="clientAction">تسجيل إجراء</button> <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm${feat('meetings') ? '' : ' hidden'}" id="clientMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button> <button class="btn line sm${feat('contract') ? '' : ' hidden'}" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
+    <button class="btn primary sm${isLost(c) ? ' hidden' : ''}" id="clientAction">تسجيل إجراء</button> ${canLose(c) ? '<button class="btn line sm" id="clientLost"><i class="fa-solid fa-user-xmark"></i> عميل غير مهتم</button>' : ''} <button class="btn line sm" id="clientEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> <button class="btn line sm${feat('meetings') && !isLost(c) ? '' : ' hidden'}" id="clientMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button> <button class="btn line sm${feat('contract') && !isLost(c) ? '' : ' hidden'}" id="clientContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button> <button class="btn line sm${isLost(c) ? ' hidden' : ''}" id="clientHandoff"><i class="fa-solid fa-headset"></i> ${c.supportPackage ? 'تحديث بيانات الدعم' : 'إحالة إلى الدعم الفني'}</button></p>
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientFolderBox"></div>
     <div id="clientSupBox"></div>
@@ -544,11 +554,12 @@ function openClient(c) {
     <div id="clientMeetBox"></div>
     <div id="clientFinanceBox"></div><div id="clientBvBox"></div>
     <h3>سجل الإجراءات (${ts.length})</h3>
-    <div class="list timeline">${ts.length ? ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">موعد المتابعة التالية: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div>${t.isClientRegistration ? '' : `<div class="tl-act"><button class="btn line sm" data-tedit="${esc(t._docId || t.id)}"><i class="fa-solid fa-pen"></i> تعديل</button><button class="btn danger sm" data-tdel="${esc(t._docId || t.id)}"><i class="fa-solid fa-trash"></i> حذف</button></div>`}</div>`).join('') : '<div class="empty">لا توجد إجراءات بعد</div>'}</div>
+    <div class="list timeline">${ts.length ? ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${tNote(t) ? `<div class="s">${esc(tNote(t))}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">موعد المتابعة التالية: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div>${t.isClientRegistration ? '' : `<div class="tl-act"><button class="btn line sm" data-tedit="${esc(t._docId || t.id)}"><i class="fa-solid fa-pen"></i> تعديل</button>${t.category === LOST_CAT ? '' : `<button class="btn danger sm" data-tdel="${esc(t._docId || t.id)}"><i class="fa-solid fa-trash"></i> حذف</button>`}</div>`}</div>`).join('') : '<div class="empty">لا توجد إجراءات بعد</div>'}</div>${lostLogHtml(c)}
     <p style="margin-top:14px"><button class="btn danger sm" id="clientDelete"><i class="fa-solid fa-trash"></i> حذف العميل</button></p>`;
   $('clientModal').classList.remove('hidden');
   $('clientAction').onclick = () => { $('clientModal').classList.add('hidden'); openAction(c); };
   $('clientHandoff').onclick = () => openHandoff(c);
+  wireLostCard(c);
   $('clientEdit').onclick = () => openClientForm(c);
   $('clientContract').onclick = () => openContractFor(c);
   $('clientMeeting').onclick = () => openMeetingFor(c);
@@ -565,15 +576,17 @@ function setChosen(c) {
   $('chosenClient').classList.toggle('hidden', !c);
   $('newClientFields').classList.toggle('hidden', Boolean(c));
   $('clientPick').classList.toggle('hidden', Boolean(c));
+  fillCats();
   if (c) $('chosenClient').innerHTML = `<span>${esc(c.name)} — ${esc(c.phone || '')} <span class="tag">${esc(normStage(c.stage))}</span></span><button class="btn line sm" id="unchoose">تغيير</button>`;
   if (c) $('unchoose').onclick = () => setChosen(null);
-  try { updateGuardBox(); } catch (e) {}
+  try { updateGuardBox(); updateLostUi(); } catch (e) {}
 }
 function openAction(client = null) {
-  ['aSearch', 'aName', 'aPhone', 'aContact', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
+  ['aSearch', 'aName', 'aPhone', 'aContact', 'aSpecialty', 'aNotes', 'aStatusNote', 'aLoss', 'aLossSel', 'aNextDate', 'aNextTime'].forEach(id => { $(id).value = ''; });
+  state.editTask = null; state.lostTaskId = ''; fillCats();
   $('aCity').value = ''; $('aEntity').value = ENTITIES[0]; $('aCategory').value = STAGES[0]; $('aChannel').value = CHANNELS[0]; $('aStatus').value = STATUSES[0]; $('aPriority').value = PRIORITIES[0];
-  $('aNameWarn').innerHTML = ''; gMark('a', []); $('aAlsoWa').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
-  state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء'; $('aLossWrap').classList.remove('hidden'); fillLossList();
+  $('aNameWarn').innerHTML = ''; gMark('a', []); $('aAlsoWa').checked = false; $('aAlsoCall').checked = false; $('aMatches').innerHTML = ''; $('aMsg').textContent = ''; $('aPhoneChk').textContent = '';
+  state.editTask = null; $('actionTitle').textContent = 'تسجيل إجراء'; fillLossList();
   setChosen(client);
   try { updateActionGuide(); } catch (e) {}
   $('actionModal').classList.remove('hidden');
@@ -582,7 +595,7 @@ function searchMatches() {
   const q = plain($('aSearch').value), qd = digits($('aSearch').value);
   if (q.length < 2) { $('aMatches').innerHTML = ''; return; }
   const list = liveClients().filter(c => plain(c.name).includes(q) || (qd.length >= 3 && digits(c.phone).includes(qd))).slice(0, 8);
-  $('aMatches').innerHTML = list.map(c => `<div class="item" data-pick="${esc(c._docId)}"><div class="t">${esc(c.name)}</div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')}</div></div>`).join('') || '<div class="empty">لا يوجد عميل بهذا الاسم لديك — أدخل بياناته أدناه كعميل جديد</div>';
+  $('aMatches').innerHTML = list.map(c => `<div class="item" data-pick="${esc(c._docId)}"><div class="t">${esc(c.name)}${isLost(c) ? clientFlags(c) : ''}</div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')}</div></div>`).join('') || '<div class="empty">لا يوجد عميل بهذا الاسم لديك — أدخل بياناته أدناه كعميل جديد</div>';
 }
 function phoneVariants(p) {
   const d = digits(p); if (!d) return [];
@@ -602,7 +615,7 @@ async function findExistingClient(name, phone) {
 }
 // تنبيه فوري عند كتابة اسم يوجد عميل بنفس الاسم (أو اسم قريب منه) في البرنامج
 const nameMatchesOf = (list, name, phone) => { const k = keyFields(name, phone); return list.filter(c => !c.deletedAt && ((k.phone9 && keyFields(c.name, c.phone).phone9 === k.phone9) || (k.nameKey && keyFields(c.name, c.phone).nameKey === k.nameKey))); };
-const dupWarnHtml = list => `<div class="chkres-box taken" style="margin-top:6px"><i class="fa-solid fa-triangle-exclamation"></i><div><b>انتبه: يوجد في البرنامج عميل بنفس الاسم</b>${list.slice(0, 3).map(c => `<div class="s">«${esc(c.name)}» · ${esc(c.phone || 'بلا جوال')} · ${esc(normStage(c.stage))} · مسجّل باسم ${esc(c.addedBy || 'موظف')}</div>`).join('')}<div class="s">تأكد أنه ليس نفس العميل قبل التسجيل.</div></div></div>`;
+const dupWarnHtml = list => `<div class="chkres-box taken" style="margin-top:6px"><i class="fa-solid fa-triangle-exclamation"></i><div><b>انتبه: يوجد في البرنامج عميل بنفس الاسم</b>${list.slice(0, 3).map(c => `<div class="s">«${esc(c.name)}» · ${esc(c.phone || 'بلا جوال')} · ${esc(normStage(c.stage))}${isLost(c) ? ' · <b>ملفه مقفول: غير مهتم</b>' : ''} · مسجّل باسم ${esc(c.addedBy || 'موظف')}</div>`).join('')}<div class="s">تأكد أنه ليس نفس العميل قبل التسجيل.</div></div></div>`;
 function wireNameWarn(inputId, warnId, selfOf) {
   const el = $(inputId); if (!el || el._nw) return; el._nw = 1; let tm = 0, seq = 0;
   el.addEventListener('input', () => { clearTimeout(tm); const my = ++seq, w = $(warnId); const v = el.value.trim(); if (keyFields(v, '').nameKey.length < 4) { w.innerHTML = ''; return; }
@@ -630,7 +643,7 @@ function aNewData() { return { name: $('aName').value.trim(), phone: $('aPhone')
 function updateGuardBox() {
   const b = $('aGuardBox'); if (!b) return;
   const hide = () => { b.innerHTML = ''; b.classList.add('hidden'); };
-  if (!state.me || !gOn() || state.editTask) return hide();
+  if (!state.me || !gOn() || state.editTask || $('aCategory').value === LOST_CAT || isLost(state.actionClient && freshClient(state.actionClient))) return hide();
   const cat = $('aCategory').value, c = state.actionClient ? freshClient(state.actionClient) : null;
   const to = STAGES.indexOf(stageFor(cat, c ? c.stage : STAGES[0]));
   const g = stageGaps(c || aNewData(), STAGES, c ? jSI(c) : -1, to);
@@ -661,6 +674,32 @@ document.addEventListener('click', e => {
   const f = e.target.closest('[data-gfix]'); if (!f) return;
   const c = findAnyClient(f.dataset.gfix) || freshClient(state.actionClient); if (c) openClientForm(c);
 });
+// العميل المختار في «تسجيل إجراء» أو تسجيله جديدًا بعد فحص التكرار
+async function resolveActionClient(category, statusNote, now) {
+  const me = state.me;
+  let client = state.actionClient ? { ...state.actionClient } : null;
+  let isNew = false;
+  if (!client) {
+    const name = $('aName').value.trim(), phone = $('aPhone').value.trim();
+    if (!name || digits(phone).length < 8) throw new Error('يرجى إدخال اسم الجهة ورقم جوال صحيح، أو اختيار عميل من قائمتك');
+    if (gOn()) { const pc = phoneCheck(phone); if (!pc.ok) { gMark('a', ['phone']); throw new Error(pc.msg); } }
+    const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
+    const k0 = keyFields(name, phone), byPhone = existing.filter(c => k0.phone9 && keyFields(c.name, c.phone).phone9 === k0.phone9), nameOnly = existing.filter(c => !byPhone.includes(c));
+    if (!byPhone.length && nameOnly.length && !confirm(`يوجد في البرنامج عميل بنفس الاسم:\n${nameOnly.slice(0, 3).map(c => `«${c.name}» · ${c.phone || 'بلا جوال'} · باسم ${c.addedBy || 'موظف'}${isLost(c) ? ' · ملفه مقفول (غير مهتم)' : ''}`).join('\n')}\n\nهل هو عميل مختلف فعلًا وتريد تسجيله كعميل جديد؟`)) throw new Error('لم يُسجَّل العميل. اختره من قائمتك أو راجع الاسم.');
+    const shut = byPhone.find(isLost); if (shut) throw new Error(lostStopText(shut));
+    const mine = byPhone.find(c => owns('clients', c));
+    const other = byPhone.find(c => !owns('clients', c));
+    if (mine) client = { ...mine };
+    else if (other) throw new Error(`هذا العميل مسجّل مسبقًا باسم ${other.addedBy || 'موظف آخر'}، ولا يمكن تسجيله أو إضافة إجراء عليه.`);
+    else {
+      isNew = true;
+      const city = $('aCity').value.trim();
+      if (!city) throw new Error('اختر المدينة من القائمة أو اكتب اسمها');
+      client = { id: canonicalClientId(name, phone, city), ...keyFields(name, phone), name, phone, contactPerson: ($('aContact').value || '').trim(), city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
+    }
+  }
+  return { client, isNew };
+}
 async function saveAction() {
   if (state.editTask) return saveEditedTask();
   const btn = $('aSave'), msg = $('aMsg');
@@ -668,6 +707,8 @@ async function saveAction() {
   const category = $('aCategory').value, notes = $('aNotes').value.trim(), statusNote = $('aStatusNote').value.trim();
   const nextDate = $('aNextDate').value, nextTime = $('aNextTime').value;
   msg.className = 'msg err';
+  if (state.actionClient && isLost(freshClient(state.actionClient)) && !(state.lostTaskId && freshClient(state.actionClient).closeTaskId === state.lostTaskId)) { msg.textContent = lostStopText(freshClient(state.actionClient)); return; }
+  if (category === LOST_CAT) return saveLost();
   if (nextTime && !nextDate) { msg.textContent = 'يرجى تحديد تاريخ المتابعة أولًا'; return; }
   if (nextDate && nextDate < today) { msg.textContent = 'لا يمكن أن يكون تاريخ المتابعة قبل اليوم'; return; }
   if (feat('reviewer')) {
@@ -676,26 +717,7 @@ async function saveAction() {
   }
   btn.disabled = true; btn.textContent = 'جارٍ الحفظ…'; msg.textContent = '';
   try {
-    let client = state.actionClient ? { ...state.actionClient } : null;
-    let isNew = false;
-    if (!client) {
-      const name = $('aName').value.trim(), phone = $('aPhone').value.trim();
-      if (!name || digits(phone).length < 8) throw new Error('يرجى إدخال اسم الجهة ورقم جوال صحيح، أو اختيار عميل من قائمتك');
-      if (gOn()) { const pc = phoneCheck(phone); if (!pc.ok) { gMark('a', ['phone']); throw new Error(pc.msg); } }
-      const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
-      const k0 = keyFields(name, phone), byPhone = existing.filter(c => k0.phone9 && keyFields(c.name, c.phone).phone9 === k0.phone9), nameOnly = existing.filter(c => !byPhone.includes(c));
-      if (!byPhone.length && nameOnly.length && !confirm(`يوجد في البرنامج عميل بنفس الاسم:\n${nameOnly.slice(0, 3).map(c => `«${c.name}» · ${c.phone || 'بلا جوال'} · باسم ${c.addedBy || 'موظف'}`).join('\n')}\n\nهل هو عميل مختلف فعلًا وتريد تسجيله كعميل جديد؟`)) throw new Error('لم يُسجَّل العميل. اختره من قائمتك أو راجع الاسم.');
-      const mine = byPhone.find(c => owns('clients', c));
-      const other = byPhone.find(c => !owns('clients', c));
-      if (mine) client = { ...mine };
-      else if (other) throw new Error(`هذا العميل مسجّل مسبقًا باسم ${other.addedBy || 'موظف آخر'}، ولا يمكن تسجيله أو إضافة إجراء عليه.`);
-      else {
-        isNew = true;
-        const city = $('aCity').value.trim();
-        if (!city) throw new Error('اختر المدينة من القائمة أو اكتب اسمها');
-        client = { id: canonicalClientId(name, phone, city), ...keyFields(name, phone), name, phone, contactPerson: ($('aContact').value || '').trim(), city, entityType: $('aEntity').value, specialty: $('aSpecialty').value.trim(), stage: stageFor(category, STAGES[0]), statusNote, statusUpdatedAt: statusNote ? now : null, statusUpdatedBy: statusNote ? me.name : '', addedBy: me.name, addedById: me.id, createdAt: now, registeredAt: now, docs: {} };
-      }
-    }
+    let { client, isNew } = await resolveActionClient(category, statusNote, now);
     // منع النقل إلى مرحلة جديدة قبل استكمال بياناتها
     let gRemind = [];
     if (gOn()) {
@@ -705,8 +727,8 @@ async function saveAction() {
       if (g.block.length) { gMark('a', g.block.flatMap(x => x.items.map(i => i.key))); throw new GuardStop(gBlockHtml(g.block, isNew ? null : cur, STAGES[to]), 'بيانات العميل ناقصة'); }
       gRemind = gapLabels(g.remind);
     }
-    const taskId = 'task_' + now;
-    const task = { id: taskId, clientId: client.id, time: cairoTime(), date: today, shift: me.shift || '', agent: me.name, agentId: me.id, customer: client.name, phone: client.phone || '', entityType: client.entityType || '', specialty: client.specialty || '', city: client.city || '', category, channel: $('aChannel').value, priority: $('aPriority').value, status: $('aStatus').value, notes, clientStatusNote: statusNote, nextFollowUpDate: nextDate, nextFollowUpTime: nextTime, ...(($('aLoss').value || '').trim() ? { lossReason: $('aLoss').value.trim().slice(0, 80) } : {}), createdAt: now, updatedAt: now, source: 'v2' };
+    const taskId = 'task_' + now, lossR = feat('lost') ? '' : ($('aLoss').value || '').trim().slice(0, 80);
+    const task = { id: taskId, clientId: client.id, time: cairoTime(), date: today, shift: me.shift || '', agent: me.name, agentId: me.id, customer: client.name, phone: client.phone || '', entityType: client.entityType || '', specialty: client.specialty || '', city: client.city || '', category, channel: $('aChannel').value, priority: $('aPriority').value, status: $('aStatus').value, notes, clientStatusNote: statusNote, nextFollowUpDate: nextDate, nextFollowUpTime: nextTime, ...(lossR ? { lossReason: lossR } : {}), createdAt: now, updatedAt: now, source: 'v2' };
     // الإجراء الأول — ده الأهم
     await withTimeout(setDoc(doc(col('tasks'), taskId), task), 12000, 'تأخر الحفظ ولم يُحفظ الإجراء، يرجى التأكد من الاتصال بالإنترنت والمحاولة مرة أخرى.');
     state.tasks.set(taskId, { ...task, _docId: taskId });
@@ -714,21 +736,23 @@ async function saveAction() {
     const newStage = stageFor(category, client.stage);
     const history = Array.isArray(client.stageHistory) ? client.stageHistory.slice() : [];
     if (!history.some(h => normStage(typeof h === 'string' ? h : h?.stage) === newStage)) history.push({ stage: newStage, at: new Date(now).toISOString(), taskId });
-    const lossR = ($('aLoss').value || '').trim().slice(0, 80);
-    const clientUpdate = isNew ? { ...client, ...(lossR ? { lossReason: lossR, lossAt: now } : {}), stage: newStage, stageHistory: history, stageUpdatedAt: new Date(now).toISOString(), updatedAt: now }
-      : { id: client.id, ...(lossR ? { lossReason: lossR, lossAt: now } : {}), stage: newStage, stageHistory: history, stageUpdatedAt: new Date(now).toISOString(), updatedAt: now, ...(statusNote && statusNote !== String(client.statusNote || '').trim() ? { statusNote, statusUpdatedAt: now, statusUpdatedBy: me.name } : {}) };
+    // التنبيه التلقائي: الملاحظة تقول إن العميل غير مهتم والملف ما زال مفتوحًا
+    const hint = lostHintPatch({ ...client, stage: newStage, stageHistory: history }, task);
+    const clientUpdate = isNew ? { ...client, ...(lossR ? { lossReason: lossR, lossAt: now } : {}), ...hint, stage: newStage, stageHistory: history, stageUpdatedAt: new Date(now).toISOString(), updatedAt: now }
+      : { id: client.id, ...(lossR ? { lossReason: lossR, lossAt: now } : {}), ...hint, stage: newStage, stageHistory: history, stageUpdatedAt: new Date(now).toISOString(), updatedAt: now, ...(statusNote && statusNote !== String(client.statusNote || '').trim() ? { statusNote, statusUpdatedAt: now, statusUpdatedBy: me.name } : {}) };
     const clientDocId = client._docId || client.id;
     let clientOk = true;
     try { await withTimeout(setDoc(doc(col('clients'), clientDocId), clientUpdate, { merge: true }), 12000, 'timeout'); state.clients.set(clientDocId, { ...client, ...clientUpdate, _docId: clientDocId }); } catch (e) { clientOk = false; }
-    if (clientOk) fdEnsureFromClient({ ...client, ...clientUpdate }, newStage);
+    if (clientOk) { syncAllCopy(clientDocId, state.clients.get(clientDocId)); fdEnsureFromClient({ ...client, ...clientUpdate }, newStage); }
     if ($('aAlsoWa').checked && category === 'مكالمة هاتفية') {
       const wid = `task_${now + 1}_wa_${Math.random().toString(36).slice(2, 7)}`;
       const wa = { ...task, id: wid, createdAt: now + 1, updatedAt: now + 1, category: 'إرسال واتساب', channel: 'واتساب', status: 'مكتمل', notes: `واتساب إضافي بعد المكالمة — ${notes}`, clientStatusNote: '', affectsFunnel: false, affectsFollowUp: false, relatedTaskId: taskId, nextFollowUpDate: '', nextFollowUpTime: '' };
       try { await withTimeout(setDoc(doc(col('tasks'), wid), wa), 12000, 'timeout'); state.tasks.set(wid, { ...wa, _docId: wid }); } catch (e) { toast('تم حفظ المكالمة، لكن لم يُحفظ إجراء الواتساب الإضافي، يرجى تسجيله مرة أخرى', 'err'); }
     }
     $('actionModal').classList.add('hidden');
-    toast((clientOk ? '✓ تم حفظ الإجراء' : '✓ تم حفظ الإجراء، ولم تُحدَّث مرحلة العميل وستُحدَّث مع الإجراء التالي') + (gRemind.length ? `. تذكير: ينقص من بيانات العميل ${gRemind.join('، ')}` : ''), 'ok');
-    render();
+    toast((clientOk ? '✓ تم حفظ الإجراء' : '✓ تم حفظ الإجراء، ولم تُحدَّث مرحلة العميل وستُحدَّث مع الإجراء التالي') + (gRemind.length ? `. تذكير: ينقص من بيانات العميل ${gRemind.join('، ')}` : '') + (hint.lostHint ? '. الملاحظة تفيد بأن العميل غير مهتم: أقفل ملفه من صفحة «مهام اليوم»' : ''), 'ok');
+    render(); try { renderLost(); } catch (e) {}
+    if (clientOk && category === 'مكالمة لم يتم الرد عليها') await lostAutoClose(state.clients.get(clientDocId));
   } catch (e) {
     if (e.html) msg.innerHTML = e.html; else msg.textContent = e.message || 'تعذّر الحفظ، والبيانات ما زالت في النموذج، يرجى المحاولة مرة أخرى';
   } finally { btn.disabled = false; btn.textContent = 'حفظ الإجراء'; }
@@ -855,10 +879,13 @@ async function loadAllClients() {
 function renderAllClients() {
   const q = plain($('allSearch').value), qd = digits($('allSearch').value);
   let list = [...all.clients.values()].filter(c => !c.deletedAt);
+  const nl = list.filter(isLost).length, sg = $('allSeg'), sl = nl && LOST.allSel; // تبويب «غير مهتم» يظهر عند وجود ملفات مقفولة فقط
+  if (sg) { sg.classList.toggle('hidden', !nl); sg.innerHTML = `<button data-alls="" class="${sl ? '' : 'on'}">الكل (${list.length})</button><button data-alls="1" class="${sl ? 'on' : ''}"><i class="fa-solid fa-lock"></i> غير مهتم (${nl})</button>`; }
+  if (sl) list = list.filter(isLost);
   if (q) list = list.filter(c => plain(c.name).includes(q) || (qd.length >= 3 && digits(c.phone).includes(qd)));
   list.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
   $('allCount').textContent = `${list.length} عميل`;
-  $('allList').innerHTML = list.slice(0, 200).map(c => `<div class="item" data-allclient="${esc(c._docId)}"><div class="t">${esc(c.name)} <span class="tag">${esc(normStage(c.stage))}</span></div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')} · المسؤول: <b>${esc(c.addedBy || '—')}</b></div>${c.statusNote ? `<div class="s">${esc(c.statusNote)}</div>` : ''}</div>`).join('') || '<div class="empty">لا توجد نتائج</div>';
+  $('allList').innerHTML = list.slice(0, 200).map(c => `<div class="item" data-allclient="${esc(c._docId)}"><div class="t">${esc(c.name)} <span class="tag">${esc(normStage(c.stage))}</span>${isLost(c) ? clientFlags(c) : ''}</div><div class="s">${esc(c.phone || '')} · ${esc(c.city || '')} · المسؤول: <b>${esc(c.addedBy || '—')}</b></div>${isLost(c) ? `<div class="s lostline">${lostLine(c)}</div>` : c.statusNote ? `<div class="s">${esc(c.statusNote)}</div>` : ''}</div>`).join('') || '<div class="empty">لا توجد نتائج</div>';
 }
 async function openAnyClient(c) {
   if (!c) return;
@@ -867,14 +894,15 @@ async function openAnyClient(c) {
   for (const id of ids) { try { (await getDocs(query(col('tasks'), where('clientId', '==', id)))).forEach(d => putDoc(found, d)); } catch (e) {} }
   const ts = [...found.values()].filter(t => !t.deletedAt).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const ph = digits(c.phone); const wa = ph ? `https://wa.me/${ph.startsWith('0') ? '966' + ph.slice(1) : ph}` : '';
-  $('clientBody').innerHTML = `<h2>${esc(c.name)}</h2><div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')} · المسؤول: <b>${esc(c.addedBy || '—')}</b></div>
+  $('clientBody').innerHTML = `<h2>${esc(c.name)}</h2><div class="muted">${esc(c.entityType || '')} · ${esc(c.specialty || '')} · ${esc(c.city || '')} · المسؤول: <b>${esc(c.addedBy || '—')}</b></div>${lostBannerHtml(c)}
     <p><span class="tag">${esc(normStage(c.stage))}</span> ${c.statusNote ? esc(c.statusNote) : ''}</p>
-    <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> ${feat('meetings') ? '<button class="btn line sm" id="anyMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button>' : ''} ${feat('contract') ? '<button class="btn line sm" id="anyContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button>' : ''} <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
+    <p>${c.phone ? `<a href="tel:${esc(c.phone)}" class="btn line sm">${esc(c.phone)}</a>` : ''} ${wa ? `<a href="${esc(wa)}" target="_blank" class="btn line sm">واتساب</a>` : ''} ${canLose(c) ? '<button class="btn line sm" id="clientLost"><i class="fa-solid fa-user-xmark"></i> عميل غير مهتم</button>' : ''} ${isMgr() ? `<button class="btn line sm" id="anyEdit"><i class="fa-solid fa-pen-to-square"></i> البيانات الكاملة والمرفقات</button> ${feat('meetings') && !isLost(c) ? '<button class="btn line sm" id="anyMeeting"><i class="fa-solid fa-video"></i> حجز اجتماع</button>' : ''} ${feat('contract') && !isLost(c) ? '<button class="btn line sm" id="anyContract"><i class="fa-solid fa-file-signature"></i> إنشاء عقد الانضمام</button>' : ''} <button class="btn danger sm" id="anyDel"><i class="fa-solid fa-trash"></i> حذف</button>` : ''}</p>
     ${c.accountNumber || c.iban || c.commission || c.contractCrNumber ? `<div class="pkg">${c.contactPerson ? `<div><b>المسؤول</b>${esc(c.contactPerson)}</div>` : ''}${c.iban ? `<div><b>الآيبان</b>${esc(c.iban)}</div>` : ''}${c.commission ? `<div><b>العمولة</b>${esc(c.commission)}</div>` : ''}${c.contractCrNumber ? `<div><b>السجل التجاري</b>${esc(c.contractCrNumber)}</div>` : ''}${c.contractVatNumber ? `<div><b>الرقم الضريبي</b>${esc(c.contractVatNumber)}</div>` : ''}</div>` : ''}
     ${Object.entries(c.docs || {}).filter(([, d]) => d?.url).length ? `<div class="pact">${Object.entries(c.docs || {}).filter(([, d]) => d?.url).map(([k, d]) => `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(d.url)}"><i class="fa-solid fa-paperclip"></i> ${esc((DOC_KEYS.find(x => x[0] === k) || [k, k])[1])}</a>`).join('')}</div>` : ''}
     <div id="clientReadyBox"></div><div id="clientCtBox"></div><div id="clientMeetBox"></div><div id="clientFinanceBox"></div><div id="clientBvBox"></div>
-    <h3>سجل الإجراءات (${ts.length})</h3><div class="list timeline">${ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">المتابعة: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div></div>`).join('') || '<div class="empty">لا توجد إجراءات</div>'}</div>`;
+    <h3>سجل الإجراءات (${ts.length})</h3><div class="list timeline">${ts.map(t => `<div class="item"><div class="t">${esc(t.category)} <span class="tag">${esc(t.date || '')} ${esc(t.time || '')}</span></div>${tNote(t) ? `<div class="s">${esc(tNote(t))}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">المتابعة: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}<div class="s">${esc(t.agent || '')}</div></div>`).join('') || '<div class="empty">لا توجد إجراءات</div>'}</div>${lostLogHtml(c)}`;
   $('clientModal').classList.remove('hidden');
+  wireLostCard(c);
   if ($('anyEdit')) { $('anyEdit').onclick = () => openClientForm(c); $('anyDel').onclick = () => deleteClient(c); }
   if ($('anyContract')) $('anyContract').onclick = () => openContractFor(c);
   if ($('anyMeeting')) $('anyMeeting').onclick = () => openMeetingFor(c);
@@ -892,7 +920,7 @@ function renderAllLog() {
   if (e) list = list.filter(t => (t.agentId && t.agentId === e.id) || normName(t.agent) === normName(e.name));
   list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   $('allLogNote').textContent = `${list.length} إجراء`;
-  $('allLogList').innerHTML = list.map(t => `<div class="item" data-logtask="${esc(t._docId)}"><div class="t">${esc(t.customer || '')} <span class="tag">${esc(t.category || '')}</span></div><div class="s">${esc(t.agent || '')} · ${esc(t.time || '')} · ${esc(t.phone || '')}</div>${t.notes ? `<div class="s">${esc(t.notes)}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">المتابعة: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}</div>`).join('') || '<div class="empty">لا توجد إجراءات</div>';
+  $('allLogList').innerHTML = list.map(t => `<div class="item" data-logtask="${esc(t._docId)}"><div class="t">${esc(t.customer || '')} <span class="tag">${esc(t.category || '')}</span></div><div class="s">${esc(t.agent || '')} · ${esc(t.time || '')} · ${esc(t.phone || '')}</div>${tNote(t) ? `<div class="s">${esc(tNote(t))}</div>` : ''}${t.nextFollowUpDate ? `<div class="s">المتابعة: ${esc(t.nextFollowUpDate)} ${esc(t.nextFollowUpTime || '')}</div>` : ''}</div>`).join('') || '<div class="empty">لا توجد إجراءات</div>';
 }
 function showEmployeeDay(empId) {
   if (accessOf(state.me) === 'employee') { $('logDate').value = D.last?.to || cairoDate(); setTab('log'); return; }
@@ -989,7 +1017,7 @@ function computeDash(data = D.data, dept = $('dashDept').value, empSel = $('dash
     return { e, n: ts.length, calls, na, rate: pct(calls, calls + na), wa: count(ts, CAT.wa), interested: uniqC(ts, CAT.interested), meet: uniq(ts, CAT.meet), meetSet: uniq(ts, CAT.meetSet), sent: uniq(ts, CAT.sent), signed: uniq(ts, CAT.signed), newC: C.filter(c => match(c.addedById, c.addedBy)?.id === e.id).length, daysP: as.filter(r => r.checkInAt).length, work, clientsTouched: new Set(ts.map(t => t.clientId || plain(t.customer))).size };
   }).sort((x, y) => y.n - x.n || y.signed - x.signed);
   const byDay = days.map(d => { const ts = T.filter(t => t.date === d); return { d, n: ts.length, calls: count(ts, CAT.call), na: count(ts, CAT.na), wa: count(ts, CAT.wa) }; });
-  const funnel = STAGES.map(s => ({ s, n: T.filter(t => normStage(t.category) === s && (LEGACY[t.category] || t.category) === s).length })).filter(x => x.n);
+  const funnel = STAGES.map(s => ({ s, n: T.filter(t => normStage(t.category) === s && (LEGACY[t.category] || t.category) === s).length })).concat({ s: LOST_CAT, n: T.filter(t => t.category === LOST_CAT).length }).filter(x => x.n);
   const cityMap = new Map(); T.forEach(t => { const c = t.city || 'غير محدد'; cityMap.set(c, (cityMap.get(c) || 0) + 1); });
   const cities = [...cityMap].sort((a, b) => b[1] - a[1]).slice(0, 8);
   const calls = count(T, CAT.call), na = count(T, CAT.na);
@@ -1043,7 +1071,7 @@ function dashExcel() {
   const sum = `<table border="1"><tr><th colspan="15" style="font-size:16px">تقرير أداء الفريق — ${esc(r.from)} إلى ${esc(r.to)}</th></tr><tr>${['الموظف', 'القسم', 'أيام الحضور', 'ساعات العمل', 'الإجراءات', 'عملاء تم التواصل معهم', 'تم الرد', 'لم يتم الرد', 'نسبة الرد %', 'واتساب', 'عملاء مهتمون', 'اجتماعات محددة', 'اجتماعات تمت', 'عقود مُرسلة', 'عقود موقّعة'].map(head).join('')}</tr>` +
     r.rows.map(x => `<tr>${[x.e.name, x.e.department || '', x.daysP, hrs(x.work), x.n, x.clientsTouched, x.calls, x.na, x.rate, x.wa, x.interested, x.meetSet, x.meet, x.sent, x.signed].map(cell).join('')}</tr>`).join('') + '</table>';
   const det = `<br><table border="1"><tr><th colspan="11" style="font-size:16px">تفاصيل الإجراءات</th></tr><tr>${['التاريخ', 'الوقت', 'الموظف', 'العميل', 'الجوال', 'المدينة', 'الإجراء', 'القناة', 'الملاحظات', 'موعد المتابعة التالية', 'ساعة المتابعة'].map(head).join('')}</tr>` +
-    [...r.T].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(t => `<tr>${[t.date, t.time, t.agent, t.customer, t.phone, t.city, t.category, t.channel, t.notes, t.nextFollowUpDate, t.nextFollowUpTime].map(v => `<td style="mso-number-format:'\\@'">${esc(v || '')}</td>`).join('')}</tr>`).join('') + '</table>';
+    [...r.T].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).map(t => `<tr>${[t.date, t.time, t.agent, t.customer, t.phone, t.city, t.category, t.channel, tNote(t), t.nextFollowUpDate, t.nextFollowUpTime].map(v => `<td style="mso-number-format:'\\@'">${esc(v || '')}</td>`).join('')}</tr>`).join('') + '</table>';
   const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="UTF-8"><!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>التقرير</x:Name><x:WorksheetOptions><x:DisplayRightToLeft/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head><body dir="rtl" style="font-family:Arial">${sum}${det}</body></html>`;
   const blob = new Blob(['﻿' + html], { type: 'application/vnd.ms-excel' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `تقرير-نبضي-${r.from}_${r.to}.xls`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
@@ -1991,10 +2019,10 @@ function meetPanelHtml(clients, showOwner) {
   const mine = MT.meetings.filter(m => myMeeting(m, showOwner));
   const upcoming = mine.filter(m => (m.date === today || m.date === tmr) && !meetEnded(m) && !/ملغ/.test(m.status || '')).sort((a, b) => (a.date + a.timeEg).localeCompare(b.date + b.timeEg));
   const iMeet = SI('عقد اجتماع');
-  const stale = mine.filter(m => m.date < today && m.date >= old && !/ملغ/.test(m.status || '')).map(m => ({ m, c: meetClientOf(m, clients) })).filter(x => x.c && SI(x.c.stage) < iMeet)
+  const stale = mine.filter(m => m.date < today && m.date >= old && !/ملغ/.test(m.status || '')).map(m => ({ m, c: meetClientOf(m, clients) })).filter(x => x.c && !isLost(x.c) && SI(x.c.stage) < iMeet)
     .map(x => ({ ...x, held: (MT.held || MT.briefs).some(b => b.date === x.m.date && (nmMatch(b.client, x.m.org) || normName(b.title).includes(normName(x.m.org)))) }));
   const seen = new Set(), staleU = stale.filter(x => !seen.has(x.c._docId) && seen.add(x.c._docId));
-  const mRow = m => { const c = meetClientOf(m, clients); return `<div class="acrow" ${c ? `data-aopen="${esc(c._docId)}"` : ''}><div><b>${esc(m.org)}</b> <span class="tag">${esc(m.type || 'اجتماع')}</span>${showOwner && m.staff ? ` <span class="muted small">· ${esc(m.staff)}</span>` : ''}<div class="small muted">${m.date === today ? 'اليوم' : 'غدًا'} ${esc(m.timeEg)} (مصر) · ${esc(m.timeSa)} (الرياض)${m.contact ? ' · ' + esc(m.contact) : ''}</div></div>${m.link ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(m.link)}" onclick="event.stopPropagation()"><i class="fa-solid fa-video"></i> دخول</a>` : ''}</div>`; };
+  const mRow = m => { const c = meetClientOf(m, clients); return `<div class="acrow" ${c ? `data-aopen="${esc(c._docId)}"` : ''}><div><b>${esc(m.org)}</b> <span class="tag">${esc(m.type || 'اجتماع')}</span>${c && isLost(c) ? meetLostTag(m, [c]) : ''}${showOwner && m.staff ? ` <span class="muted small">· ${esc(m.staff)}</span>` : ''}<div class="small muted">${m.date === today ? 'اليوم' : 'غدًا'} ${esc(m.timeEg)} (مصر) · ${esc(m.timeSa)} (الرياض)${m.contact ? ' · ' + esc(m.contact) : ''}</div></div>${m.link ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(m.link)}" onclick="event.stopPropagation()"><i class="fa-solid fa-video"></i> دخول</a>` : ''}</div>`; };
   const sRow = x => `<div class="acrow" data-aopen="${esc(x.c._docId)}"><div><b>${esc(x.c.name)}</b>${showOwner && x.c.addedBy ? ` <span class="muted small">· ${esc(x.c.addedBy)}</span>` : ''}<div class="small muted">${x.held ? `<b style="color:#16a34a">انعقد</b> بتاريخ ${esc(x.m.date)} (يوجد بريف للاجتماع)` : `كان مجدولًا بتاريخ ${esc(x.m.date)} — <b class="amber">لم يُتأكد من انعقاده</b>`} · المرحلة الآن: ${esc(normStage(x.c.stage))}</div></div></div>`;
   return `<div class="acgrid" style="margin-bottom:10px">
     <div class="acbox" style="--c:#0891b2"><div class="acbox-h"><i class="fa-solid fa-calendar-check"></i> اجتماعات اليوم وغدًا <span class="pill">${upcoming.length}</span></div><div class="small muted">من برنامج اجتماعات نبضي</div><div class="aclist">${upcoming.length ? upcoming.map(mRow).join('') : '<div class="empty small">لا توجد اجتماعات</div>'}</div></div>
@@ -2076,7 +2104,7 @@ function pipeBoardHtml(team) {
   if (!feat('contract') || !state.me) return '';
   if (!FD.map.size) { pbEnsure(); return ''; }
   const seeAll = team && accessOf(state.me) !== 'employee';
-  const list = fdLive().filter(f => seeAll || fdMine(f));
+  const shut = lostIds(), list = fdLive().filter(f => (seeAll || fdMine(f)) && !(f.clientId && shut.has(String(f.clientId))));
   if (!list.length) return '';
   const G = [
     { k: 'sign', t: 'موقّع من نبضي — بانتظار توقيع العميل', c: '#d97706', i: 'fa-signature', d: 'العقد معتمد من جهتنا ولم يوقّعه العميل بعد' },
@@ -2259,7 +2287,7 @@ const CONTRACT_REQ = [
 ];
 const contractMissing = c => CONTRACT_REQ.filter(([k]) => !String(c?.[k] ?? '').trim()).map(([, l]) => l);
 // العملاء الذين تنطبق عليهم الجاهزية: من «الاتفاق على التعاقد» وحتى قبل «توقيع العقد»
-const needsReadiness = c => { if (!c || c.deletedAt || c.supportPackage || c.contractNo) return false; const i = jSI(c); return i >= SI('الاتفاق على التعاقد') && i < SI('توقيع العقد'); };
+const needsReadiness = c => { if (!c || c.deletedAt || isLost(c) || c.supportPackage || c.contractNo) return false; const i = jSI(c); return i >= SI('الاتفاق على التعاقد') && i < SI('توقيع العقد'); };
 function readinessHtml(c) {
   if (!feat('readiness') || !needsReadiness(c)) return '';
   const miss = contractMissing(c), done = CONTRACT_REQ.length - miss.length;
@@ -2289,14 +2317,14 @@ function dataIssues(c) {
   return out;
 }
 function dataCheckHtml(c) {
-  if (!feat('dataCheck') || !c) return '';
+  if (!feat('dataCheck') || !c || isLost(c)) return '';
   const is = dataIssues(c); if (!is.length) return '';
   return `<div class="fdbox small" style="border-color:#dc2626;margin:6px 0"><b style="color:#b91c1c"><i class="fa-solid fa-triangle-exclamation"></i> بيانات تحتاج مراجعة</b>${is.map(x => `<div>• ${esc(x)}</div>`).join('')}<div class="muted">صحّحها من «البيانات الكاملة والمرفقات» قبل إنشاء العقد.</div></div>`;
 }
 const daysIdle = c => { const v = lastTouch(c); return v ? Math.floor((Date.now() - v) / 864e5) : null; };
-const isCold = c => { if (!c || c.deletedAt || c.supportPackage) return false; const i = jSI(c); if (i < SI('عميل مهتم') || i >= SI('توقيع العقد')) return false; const d = daysIdle(c); return d != null && d >= COLD_DAYS; };
+const isCold = c => { if (!c || c.deletedAt || isLost(c) || c.supportPackage) return false; const i = jSI(c); if (i < SI('عميل مهتم') || i >= SI('توقيع العقد')) return false; const d = daysIdle(c); return d != null && d >= COLD_DAYS; };
 function actionGroups(clients) {
-  const live = clients.filter(c => !c.deletedAt);
+  const live = clients.filter(c => !c.deletedAt && !isLost(c));
   const iC = SI('الاتفاق على التعاقد'), iSend = SI('إرسال العقد'), iSign = SI('توقيع العقد'), iSup = SI('إرسال البيانات إلى الدعم الفني');
   return [
     { k: 'contract', icon: 'fa-file-signature', c: '#7c3aed', t: 'يحتاج عقد انضمام', d: 'اتُّفق على التعاقد أو اكتملت بيانات العقد، ولم يُرسل العقد بعد',
@@ -2357,6 +2385,7 @@ function renderActionCenter() {
 function renderMgrActionCenter() {
   try { renderSmartReview(); } catch (e) {}
   try { renderTeamAssist(); } catch (e) {}
+  try { renderLost(); } catch (e) {}
   const el = $('mgrActionCenter'); if (!el) return;
   if (!state.me || accessOf(state.me) === 'employee') { el.classList.add('hidden'); el.innerHTML = ''; return; }
   el.classList.remove('hidden');
@@ -2366,9 +2395,243 @@ function renderMgrActionCenter() {
 async function loadAllClientsQuiet() {
   if (AC.loadingAll) return; AC.loadingAll = true;
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) {}
-  AC.loadingAll = false; renderMgrActionCenter();
+  AC.loadingAll = false; renderMgrActionCenter(); if (state.tab === 'allclients') renderAllClients();
 }
-function refreshActionCenters() { renderActionCenter(); renderMgrActionCenter(); try { renderSmartReview(); } catch (e) {} try { renderBriefs(); } catch (e) {} if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
+function refreshActionCenters() { try { renderLost(); } catch (e) {} renderActionCenter(); renderMgrActionCenter(); try { renderSmartReview(); } catch (e) {} try { renderBriefs(); } catch (e) {} if (state.tab === 'today' && DA.last) renderAssistant(DA.last); }
+
+// ===== عميل غير مهتم: إقفال ملف العميل وإعادة فتحه =====
+// القفل حالة على سجل العميل (closedAt) ولا تغيّر مرحلته ولا إجراءاته السابقة، فتتوقف متابعاته أثناء القفل وتعود كما كانت عند إعادة الفتح.
+// التسجيل للموظف على عملائه، وللمشرف على فريقه، وللمدير. وإعادة الفتح للمشرف والمدير فقط. ولا يتاح القفل بعد توقيع العقد.
+const LOST = { auto: null, allSel: '', emp: '', reason: '', typed: null };
+const tNote = t => t.category === LOST_CAT && t.lossReason ? `السبب: ${t.lossReason}${t.notes ? ' — ' + t.notes : ''}` : (t.notes || '');
+const lostIds = (list = [...state.clients.values(), ...all.clients.values()]) => new Set(list.filter(isLost).flatMap(c => [c.id, c._docId]).filter(Boolean).map(String));
+const syncAllCopy = (docId, c) => { if (c && all.clients.has(docId)) all.clients.set(docId, c); D.cache.delete('allClients'); };
+const lostSigned = c => jSI(c) >= SI('توقيع العقد') || !!c.supportPackage || [...FD.map.values()].some(f => !f.deletedAt && f.clientId && (f.clientId === c.id || f.clientId === c._docId) && yes(f.signClient));
+const supOver = c => isSup() && (owns('clients', c) || supTeamOf(state.me).some(e => ownsAs(e, 'clients', c)));
+const canTouchLost = c => !!state.me && (isMgr() || supOver(c) || owns('clients', c));
+const canLose = c => !!c && feat('lost') && !c.deletedAt && !isLost(c) && !lostSigned(c) && canTouchLost(c);
+const canReopen = c => isLost(c) && (isMgr() || supOver(c));
+// اسم من قفل أو فتح: الموظف باسمه، أما المشرف والإدارة فيظهر اسمهما للمدير فقط
+function lostWho(r) {
+  if (r.auto || r.role === 'auto') return 'النظام تلقائيًا';
+  if (r.role === 'employee' || isMgr() || r.byId === state.me?.id) return r.by || '—';
+  return r.role === 'manager' ? 'الإدارة' : 'الإشراف';
+}
+const lostDay = at => at ? fmtDate(cairoDate(new Date(at))) : '—';
+const lostNow = c => ({ auto: c.closedAuto, role: c.closedRole, by: c.closedBy, byId: c.closedById });
+const lostLine = c => `السبب: <b>${esc(c.lossReason || 'غير مكتوب')}</b> · أُقفل في ${lostDay(c.closedAt)} · بواسطة ${esc(lostWho(lostNow(c)))} · توقف عند «${esc(c.closedStage || jStage(c))}»`;
+const lostStopText = c => `ملف العميل «${c.name}» مقفول (غير مهتم) منذ ${lostDay(c.closedAt)}، والسبب: ${c.lossReason || 'غير مكتوب'}.${owns('clients', c) ? '' : ` وهو مسجّل باسم ${c.addedBy || 'موظف آخر'}.`} ${canReopen(c) ? 'يمكنك إعادة فتحه من بطاقة العميل.' : 'لإعادة فتحه يرجى الرجوع إلى المشرف.'}`;
+const lostReopenBtn = c => canReopen(c) ? `<button type="button" class="btn primary sm" data-lreopen="${esc(c._docId || c.id)}"><i class="fa-solid fa-lock-open"></i> إعادة فتح الملف</button>` : '';
+function lostBannerHtml(c) {
+  if (isLost(c)) return `<div class="lostbox"><b><i class="fa-solid fa-lock"></i> ملف مقفول: عميل غير مهتم</b><div>${lostLine(c)}</div>${c.closedNote ? `<div>الملاحظة: ${esc(c.closedNote)}</div>` : ''}${lostReopenBtn(c) || '<div class="small muted">لإعادة فتح الملف يرجى الرجوع إلى المشرف.</div>'}</div>`;
+  if (c.lostHint && canLose(c)) return `<div class="gbox warn"><b><i class="fa-solid fa-triangle-exclamation"></i> الملاحظة الأخيرة تفيد بأن العميل غير مهتم، وملفه ما زال مفتوحًا</b><div>«${esc(c.lostHint.txt || '')}»</div>${lostHintBtns(c)}</div>`;
+  return '';
+}
+const lostHintBtns = c => `<div class="pact" style="margin-top:6px"><button type="button" class="btn primary sm" data-lopen="${esc(c._docId || c.id)}"><i class="fa-solid fa-lock"></i> إقفال الملف</button><button type="button" class="btn line sm" data-lkeep="${esc(c._docId || c.id)}">ما زال مهتمًا</button></div>`;
+function lostLogHtml(c) {
+  const l = Array.isArray(c.closeLog) ? c.closeLog : []; if (l.length < 2 && isLost(c) || !l.length) return '';
+  return `<h3 style="margin-top:14px">سجل إقفال الملف</h3><div class="list timeline">${[...l].reverse().map(x => `<div class="item"><div class="t">${x.t === 'close' ? 'إقفال الملف: عميل غير مهتم' : 'إعادة فتح الملف'} <span class="tag">${lostDay(x.at)}</span></div>${x.t === 'close' ? `<div class="s">السبب: ${esc(x.reason || '—')}${x.note ? ' — ' + esc(x.note) : ''}</div>` : ''}<div class="s">${esc(lostWho(x))}</div></div>`).join('')}</div>`;
+}
+function wireLostCard(c) { const b = $('clientLost'); if (b) b.onclick = () => openLost(c); }
+function openLost(c) { $('clientModal').classList.add('hidden'); openAction(freshClient(c)); $('aCategory').value = LOST_CAT; updateActionGuide(); }
+function meetLostTag(m, clients) { const c = meetClientOf(m, clients); return c && isLost(c) ? ' <span class="flag f-lost">العميل غير مهتم — يلزم إلغاء الاجتماع</span>' : ''; }
+// قائمة الإجراءات: يُضاف «عميل غير مهتم» بعد «عميل مهتم» ما دام القفل متاحًا لهذا العميل
+function fillCats() {
+  const el = $('aCategory'); if (!el || !state.me) return;
+  const cur = el.value, t = state.editTask, c = state.actionClient && freshClient(state.actionClient);
+  const list = STAGES.slice(); if (!t && (c ? canLose(c) : feat('lost'))) list.splice(STAGES.indexOf('عميل مهتم') + 1, 0, LOST_CAT);
+  fillSelect('aCategory', t && t.category === LOST_CAT ? [LOST_CAT] : list);
+  el.value = [...el.options].some(o => o.value === cur) ? cur : el.options[0].value;
+}
+function setLossReason(r) { r = String(r || '').trim(); const known = !r || LOST_REASONS.includes(r); $('aLossSel').value = known ? r : LOST_OTHER; $('aLoss').value = known ? '' : r; }
+const lossReasonVal = () => $('aLossSel').value === LOST_OTHER ? $('aLoss').value.trim().slice(0, 80) : $('aLossSel').value;
+function updateLostUi() {
+  const t = state.editTask, c = state.actionClient && freshClient(state.actionClient), lost = $('aCategory').value === LOST_CAT, shut = !t && isLost(c), old = !t && !feat('lost');
+  // قبل إطلاق الميزة للموظفين تبقى لهم خانة السبب الاختيارية كما كانت
+  const tg = (id, on) => $(id).classList.toggle('hidden', !on);
+  tg('aLossWrap', lost || old); tg('aLossPick', lost); tg('aLossOther', old || (lost && $('aLossSel').value === LOST_OTHER)); $('aLossLbl').textContent = lost ? 'اكتب السبب *' : 'سبب عدم الاستمرار أو الرفض (اختياري — اكتبه فقط إن ذكره العميل)'; tg('aFollowWrap', !lost); tg('aStatusNoteWrap', !lost); tg('aAlsoWaWrap', !lost); tg('aStPrWrap', !lost); tg('aLostInfo', lost && !t); tg('aAlsoCallWrap', lost && !t);
+  $('aNotesLbl').textContent = lost ? 'ملاحظة قصيرة: ماذا قال العميل؟ *' : 'ملاحظات الإجراء';
+  tg('aShut', shut); $('aShut').innerHTML = shut ? `<b><i class="fa-solid fa-lock"></i> ملف هذا العميل مقفول، ولا يمكن تسجيل إجراء عليه</b><div>${lostLine(c)}</div>${lostReopenBtn(c) || '<div>لإعادة فتح الملف يرجى الرجوع إلى المشرف.</div>'}` : '';
+  tg('aBody', !shut);
+  $('aSave').textContent = lost ? (t ? 'حفظ السبب والملاحظة' : 'إقفال ملف العميل') : 'حفظ الإجراء';
+  updateHintBox();
+}
+function updateHintBox() {
+  const b = $('aLostHint'), c = state.actionClient && freshClient(state.actionClient);
+  const on = !state.editTask && $('aCategory').value !== LOST_CAT && [...$('aCategory').options].some(o => o.value === LOST_CAT) && !isLost(c) && lostHint(`${$('aNotes').value} . ${$('aStatusNote').value}`);
+  b.classList.toggle('hidden', !on);
+}
+document.addEventListener('input', e => { if (e.target && ['aNotes', 'aStatusNote'].includes(e.target.id)) updateHintBox(); });
+document.addEventListener('change', e => { if (e.target && e.target.id === 'aLossSel') { updateLostUi(); if ($('aLossSel').value === LOST_OTHER) $('aLoss').focus(); } });
+async function readClient(c) {
+  const s = await withTimeout(getDoc(doc(col('clients'), c._docId || c.id)), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
+  return s.exists() ? { ...c, ...s.data(), _docId: c._docId || c.id } : c;
+}
+function keepClient(docId, c) { if (owns('clients', c) || state.clients.has(docId)) state.clients.set(docId, c); syncAllCopy(docId, c); }
+function afterLost() { fillLossList(); render(); refreshActionCenters(); if (state.tab === 'allclients') renderAllClients(); }
+async function saveLost() {
+  const btn = $('aSave'), msg = $('aMsg'), me = state.me, now = Date.now(), reason = lossReasonVal(), note = $('aNotes').value.trim();
+  msg.className = 'msg err'; ['aLossSel', 'aLoss', 'aNotes'].forEach(i => $(i).classList.remove('gerr'));
+  if (!reason) { $($('aLossSel').value === LOST_OTHER ? 'aLoss' : 'aLossSel').classList.add('gerr'); msg.textContent = $('aLossSel').value === LOST_OTHER ? 'اكتب سبب عدم الاهتمام' : 'اختر سبب عدم الاهتمام'; return; }
+  if (!note) { $('aNotes').classList.add('gerr'); msg.textContent = 'اكتب ملاحظة قصيرة توضح ما قاله العميل'; return; }
+  btn.disabled = true; btn.textContent = 'جارٍ إقفال الملف…'; msg.textContent = '';
+  try {
+    let { client, isNew } = await resolveActionClient(LOST_CAT, '', now);
+    const taskId = state.lostTaskId || (state.lostTaskId = `task_${now}_lost`);
+    if (!isNew) {
+      client = await readClient(client);
+      if (isLost(client) && client.closeTaskId !== taskId) throw new Error(lostStopText(client));
+      if (lostSigned(client)) throw new Error('وقّع هذا العميل العقد، وإلغاء التعاقد يحتاج إلى قرار الإدارة، ولا يُسجَّل من هنا.');
+      if (!canTouchLost(client)) throw new Error('هذا العميل تابع لموظف آخر، ولا يمكنك إقفال ملفه.');
+    } else if (gOn()) { // العميل الجديد: البيانات الأساسية فقط
+      const g = stageGaps(client, STAGES, -1, 0); if (g.block.length) { gMark('a', g.block.flatMap(x => x.items.map(i => i.key))); throw new GuardStop(gBlockHtml(g.block, null, STAGES[0]), 'بيانات العميل ناقصة'); }
+    }
+    const stage = jStage(client), docId = client._docId || client.id;
+    const patch = { ...closePatch(client, { reason, note, stage, by: actor(), byId: me.id, role: accessOf(me), at: now, taskId }), updatedAt: now };
+    const data = isNew ? { ...client, ...patch, stageHistory: [{ stage: client.stage, at: new Date(now).toISOString(), taskId }], stageUpdatedAt: new Date(now).toISOString() } : { id: client.id, ...patch };
+    await withTimeout(setDoc(doc(col('clients'), docId), data, { merge: true }), 12000, 'تأخر الحفظ ولم يُقفل الملف، يرجى التأكد من الاتصال بالإنترنت والمحاولة مرة أخرى.');
+    const saved = { ...client, ...data, _docId: docId }; keepClient(docId, saved); state.actionClient = saved;
+    const base = { clientId: client.id, time: cairoTime(), date: cairoDate(), shift: me.shift || '', agent: me.name, agentId: me.id, customer: client.name, phone: client.phone || '', entityType: client.entityType || '', specialty: client.specialty || '', city: client.city || '', channel: $('aChannel').value, priority: 'عادية', status: 'مكتمل', notes: note, clientStatusNote: '', nextFollowUpDate: '', nextFollowUpTime: '', affectsFunnel: false, affectsFollowUp: false, lostBy: accessOf(me), createdAt: now, updatedAt: now, source: 'v2' };
+    const put = async t => { await withTimeout(setDoc(doc(col('tasks'), t.id), t), 12000, 'أُقفل الملف، لكن تأخر تسجيل الإجراء في السجل. اضغط الزر مرة أخرى لاستكماله.'); state.tasks.set(t.id, { ...t, _docId: t.id }); };
+    if ($('aAlsoCall').checked) await put({ ...base, id: taskId + '_call', category: 'مكالمة هاتفية', channel: 'مكالمة هاتفية', relatedTaskId: taskId });
+    await put({ ...base, id: taskId, category: LOST_CAT, lossReason: reason, closedStage: stage, createdAt: now + 1, updatedAt: now + 1 });
+    state.lostTaskId = '';
+    const next = meetOf(saved).meetings.filter(m => m.date >= cairoDate() && !meetEnded(m) && !/ملغ/.test(m.status || ''))[0];
+    $('actionModal').classList.add('hidden');
+    toast(`✓ أُقفل ملف «${client.name}» وتوقفت متابعاته${next ? `. له اجتماع في ${fmtDate(next.date)}، يلزم إلغاؤه من برنامج الاجتماعات` : ''}`, 'ok');
+    afterLost();
+  } catch (e) { if (e.html) msg.innerHTML = e.html; else msg.textContent = e.message || 'تعذّر الحفظ، يرجى المحاولة مرة أخرى'; }
+  finally { btn.disabled = false; btn.textContent = 'إقفال ملف العميل'; }
+}
+async function reopenClient(id) {
+  const c0 = findAnyClient(id) || (state.actionClient && freshClient(state.actionClient)); if (!c0) return;
+  if (!canReopen(c0)) { toast('إعادة فتح الملف متاحة للمشرف والإدارة', 'err'); return; }
+  if (!confirm(`هل تريد إعادة فتح ملف «${c0.name}»؟\nسيعود إلى مرحلة «${jStage(c0)}» وتعود متابعاته كما كانت.`)) return;
+  try {
+    const c = await readClient(c0); if (!isLost(c)) { keepClient(c._docId, c); afterLost(); toast('هذا الملف مفتوح بالفعل', 'ok'); return; }
+    const now = Date.now(), patch = { ...reopenPatch(c, { by: actor(), byId: state.me.id, role: accessOf(state.me), at: now }), updatedAt: now };
+    await withTimeout(setDoc(doc(col('clients'), c._docId), { id: c.id, ...patch }, { merge: true }), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
+    const saved = { ...c, ...patch }; keepClient(c._docId, saved);
+    $('clientModal').classList.add('hidden');
+    if (!$('actionModal').classList.contains('hidden') && state.actionClient) { setChosen(saved); updateActionGuide(); }
+    toast(`✓ أُعيد فتح ملف «${c.name}» في مرحلة «${jStage(saved)}»`, 'ok'); afterLost();
+  } catch (e) { toast('تعذّرت إعادة الفتح: ' + (e.message || e), 'err'); }
+}
+// التنبيه التلقائي: يُحفظ على سجل العميل ليظهر للموظف وللمشرف. النص وحده لا يقفل ملفًا
+function lostHintPatch(c, t) {
+  if (!feat('lost') || lostSigned(c)) return c.lostHint ? { lostHint: null } : {};
+  const txt = [t.notes, t.clientStatusNote].map(v => String(v || '').trim()).filter(Boolean);
+  if (txt.some(lostHint)) return { lostHint: { taskId: t.id, at: t.createdAt || Date.now(), by: t.agent || '', txt: txt.find(lostHint).slice(0, 160) } };
+  return c.lostHint && !['مكالمة لم يتم الرد عليها', 'إرسال واتساب'].includes(t.category) ? { lostHint: null } : {};
+}
+async function setHint(c, p) { const id = c._docId || c.id; await withTimeout(setDoc(doc(col('clients'), id), { id: c.id, ...p }, { merge: true }), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى'); keepClient(id, { ...freshClient(c), ...p, _docId: id }); }
+async function lostRecheck(old, t) { // بعد تعديل ملاحظة إجراء
+  try {
+    const c = findClientForTask(t) || [...all.clients.values()].find(x => x.id === t.clientId || x._docId === t.clientId); if (!c || isLost(c)) return;
+    const id = t._docId || t.id, had = c.lostHint && c.lostHint.taskId === id, changed = tNote(old) !== tNote(t) || old.clientStatusNote !== t.clientStatusNote;
+    const newest = !tasksOfClient(c).some(x => (x.createdAt || 0) > (t.createdAt || 0) && x.category !== LOST_CAT);
+    if (!changed || !(had || newest)) return;
+    const p = lostHintPatch(had ? c : { ...c, lostHint: null }, { ...t, id }); if (Object.keys(p).length) { await setHint(c, p); afterLost(); }
+  } catch (e) {}
+}
+async function lostKeep(id) {
+  const c = findAnyClient(id); if (!c) return;
+  try { await setHint(c, { lostHint: null }); toast('✓ بقي ملف العميل مفتوحًا', 'ok'); if (!$('clientModal').classList.contains('hidden')) $('clientModal').classList.add('hidden'); afterLost(); } catch (e) { toast('تعذّر الحفظ: ' + (e.message || e), 'err'); }
+}
+async function saveLostEdit(t) {
+  const msg = $('aMsg'), btn = $('aSave'), reason = lossReasonVal(), note = $('aNotes').value.trim(); msg.className = 'msg err';
+  if (!reason || !note) { msg.textContent = !reason ? 'اختر سبب عدم الاهتمام أو اكتبه' : 'اكتب ملاحظة قصيرة توضح ما قاله العميل'; return; }
+  btn.disabled = true;
+  try {
+    const id = t._docId || t.id, now = Date.now(), c0 = state.actionClient;
+    if (id && !t._noTask) { const upd = { lossReason: reason, notes: note, channel: $('aChannel').value, updatedAt: now, editedBy: actor(), editedAt: new Date(now).toISOString() }; await withTimeout(setDoc(doc(col('tasks'), id), upd, { merge: true }), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى'); if (state.tasks.has(id)) state.tasks.set(id, { ...state.tasks.get(id), ...upd }); }
+    if (c0 && (c0._docId || c0.id)) {
+      const c = await readClient(c0), cur = isLost(c) && (c.closeTaskId || '') === (id || '');
+      const log = (c.closeLog || []).map((x, i, a) => x.t === 'close' && (id ? x.taskId === id : cur && i === a.length - 1) ? { ...x, reason, note } : x);
+      const p = { closeLog: log, ...(cur ? { lossReason: reason, closedNote: note } : {}), updatedAt: now };
+      if (Array.isArray(c.closeLog) || cur) { await withTimeout(setDoc(doc(col('clients'), c._docId), { id: c.id, ...p }, { merge: true }), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى'); keepClient(c._docId, { ...c, ...p }); }
+    }
+    $('actionModal').classList.add('hidden'); state.editTask = null; toast('✓ تم حفظ السبب والملاحظة', 'ok'); afterLost();
+  } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; }
+}
+function openLostFix(c) {
+  const id = c.closeTaskId || '', t = state.tasks.get(id) || REVM.tasks.get(id);
+  openAction(c); state.editTask = { ...(t || {}), id, _docId: id, _noTask: !id, clientId: c.id, category: LOST_CAT, lossReason: c.lossReason };
+  fillCats(); $('actionTitle').textContent = 'استكمال سبب عدم الاهتمام'; $('aCategory').value = LOST_CAT; setLossReason(c.lossReason); $('aNotes').value = c.closedNote || ''; if (t && CHANNELS.includes(t.channel)) $('aChannel').value = t.channel;
+  updateActionGuide();
+}
+// القفل التلقائي «لم يرد»: لا يعمل إلا إذا كتب المدير عددًا. يُقرأ العدد من جديد قبل كل قفل، وعند أي شك لا يُقفل شيء
+async function lostAutoClose(c0) {
+  if (!c0 || isLost(c0) || !feat('lost') || lostSigned(c0)) return false;
+  try {
+    const s = await withTimeout(getDoc(doc(col('settings'), 'features')), 10000, 'timeout'), n = s.exists() ? autoNumber(s.data().lostAutoAttempts) : null; LOST.auto = n;
+    if (n == null) return false;
+    const m = new Map(); for (const id of new Set([c0.id, c0._docId].filter(Boolean))) (await withTimeout(getDocs(query(col('tasks'), where('clientId', '==', id))), 12000, 'timeout')).forEach(d => m.set(d.id, d.data()));
+    const c = await readClient(c0), list = [...m.values()]; if (isLost(c) || lostSigned(c) || !autoShouldClose(list, n, c.reopenedAt)) return false;
+    const now = Date.now(), patch = { ...closePatch(c, { reason: LOST_NO_ANSWER, note: `أُقفل الملف تلقائيًا بعد عدد محاولات متتالية دون رد: ${noAnswerStreak(list, c.reopenedAt)}`, stage: jStage(c), by: 'النظام', byId: 'auto', role: 'auto', at: now, auto: true }), updatedAt: now };
+    await withTimeout(setDoc(doc(col('clients'), c._docId), { id: c.id, ...patch }, { merge: true }), 12000, 'timeout');
+    // المتابعات القادمة أُلغيت مع القفل، فلا تُحسب على الموظف متابعةً فائتة
+    for (const [tid, t] of m) if (!t.deletedAt && t.nextFollowUpDate && t.nextFollowUpDate >= cairoDate()) setDoc(doc(col('tasks'), tid), { followUpCancelled: true }, { merge: true }).catch(() => {});
+    keepClient(c._docId, { ...c, ...patch }); toast(`أُقفل ملف «${c.name}» تلقائيًا: لم يرد`, 'ok'); afterLost(); return true;
+  } catch (e) { return false; }
+}
+async function saveLostAuto() {
+  if (!isMgr()) { toast('هذا الإعداد للمدير فقط', 'err'); return; }
+  const raw = $('lostAutoN').value.trim(), n = autoNumber(raw);
+  if (raw && n == null) { toast('اكتب عدد المحاولات رقمًا صحيحًا، أو اترك الخانة فارغة لإيقاف القفل التلقائي', 'err'); return; }
+  if (n != null && !confirm(`عند تسجيل ${n} من المكالمات المتتالية دون رد لأي عميل لم يوقّع، يُقفل ملفه تلقائيًا بسبب «لم يرد».\nهل تريد التفعيل؟`)) return;
+  try { await withTimeout(setDoc(doc(col('settings'), 'features'), { id: 'features', lostAutoAttempts: n, updatedAt: Date.now(), updatedBy: actor() }, { merge: true }), 12000, 'تأخر الحفظ'); LOST.auto = n; LOST.typed = null; renderLost(); toast(n == null ? '✓ القفل التلقائي متوقف' : `✓ تم التفعيل: يُقفل الملف بعد ${n} من المحاولات المتتالية دون رد`, 'ok'); }
+  catch (e) { toast('تعذّر الحفظ: ' + e.message, 'err'); }
+}
+// صفحة «مهام اليوم»: ما ينتظر من الموظف إقفاله. ولوحة التحكم: ما ينتظر الإقفال لدى الفريق، والملفات المقفولة، وإعادة الفتح
+const lostHintRow = (c, owner) => `<div class="acrow" data-aopen="${esc(c._docId || c.id)}"><div><b>${esc(c.name)}</b> <span class="tag">${esc(jStage(c))}</span>${owner ? ` <span class="muted small">· ${esc(c.addedBy || '')}</span>` : ''}<div class="small muted">${lostDay(c.lostHint.at)}: «${esc(c.lostHint.txt || '')}»</div></div>${canLose(c) ? lostHintBtns(c).replace('margin-top:6px', 'margin:0;flex:none') : ''}</div>`;
+function renderLost() {
+  if (!state.me) return;
+  const day = $('lostToday'), my = state.me.id === 'manager' || !feat('lost') ? [] : liveClients().filter(c => c.lostHint && !isLost(c) && !lostSigned(c)).sort((a, b) => b.lostHint.at - a.lostHint.at);
+  day.classList.toggle('hidden', !my.length);
+  day.innerHTML = my.length ? `<div class="ac-head"><h3><i class="fa-solid fa-user-xmark"></i> هل تُقفل ملفات هؤلاء العملاء؟ <span class="pill">${my.length}</span></h3></div><div class="small muted">الملاحظة المكتوبة تفيد بأن العميل غير مهتم، وملفه ما زال مفتوحًا.</div><div class="aclist">${my.slice(0, 50).map(c => lostHintRow(c)).join('')}</div>` : '';
+  const el = $('lostMgr'), ae = document.activeElement; if (ae && el.contains(ae) && /^(INPUT|SELECT)$/.test(ae.tagName)) return;
+  const mg = isMgr(); if (!mg && !isSup() || !all.loaded) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  const scope = [...all.clients.values()].filter(c => !c.deletedAt && (mg || ((c.closedAt || c.lostHint) && supOver(c))));
+  const hints = scope.filter(c => c.lostHint && !isLost(c) && !lostSigned(c)).sort((a, b) => b.lostHint.at - a.lostHint.at), shut = scope.filter(isLost).sort((a, b) => b.closedAt - a.closedAt);
+  if (!mg && !hints.length && !shut.length) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.classList.remove('hidden');
+  const uniq = f => [...new Set(shut.map(f).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar')), emps = uniq(c => c.addedBy), rs = uniq(c => c.lossReason);
+  if (!emps.includes(LOST.emp)) LOST.emp = ''; if (!rs.includes(LOST.reason)) LOST.reason = '';
+  const list = shut.filter(c => (!LOST.emp || c.addedBy === LOST.emp) && (!LOST.reason || c.lossReason === LOST.reason));
+  const opts = (first, a, v) => `<option value="">${first}</option>` + a.map(x => `<option value="${esc(x)}" ${x === v ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  el.innerHTML = `<div class="ac-head"><h3><i class="fa-solid fa-user-xmark"></i> عملاء غير مهتمين <span class="pill">${shut.length}</span></h3><button class="btn line sm" id="lostLoadBtn"><i class="fa-solid fa-rotate"></i> تحديث</button></div>
+  <div class="acgrid"><div class="acbox" style="--c:#d97706"><div class="acbox-h"><i class="fa-solid fa-triangle-exclamation"></i> ملفات تنتظر الإقفال <span class="pill">${hints.length}</span></div><div class="small muted">كتب الموظف أن العميل غير مهتم ولم يقفل ملفه</div><div class="aclist">${hints.length ? hints.slice(0, 50).map(c => lostHintRow(c, true)).join('') : '<div class="empty small">لا يوجد</div>'}</div></div>
+  <div class="acbox" style="--c:#475569"><div class="acbox-h"><i class="fa-solid fa-lock"></i> ملفات مقفولة <span class="pill">${list.length}</span></div><div class="frow" style="margin-top:6px"><select id="lostEmp">${opts('كل الموظفين', emps, LOST.emp)}</select><select id="lostReason">${opts('كل الأسباب', rs, LOST.reason)}</select></div>
+  <div class="aclist">${list.length ? list.slice(0, 50).map(c => `<div class="acrow" data-aopen="${esc(c._docId)}"><div><b>${esc(c.name)}</b> <span class="muted small">· ${esc(c.addedBy || '')}</span><div class="small muted">${lostLine(c)}</div></div>${lostReopenBtn(c).replace('btn primary', 'btn line')}</div>`).join('') + (list.length > 50 ? `<div class="small muted">و${list.length - 50} ملفًا آخر، اختر موظفًا أو سببًا لتضييق القائمة</div>` : '') : '<div class="empty small">لا يوجد</div>'}</div></div></div>
+  ${mg ? `<div class="fdbox small" style="margin-top:10px"><b><i class="fa-solid fa-clock-rotate-left"></i> القفل التلقائي «لم يرد»: ${LOST.auto == null ? '<span class="muted">متوقف</span>' : `<span style="color:#166534">يعمل بعد ${LOST.auto} من المحاولات المتتالية دون رد</span>`}</b><div class="frow"><label>عدد المحاولات المتتالية دون رد</label><input id="lostAutoN" inputmode="numeric" maxlength="3" autocomplete="off" style="width:90px;min-width:90px" value="${esc(LOST.typed ?? LOST.auto ?? '')}"><button class="btn line sm" id="lostAutoSave">حفظ</button></div><div class="muted">إذا بقيت الخانة فارغة فلن يُقفل أي ملف تلقائيًا. تُحسب كل مكالمة مسجّلة «لم يتم الرد عليها» منذ آخر تواصل فعلي، ويشمل ذلك كل المراحل قبل توقيع العقد. ولا يعمل لدى الموظفين إلا بعد إطلاق ميزة «عميل غير مهتم» لهم.</div></div>` : ''}`;
+}
+document.addEventListener('input', e => { if (e.target && e.target.id === 'lostAutoN') LOST.typed = e.target.value; });
+document.addEventListener('change', e => { const id = e.target && e.target.id; if (id === 'lostEmp' || id === 'lostReason') { LOST[id === 'lostEmp' ? 'emp' : 'reason'] = e.target.value; e.target.blur(); renderLost(); } });
+document.addEventListener('click', e => {
+  const t = e.target, hit = a => { const x = t.closest(`[data-${a}]`); if (x) { e.stopImmediatePropagation(); e.preventDefault(); } return x && x.dataset[a]; }; let id;
+  if ((id = hit('lopen'))) { const c = findAnyClient(id); if (c) openLost(c); return; }
+  if ((id = hit('lkeep'))) { lostKeep(id); return; }
+  if ((id = hit('lreopen'))) { reopenClient(id); return; }
+  if (t.closest('#aLostGo')) { $('aAlsoCall').checked = $('aCategory').value === 'مكالمة هاتفية'; $('aCategory').value = LOST_CAT; updateActionGuide(); return; }
+  if (t.closest('#lostLoadBtn')) { all.loaded = false; loadAllClientsQuiet(); return; }
+  if (t.closest('#lostAutoSave')) { saveLostAuto(); return; }
+  const sg = t.closest('[data-alls]'); if (sg) { LOST.allSel = sg.dataset.alls; renderAllClients(); }
+}, true);
+// تقرير العملاء غير المهتمين: يُحتسب الملف لصاحب العميل، حتى لو أقفله النظام أو الإشراف
+function repLost(clients, from, to, dept, empSel) {
+  RP.sheet = null; RP.rows = null;
+  const allowed = new Set(dashEmployees(dept).map(e => e.id)), match = empMatcher(), whole = isMgr() && !dept && !empSel;
+  const rows = closuresIn(clients, from, to, at => cairoDate(new Date(at))).map(r => { const e = match(r.c.addedById, r.c.addedBy); return { ...r, e, who: e ? e.name : (r.c.addedBy || 'غير محدد') }; }).filter(r => whole || (r.e && allowed.has(r.e.id) && (!empSel || r.e.id === empSel)));
+  const base = [...LOST_REASONS, LOST_NO_ANSWER], colOf = r => base.find(b => normName(b) === normName(r.x.reason)) || 'أسباب أخرى', cols = [...base, 'أسباب أخرى'].filter(k => rows.some(r => colOf(r) === k));
+  const group = f => { const m = new Map(); rows.forEach(r => { const k = f(r); m.set(k, [...(m.get(k) || []), r]); }); return [...m].sort((a, b) => b[1].length - a[1].length); };
+  const n = rows.length, still = rows.filter(r => !r.open).length, auto = rows.filter(r => r.x.auto).length;
+  if (!n) return '<div class="rsec"><div class="rempty">لم يُقفل أي ملف بسبب عدم الاهتمام خلال الفترة</div></div>';
+  return `<div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('ملفات أُقفلت خلال الفترة', fmt(n))}${rk('ما زالت مقفولة', fmt(still))}${rk('أُعيد فتحها', fmt(n - still))}${rk('أُقفلت تلقائيًا (لم يرد)', fmt(auto))}</div></div>
+  <div class="rsec"><h3>أسباب عدم الاهتمام</h3><table class="rtbl"><thead><tr><th class="l">السبب</th><th>العدد</th><th>النسبة</th></tr></thead><tbody>${group(r => r.x.reason || 'غير مكتوب').map(([k, a]) => `<tr><td class="l"><b>${esc(k)}</b></td><td>${a.length}</td><td>${pct(a.length, n)}%</td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td><td>${n}</td><td>100%</td></tr></tbody></table></div>
+  <div class="rsec"><h3>حسب الموظف والسبب</h3><table class="rtbl"><thead><tr><th class="l">الموظف</th>${cols.map(c => `<th>${esc(c)}</th>`).join('')}<th>الإجمالي</th></tr></thead><tbody>${group(r => r.who).map(([k, a]) => `<tr><td class="l"><b>${esc(k)}</b></td>${cols.map(c => `<td>${a.filter(r => colOf(r) === c).length || '—'}</td>`).join('')}<td><b>${a.length}</b></td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td>${cols.map(c => `<td>${rows.filter(r => colOf(r) === c).length}</td>`).join('')}<td>${n}</td></tr></tbody></table></div>
+  <div class="rsec"><h3>قائمة الملفات (${n})</h3><table class="rtbl"><thead><tr><th>#</th><th>تاريخ الإقفال</th><th class="l">العميل</th><th>الجوال</th><th class="l">الموظف</th><th>المرحلة التي توقف عندها</th><th>السبب</th><th class="l">الملاحظة</th><th>حالة الملف الآن</th></tr></thead><tbody>${rows.map((r, i) => `<tr><td>${i + 1}</td><td>${fmtDate(r.day)}</td><td class="l">${esc(r.c.name || '')}</td><td dir="ltr">${esc(r.c.phone || '')}</td><td class="l">${esc(r.who)}</td><td>${esc(r.x.stage || '')}</td><td>${esc(r.x.reason || '')}</td><td class="l" style="white-space:normal;max-width:260px">${esc(r.x.note || '')}</td><td>${r.open ? 'أُعيد فتحه' : 'مقفول'}</td></tr>`).join('')}</tbody></table></div>`;
+}
 
 // ---------- المراجع الذكي: ما كان يجب تسجيله وما ينقص من إجراءات الموظف وعملائه ----------
 // القواعد مأخوذة من ملف «مراجعة الجودة والمتابعة» المعتمد (قواعد 1 و2 و5 و7 و8 و10 و12 و13 و14) إضافة إلى فحص البيانات وجاهزية العقد
@@ -2383,7 +2646,7 @@ const REV_GUIDE = {
 };
 const REV_KINDS = {
   overdue: ['متابعة متأخرة', 1], follow: ['موعد متابعة ناقص', 2], note: ['ملاحظة ناقصة', 3], skip: ['مرحلة ناقصة', 4], stage: ['المرحلة لا تطابق الواقع', 5],
-  ready: ['بيانات العقد', 6], bad: ['بيانات غير صحيحة', 7], cold: ['عميل برد', 8], contact: ['اسم المسؤول', 9], info: ['بيانات العميل', 10]
+  ready: ['بيانات العقد', 6], bad: ['بيانات غير صحيحة', 7], lost: ['سبب عدم الاهتمام ناقص', 3], shut: ['ملف يحتاج إلى إقفال', 2], cold: ['عميل برد', 8], contact: ['اسم المسؤول', 9], info: ['بيانات العميل', 10]
 };
 const REV_SINCE = '2026-12-17'; // المراجعة على الإجراءات تبدأ من هذا التاريخ، وما قبله لا يُحتسب
 const REV = { list: [], filter: '', loaded: false, from: '', to: '', appliedFrom: '', appliedTo: '', err: '' };
@@ -2410,10 +2673,15 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
   tk.forEach(t => { const k = t.clientId || normName(t.customer); if (!byC.has(k)) byC.set(k, []); byC.get(k).push(t); });
   byC.forEach(a => a.sort((x, y) => (+x.createdAt || 0) - (+y.createdAt || 0) || String(x.date).localeCompare(String(y.date))));
   const cmap = new Map(clients.map(c => [c.id, c]));
+  // الملف المقفول (غير مهتم) لا يُطلب منه شيء سوى سبب القفل وملاحظته
+  const shutKeys = new Set(), openNames = new Set(clients.filter(c => !c.deletedAt && !isLost(c)).map(c => normName(c.name)));
+  clients.filter(isLost).forEach(c => { [c.id, c._docId].filter(Boolean).forEach(k => shutKeys.add(String(k))); if (!openNames.has(normName(c.name))) shutKeys.add(normName(c.name)); });
   const tnote = t => !String(t.notes || '').trim() && !String(t.clientStatusNote || '').trim();
   const add = (kind, o) => out.push({ kind, pr: REV_KINDS[kind][1], label: REV_KINDS[kind][0], ...o });
   const cl = t => cmap.get(t.clientId) || null;
-  byC.forEach(a => {
+  byC.forEach((a0, key) => {
+    if (shutKeys.has(String(key))) return;
+    const a = a0.filter(t => t.category !== LOST_CAT); if (!a.length) return;
     const latest = a[a.length - 1];
     a.forEach(t => {
       if (t.date < from) return;
@@ -2428,12 +2696,18 @@ function reviewFindings(clients, tasks, today = cairoDate()) {
     }
   });
   clients.filter(c => !c.deletedAt).forEach(c => {
-    const id = c._docId || c.id, a = byC.get(c.id) || byC.get(normName(c.name)) || [];
+    const id = c._docId || c.id, a = (byC.get(c.id) || byC.get(normName(c.name)) || []).filter(t => t.category !== LOST_CAT);
     const seen = new Set(a.map(t => normStage(t.category))), hist = Array.isArray(c.stageHistory) ? c.stageHistory : []; hist.forEach(x => seen.add(normStage(typeof x === 'string' ? x : x?.stage))); seen.add(normStage(c.stage));
     // أيام نشاط العميل: إجراءاته منذ بدء المراجعة + يوم تسجيله + أيام تغيّر مرحلته
     const cd = new Set(a.filter(t => t.date >= from).map(t => t.date)); [c.createdAt, c.registeredAt, c.stageUpdatedAt].forEach(v => cd.add(revDay(v))); hist.forEach(x => cd.add(revDay(x?.at)));
     cd.delete(''); const cdays = [...cd];
     const addC = (kind, o) => add(kind, { days: cdays, ...o });
+    if (isLost(c)) {
+      const lk = [!String(c.lossReason || '').trim() ? 'سبب عدم الاهتمام' : '', !c.closedAuto && !String(c.closedNote || '').trim() ? 'الملاحظة' : ''].filter(Boolean);
+      if (lk.length) add('lost', { who: c.addedBy, name: c.name, miss: lk, guide: 'اكتب سبب عدم اهتمام العميل وملاحظة قصيرة.', fix: { type: 'lost', id }, date: revDay(c.closedAt), days: [revDay(c.closedAt)] });
+      return;
+    }
+    if (c.lostHint && feat('lost')) add('shut', { who: c.addedBy, name: c.name, miss: [`إقفال الملف؛ الملاحظة تفيد بأن العميل غير مهتم: «${String(c.lostHint.txt || '').slice(0, 80)}»`], guide: 'سجّل «عميل غير مهتم» بالسبب، أو اختر «ما زال مهتمًا» من صفحة «مهام اليوم».', fix: { type: 'new', id, cat: LOST_CAT }, date: revDay(c.lostHint.at), days: [revDay(c.lostHint.at)] });
     Object.keys(REV_PRIOR).forEach(st => { if (seen.has(st) && !seen.has(REV_PRIOR[st])) { const sd = new Set(cdays); a.filter(t => normStage(t.category) === st).forEach(t => sd.add(t.date)); hist.filter(x => normStage(x?.stage) === st).forEach(x => sd.add(revDay(x.at))); sd.delete(''); add('skip', { who: c.addedBy, name: c.name, miss: [`سُجّلت «${st}» دون تسجيل «${REV_PRIOR[st]}» قبلها`], guide: `سجّل «${REV_PRIOR[st]}» بملاحظة توضح ما حدث.`, fix: { type: 'new', id, cat: REV_PRIOR[st] }, days: [...sd] }); } });
     if ((c.contractNo || c.supportPackage) && jSI(c) < SI('توقيع العقد')) addC('stage', { who: c.addedBy, name: c.name, miss: [`مرحلة العميل «${jStage(c)}» بينما للعميل عقد أو ملف دعم فني`], guide: 'حدّث مرحلة العميل بتسجيل إجراء «توقيع العقد».', fix: { type: 'new', id, cat: 'توقيع العقد' } });
     if (needsReadiness(c) && contractMissing(c).length) addC('ready', { who: c.addedBy, name: c.name, miss: contractMissing(c), guide: 'استكمل بيانات العقد من بطاقة العميل.', fix: { type: 'client', id } });
@@ -2505,6 +2779,7 @@ function reviewGoMgr(f) {
   if (x.type === 'task') { const t = REVM.tasks.get(x.id); if (t) editTask(t); return; }
   const c = all.clients.get(x.id) || findAnyClient(x.id); if (!c) return;
   if (x.type === 'client') { openClientForm(c); return; }
+  if (x.type === 'lost') { openLostFix(c); return; }
   openAction(c); if (x.cat) { $('aCategory').value = x.cat; updateActionGuide(); }
 }
 document.addEventListener('click', e => {
@@ -2518,12 +2793,14 @@ function reviewGo(f) {
   if (x.type === 'task') { const t = state.tasks.get(x.id); if (t) editTask({ ...t, _docId: t._docId || x.id }); return; }
   const c = state.clients.get(x.id); if (!c) return;
   if (x.type === 'client') { openClientForm(c); return; }
+  if (x.type === 'lost') { openLostFix(c); return; }
   openAction(c); if (x.cat) { $('aCategory').value = x.cat; updateActionGuide(); }
 }
 function updateActionGuide() {
   const g = $('aGuide'); if (!g) return;
   const t = feat('reviewer') && REV_GUIDE[$('aCategory').value];
   g.textContent = t ? 'المطلوب: ' + t : ''; g.classList.toggle('hidden', !t);
+  try { updateLostUi(); } catch (e) {}
   try { updateGuardBox(); } catch (e) {}
 }
 document.addEventListener('click', e => {
@@ -2649,6 +2926,7 @@ const REP_TYPES = [
   { id: 'att', icon: 'fa-user-clock', t: 'تقرير الحضور والانصراف', d: 'أيام وساعات العمل لكل موظف' },
   { id: 'conv', icon: 'fa-filter-circle-dollar', t: 'تقرير التحويل والمبيعات', d: 'نسب تحول العملاء من التواصل إلى الاهتمام ثم التعاقد، ومصير العملاء المهتمين' },
   { id: 'pipe', icon: 'fa-bars-progress', t: 'تقرير خط المبيعات الحالي', d: 'توزيع كل العملاء على المراحل الآن، والعملاء الراكدون بدون متابعة' },
+  { id: 'lost', icon: 'fa-user-xmark', t: 'تقرير العملاء غير المهتمين', d: 'عدد الملفات المقفولة وأسبابها لكل موظف خلال الفترة' },
   { id: 'monthly', icon: 'fa-chart-column', t: 'المقارنة الشهرية', d: 'نفس المؤشرات لعدة شهور جنبًا إلى جنب لمتابعة تطور الفريق' },
   { id: 'clients', icon: 'fa-user-plus', t: 'تقرير العملاء الجدد', d: 'العملاء المسجلون خلال الفترة' },
   { id: 'support', icon: 'fa-headset', t: 'تقرير الدعم الفني', d: 'الملفات المستلمة والمنجزة والمتأخرة' },
@@ -2681,7 +2959,7 @@ function setupReports() {
   $('repDept').innerHTML = lvl === 'manager' ? '<option value="">جميع الأقسام</option>' + depts.map(d => `<option>${esc(d)}</option>`).join('') : `<option>${esc(state.me.department || '')}</option>`;
   const fillEmp = () => { $('repEmp').innerHTML = '<option value="">جميع الموظفين</option>' + dashEmployees($('repDept').value).map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join(''); };
   fillEmp();
-  $('repCat').innerHTML = '<option value="">جميع الإجراءات</option>' + STAGES.map(s => `<option>${esc(s)}</option>`).join('');
+  $('repCat').innerHTML = '<option value="">جميع الإجراءات</option>' + [...STAGES, LOST_CAT].map(s => `<option>${esc(s)}</option>`).join('');
   $('repFrom').value = $('repTo').value = cairoDate();
   $('repTypes').onclick = e => { const b = e.target.closest('[data-rtype]'); if (!b) return; RP.type = b.dataset.rtype; $('repTypes').querySelectorAll('.rtype').forEach(x => x.classList.toggle('on', x === b)); repTypeUi(); $('repMsg').textContent = ''; };
   $('repRange').onclick = e => { const b = e.target.closest('button[data-r]'); if (!b) return; RP.range = b.dataset.r; $('repRange').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); $('repCustom').classList.toggle('hidden', RP.range !== 'custom'); };
@@ -2726,6 +3004,15 @@ async function runReport() {
       document.querySelector('.repbuilder').classList.add('hidden'); $('repOut').classList.remove('hidden'); $('repMsg').textContent = '';
       window.scrollTo({ top: 0, behavior: 'smooth' }); return;
     }
+    if (type.id === 'lost') {
+      D.cache.delete('allClients');
+      html = repLost(await loadPipeClients(), from, to, dept, empId);
+      const emp = state.employees.find(e => e.id === empId);
+      RP.last = { type, from, to, scope: emp ? emp.name : (dept || 'جميع الأقسام') };
+      $('repDoc').innerHTML = repWrap(type.t, from, to, RP.last.scope, html);
+      document.querySelector('.repbuilder').classList.add('hidden'); $('repOut').classList.remove('hidden'); $('repMsg').textContent = '';
+      window.scrollTo({ top: 0, behavior: 'smooth' }); return;
+    }
     if (type.id === 'monthly') {
       const nM = +$('repMonths').value || 6, endM = to.slice(0, 7);
       const months = []; for (let i = nM - 1; i >= 0; i--) { const d = new Date(endM + '-15T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() - i); months.push(d.toISOString().slice(0, 7)); }
@@ -2747,7 +3034,8 @@ async function runReport() {
       const r = computeDash({ from, to, ...pack }, dept, empId); RP.cur = r;
       const rAll = packAll ? computeDash({ from, to: today, ...packAll }, dept, empId) : r;
       const pr = prev ? computeDash({ from: addDays(from, -n), to: addDays(from, -1), ...prev }, dept, empId) : null; RP.prev = pr;
-      html = repConv(r, rAll, pr);
+      const shut = lostIds(await loadPipeClients().catch(() => []));
+      html = repConv(r, rAll, pr, shut);
     } else if (type.id === 'folders') { if (!canSeeFolders()) throw new Error('هذا التقرير متاح للإدارة ومشرفي الدعم الفني'); startFolders(); await new Promise(r => setTimeout(r, FD.map.size ? 0 : 2500)); html = repFolders(from, to, $('repEmp').value); }
     else if (type.id === 'support') { startSupport(); await new Promise(r => setTimeout(r, S.projects.size ? 0 : 1500)); html = repSupport(from, to, empId); }
     else {
@@ -2815,7 +3103,7 @@ function cityTable(r) {
 function actionsTable(T, title = 'تفاصيل الإجراءات') {
   const list = [...T].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   RP.rows = list;
-  return `<div class="rsec"><h3>${title} (${list.length})</h3>${list.length ? `<table class="rtbl"><thead><tr><th>#</th><th>التاريخ</th><th>الوقت</th><th class="l">الموظف</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th>الإجراء</th><th class="l">الملاحظات</th><th>المتابعة التالية</th></tr></thead><tbody>${list.map((t, i) => `<tr><td>${i + 1}</td><td>${fmtDate(t.date)}</td><td>${esc(t.time || '')}</td><td class="l">${esc(t.agent || '')}</td><td class="l">${esc(t.customer || '')}</td><td dir="ltr">${esc(t.phone || '')}</td><td>${esc(t.city || '')}</td><td>${esc(t.category || '')}</td><td class="note">${esc(t.notes || '')}</td><td>${t.nextFollowUpDate ? fmtDate(t.nextFollowUpDate) + ' ' + esc(t.nextFollowUpTime || '') : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا توجد إجراءات خلال الفترة</div>'}</div>`;
+  return `<div class="rsec"><h3>${title} (${list.length})</h3>${list.length ? `<table class="rtbl"><thead><tr><th>#</th><th>التاريخ</th><th>الوقت</th><th class="l">الموظف</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th>الإجراء</th><th class="l">الملاحظات</th><th>المتابعة التالية</th></tr></thead><tbody>${list.map((t, i) => `<tr><td>${i + 1}</td><td>${fmtDate(t.date)}</td><td>${esc(t.time || '')}</td><td class="l">${esc(t.agent || '')}</td><td class="l">${esc(t.customer || '')}</td><td dir="ltr">${esc(t.phone || '')}</td><td>${esc(t.city || '')}</td><td>${esc(t.category || '')}</td><td class="note">${esc(tNote(t))}</td><td>${t.nextFollowUpDate ? fmtDate(t.nextFollowUpDate) + ' ' + esc(t.nextFollowUpTime || '') : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا توجد إجراءات خلال الفترة</div>'}</div>`;
 }
 function repTeam(r, pr) { RP.rows = null; RP.sheet = r; return summaryNote(r, pr) + kpiBlock(r, pr) + empTable(r) + convFunnelSec(convCompute(r.T), convCompute(pr?.T || []), 'قمع التحويل خلال الفترة') + dailyTable(r) + funnelTable(r) + cityTable(r); }
 function repEmp(r, pr, empId) {
@@ -2839,7 +3127,7 @@ function repClients(r) {
   const list = [...r.C].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)); RP.clients = list;
   const by = new Map(); list.forEach(c => by.set(c.addedBy || '—', (by.get(c.addedBy || '—') || 0) + 1));
   return `<div class="rsec"><h3>العملاء الجدد حسب الموظف</h3><table class="rtbl"><thead><tr><th class="l">الموظف</th><th>العدد</th></tr></thead><tbody>${[...by].sort((a, b) => b[1] - a[1]).map(([n, v]) => `<tr><td class="l">${esc(n)}</td><td>${v}</td></tr>`).join('') || '<tr><td colspan="2">لا يوجد</td></tr>'}<tr class="tot"><td class="l">الإجمالي</td><td>${list.length}</td></tr></tbody></table></div>
-  <div class="rsec"><h3>قائمة العملاء (${list.length})</h3>${list.length ? `<table class="rtbl"><thead><tr><th>#</th><th>تاريخ التسجيل</th><th class="l">اسم الجهة</th><th>الجوال</th><th>المدينة</th><th>نوع الجهة</th><th>المرحلة الحالية</th><th class="l">سجّله</th></tr></thead><tbody>${list.map((c, i) => `<tr><td>${i + 1}</td><td>${fmtDate(cairoDate(new Date(c.createdAt)))}</td><td class="l">${esc(c.name)}</td><td dir="ltr">${esc(c.phone || '')}</td><td>${esc(c.city || '')}</td><td>${esc(c.entityType || '')}</td><td>${esc(normStage(c.stage))}</td><td class="l">${esc(c.addedBy || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا يوجد عملاء جدد خلال الفترة</div>'}</div>`;
+  <div class="rsec"><h3>قائمة العملاء (${list.length})</h3>${list.length ? `<table class="rtbl"><thead><tr><th>#</th><th>تاريخ التسجيل</th><th class="l">اسم الجهة</th><th>الجوال</th><th>المدينة</th><th>نوع الجهة</th><th>المرحلة الحالية</th><th class="l">سجّله</th></tr></thead><tbody>${list.map((c, i) => `<tr><td>${i + 1}</td><td>${fmtDate(cairoDate(new Date(c.createdAt)))}</td><td class="l">${esc(c.name)}</td><td dir="ltr">${esc(c.phone || '')}</td><td>${esc(c.city || '')}</td><td>${esc(c.entityType || '')}</td><td>${esc(normStage(c.stage))}${isLost(c) ? ' (غير مهتم)' : ''}</td><td class="l">${esc(c.addedBy || '')}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا يوجد عملاء جدد خلال الفترة</div>'}</div>`;
 }
 // ---------- تقرير التحويل والمبيعات ----------
 // المرحلة تُحسب من سجل الإجراءات (مش من المرحلة الحالية للعميل)، فالعميل المهتم يفضل محسوب حتى لو اتعمل بعده إجراء
@@ -2859,7 +3147,9 @@ const CONV_OUT = [
   { k: 'meeting', l: 'في مرحلة الاجتماعات', c: '#7c3aed', min: SIDX('الاتفاق على الاجتماع') },
   { k: 'only', l: 'مهتم فقط', c: '#d946ef', min: SIDX('عميل مهتم') }
 ];
-const convOutcome = idx => CONV_OUT.find(o => idx >= o.min) || CONV_OUT[CONV_OUT.length - 1];
+// من أُقفل ملفه قبل التوقيع يُحتسب «غير مهتم» لا «مهتم فقط يحتاج إلى متابعة»
+const CONV_LOST = { k: 'lost', l: 'غير مهتم (ملف مقفول)', c: '#64748b' };
+const convOutcome = (idx, lost) => { const o = CONV_OUT.find(o => idx >= o.min) || CONV_OUT[CONV_OUT.length - 1]; return lost && o.k !== 'won' ? CONV_LOST : o; };
 function convCompute(T) {
   const m = new Map();
   [...T].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).forEach(t => {
@@ -2896,13 +3186,14 @@ function convGroupTable(list, by, title, label) {
   const tr = (n, x, cls = '') => `<tr${cls}><td class="l">${cls ? n : `<b>${esc(n)}</b>`}</td><td>${x.t}</td><td>${x.i}</td><td>${convRate(x.i, x.t)}%</td><td>${x.m}</td><td>${x.s}</td><td>${convRate(x.s, x.i)}%</td><td><b>${convRate(x.s, x.t)}%</b></td></tr>`;
   return `<div class="rsec"><h3>${title}</h3><table class="rtbl"><thead><tr><th class="l">${label}</th><th>تم التواصل</th><th>مهتمون</th><th>نسبة الاهتمام</th><th>وصلوا لاجتماع</th><th>عقود موقّعة</th><th>من مهتم إلى تعاقد</th><th>التحويل الكلي</th></tr></thead><tbody>${rows.map(([n, x]) => tr(n, x)).join('')}${tr('الإجمالي', T, ' class="tot"')}</tbody></table></div>`;
 }
-function repConv(r, rAll, pr) {
+function repConv(r, rAll, pr, shut = new Set()) {
   RP.sheet = null; RP.rows = null;
   const cv = convCompute(r.T), pcv = pr ? convCompute(pr.T) : null;
   const allMap = new Map(convCompute(rAll.T).list.map(c => [c.key, c]));
   // العملاء اللي أبدوا اهتمامهم خلال الفترة ومصيرهم حتى اليوم
-  const coh = cv.list.filter(c => c.max >= CONV_STEPS[1].i).map(c => { const a = allMap.get(c.key) || c; return { ...c, now: a.max, nowLast: a.last, out: convOutcome(a.max), signedAt: a.stageAt.signed, intAt: c.stageAt.interested }; });
-  const oc = Object.fromEntries(CONV_OUT.map(o => [o.k, coh.filter(c => c.out.k === o.k).length]));
+  const coh = cv.list.filter(c => c.max >= CONV_STEPS[1].i).map(c => { const a = allMap.get(c.key) || c; return { ...c, now: a.max, nowLast: a.last, out: convOutcome(a.max, shut.has(String(c.key))), signedAt: a.stageAt.signed, intAt: c.stageAt.interested }; });
+  const OUTS = coh.some(c => c.out === CONV_LOST) ? [...CONV_OUT, CONV_LOST] : CONV_OUT;
+  const oc = Object.fromEntries(OUTS.map(o => [o.k, coh.filter(c => c.out.k === o.k).length]));
   const won = coh.filter(c => c.out.k === 'won' && c.signedAt && c.intAt);
   const avgDays = won.length ? Math.round(won.reduce((s, c) => s + Math.max(0, daysBetween(c.intAt, c.signedAt).length - 1), 0) / won.length * 10) / 10 : null;
   const c = cv.cnt, pc = pcv?.cnt;
@@ -2911,15 +3202,15 @@ function repConv(r, rAll, pr) {
   const parts = [`تم التواصل مع <b>${fmt(c.touched)}</b> عميلًا خلال الفترة`, `أبدى منهم <b>${fmt(c.interested)}</b> اهتمامهم (<b>${convRate(c.interested, c.touched)}%</b>)`];
   if (coh.length) parts.push(`ومن بين العملاء المهتمين، تحوّل <b>${oc.won}</b> إلى تعاقد (<b>${convRate(oc.won, coh.length)}%</b>) ${lateNote}، بينما بقي <b>${oc.only}</b> في مرحلة «مهتم فقط» (<b>${convRate(oc.only, coh.length)}%</b>) ويحتاجون إلى متابعة`);
   const sum = `<div class="rsec"><h3>الملخص التنفيذي</h3><div class="rnote">${parts.join('، ')}.</div></div>`;
-  const outBar = coh.length ? `<div style="display:flex;height:22px;border-radius:6px;overflow:hidden;margin:4px 0 10px">${CONV_OUT.filter(o => oc[o.k]).map(o => `<div title="${o.l}" style="background:${o.c};width:${oc[o.k] * 100 / coh.length}%;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center">${convRate(oc[o.k], coh.length)}%</div>`).join('')}</div>` : '';
-  const outSec = `<div class="rsec"><h3>مصير العملاء المهتمين (${coh.length}) — ${lateNote}</h3>${coh.length ? outBar + `<table class="rtbl"><thead><tr><th class="l">النتيجة</th><th>عدد العملاء</th><th>النسبة</th></tr></thead><tbody>${CONV_OUT.map(o => `<tr><td class="l"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${o.c};margin-left:6px"></span><b>${o.l}</b></td><td>${oc[o.k]}</td><td>${convRate(oc[o.k], coh.length)}%</td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td><td>${coh.length}</td><td>100%</td></tr></tbody></table>` : '<div class="rempty">لا يوجد عملاء مهتمون خلال الفترة</div>'}</div>`;
+  const outBar = coh.length ? `<div style="display:flex;height:22px;border-radius:6px;overflow:hidden;margin:4px 0 10px">${OUTS.filter(o => oc[o.k]).map(o => `<div title="${o.l}" style="background:${o.c};width:${oc[o.k] * 100 / coh.length}%;color:#fff;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center">${convRate(oc[o.k], coh.length)}%</div>`).join('')}</div>` : '';
+  const outSec = `<div class="rsec"><h3>مصير العملاء المهتمين (${coh.length}) — ${lateNote}</h3>${coh.length ? outBar + `<table class="rtbl"><thead><tr><th class="l">النتيجة</th><th>عدد العملاء</th><th>النسبة</th></tr></thead><tbody>${OUTS.map(o => `<tr><td class="l"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${o.c};margin-left:6px"></span><b>${o.l}</b></td><td>${oc[o.k]}</td><td>${convRate(oc[o.k], coh.length)}%</td></tr>`).join('')}<tr class="tot"><td class="l">الإجمالي</td><td>${coh.length}</td><td>100%</td></tr></tbody></table>` : '<div class="rempty">لا يوجد عملاء مهتمون خلال الفترة</div>'}</div>`;
   const empSec = convGroupTable(cv.list, x => x.agent, 'التحويل حسب الموظف', 'الموظف');
   const citySec = convGroupTable(cv.list, x => x.city, 'التحويل حسب المدينة', 'المدينة');
   const entSec = convGroupTable(cv.list, x => x.entity, 'التحويل حسب نوع الجهة', 'نوع الجهة');
-  const order = Object.fromEntries(CONV_OUT.map((o, i) => [o.k, i]));
+  const order = { lost: -1, ...Object.fromEntries(CONV_OUT.map((o, i) => [o.k, i])) };
   const lst = [...coh].sort((a, b) => order[b.out.k] - order[a.out.k] || String(a.intAt).localeCompare(String(b.intAt)));
   RP.conv = lst;
-  const listSec = `<div class="rsec"><h3>قائمة العملاء المهتمين ومتابعتهم (${lst.length})</h3>${lst.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th class="l">الموظف</th><th>تاريخ الاهتمام</th><th>أبعد مرحلة وصل لها</th><th>النتيجة</th><th>آخر إجراء</th><th>المتابعة التالية</th></tr></thead><tbody>${lst.map((x, i) => `<tr><td>${i + 1}</td><td class="l">${esc(x.name)}</td><td dir="ltr">${esc(x.phone)}</td><td>${esc(x.city)}</td><td class="l">${esc(x.agent)}</td><td>${fmtDate(x.intAt)}</td><td>${esc(STAGES[x.now] || '')}</td><td><b style="color:${x.out.c}">${x.out.l}</b></td><td>${esc(ccat(x.nowLast) || '')}<div class="small muted">${fmtDate(x.nowLast?.date)}</div></td><td>${x.nowLast?.nextFollowUpDate ? fmtDate(x.nowLast.nextFollowUpDate) : '<span class="red">لا توجد</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>`;
+  const listSec = `<div class="rsec"><h3>قائمة العملاء المهتمين ومتابعتهم (${lst.length})</h3>${lst.length ? `<table class="rtbl"><thead><tr><th>#</th><th class="l">العميل</th><th>الجوال</th><th>المدينة</th><th class="l">الموظف</th><th>تاريخ الاهتمام</th><th>أبعد مرحلة وصل لها</th><th>النتيجة</th><th>آخر إجراء</th><th>المتابعة التالية</th></tr></thead><tbody>${lst.map((x, i) => `<tr><td>${i + 1}</td><td class="l">${esc(x.name)}</td><td dir="ltr">${esc(x.phone)}</td><td>${esc(x.city)}</td><td class="l">${esc(x.agent)}</td><td>${fmtDate(x.intAt)}</td><td>${esc(STAGES[x.now] || '')}</td><td><b style="color:${x.out.c}">${x.out.l}</b></td><td>${esc(ccat(x.nowLast) || '')}<div class="small muted">${fmtDate(x.nowLast?.date)}</div></td><td>${x.nowLast?.nextFollowUpDate && x.out !== CONV_LOST ? fmtDate(x.nowLast.nextFollowUpDate) : x.out === CONV_LOST ? '—' : '<span class="red">لا توجد</span>'}</td></tr>`).join('')}</tbody></table>` : '<div class="rempty">لا يوجد</div>'}</div>`;
   return sum + kp + convFunnelSec(cv, pcv, 'قمع التحويل') + outSec + empSec + citySec + entSec + listSec;
 }
 // ---------- تقرير خط المبيعات الحالي ----------
@@ -3002,16 +3293,18 @@ const PIPE_GROUPS = [
 ];
 const pipeGroup = i => [...PIPE_GROUPS].reverse().find(g => i >= g.from);
 const lastTouch = c => Math.max(+c.updatedAt || 0, Date.parse(c.stageUpdatedAt || '') || 0, Date.parse(c.lastActionAt || '') || 0, +c.createdAt || 0);
-function repPipe(all, dept, empSel, staleDays) {
+function repPipe(all0, dept, empSel, staleDays) {
   RP.sheet = null; RP.rows = null;
+  const all = all0.filter(c => !isLost(c)); // الملفات المقفولة خارج خط المبيعات وتُعرض بعددها فقط
   const emps = dashEmployees(dept), allowed = new Set(emps.map(e => e.id)), match = empMatcher();
   const now = Date.now(), dayMs = 864e5;
   const list = all.map(c => { const e = match(c.addedById, c.addedBy); const i = SIDX(normStage(c.stage)); const lt = lastTouch(c); return { c, e, i, g: pipeGroup(i), lt, idle: lt ? Math.floor((now - lt) / dayMs) : null }; })
     .filter(x => x.e && allowed.has(x.e.id) && (!empSel || x.e.id === empSel));
+  const shutN = all0.filter(isLost).filter(c => { const e = match(c.addedById, c.addedBy); return e && allowed.has(e.id) && (!empSel || e.id === empSel); }).length;
   const hot = list.filter(x => x.g.k === 'hot'), won = list.filter(x => x.g.k === 'won');
   const stale = hot.filter(x => x.idle == null || x.idle >= staleDays);
   const avgIdle = hot.length ? Math.round(hot.reduce((s, x) => s + (x.idle || 0), 0) / hot.length) : 0;
-  const kp = `<div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('إجمالي العملاء', fmt(list.length))}${rk('في التواصل الأولي', fmt(list.length - hot.length - won.length))}${rk('في خط المبيعات النشط', fmt(hot.length), '<em>من «عميل مهتم» حتى قبل التوقيع</em>')}${rk('متعاقدون', fmt(won.length))}${rk('عملاء راكدون', `<em style="display:inline;font-size:20px;font-weight:800;color:${stale.length ? '#dc2626' : 'inherit'}">${fmt(stale.length)}</em>`, `<em>بدون إجراء منذ ${staleDays} أيام أو أكثر</em>`)}${rk('نسبة الركود', convRate(stale.length, hot.length) + '%', '<em>من خط المبيعات النشط</em>')}${rk('متوسط أيام آخر إجراء', avgIdle + ' يوم', '<em>للعملاء في خط المبيعات</em>')}</div></div>`;
+  const kp = `<div class="rsec"><h3>المؤشرات الرئيسية</h3><div class="rkpis">${rk('إجمالي العملاء', fmt(list.length))}${rk('في التواصل الأولي', fmt(list.length - hot.length - won.length))}${rk('في خط المبيعات النشط', fmt(hot.length), '<em>من «عميل مهتم» حتى قبل التوقيع</em>')}${rk('متعاقدون', fmt(won.length))}${rk('عملاء راكدون', `<em style="display:inline;font-size:20px;font-weight:800;color:${stale.length ? '#dc2626' : 'inherit'}">${fmt(stale.length)}</em>`, `<em>بدون إجراء منذ ${staleDays} أيام أو أكثر</em>`)}${rk('نسبة الركود', convRate(stale.length, hot.length) + '%', '<em>من خط المبيعات النشط</em>')}${rk('متوسط أيام آخر إجراء', avgIdle + ' يوم', '<em>للعملاء في خط المبيعات</em>')}${shutN ? rk('ملفات مقفولة: غير مهتم', fmt(shutN), '<em>غير محتسبة في الأرقام الأخرى</em>') : ''}</div></div>`;
   const sum = `<div class="rsec"><h3>الملخص التنفيذي</h3><div class="rnote">يوجد حاليًا <b>${fmt(list.length)}</b> عميلًا، منهم <b>${fmt(hot.length)}</b> في خط المبيعات النشط و<b>${fmt(won.length)}</b> متعاقدًا. ${stale.length ? `يحتاج <b style="color:#dc2626">${fmt(stale.length)}</b> عميلًا من خط المبيعات إلى متابعة عاجلة، إذ لم يُسجَّل عليهم أي إجراء منذ ${staleDays} أيام أو أكثر.` : 'جميع عملاء خط المبيعات تمت متابعتهم مؤخرًا.'}</div></div>`;
   const byStage = STAGES.map((s, i) => { const xs = list.filter(x => x.i === i); return { s, i, n: xs.length, st: xs.filter(x => x.g.k === 'hot' && (x.idle == null || x.idle >= staleDays)).length }; });
   const max = Math.max(1, ...byStage.map(x => x.n));
@@ -3237,7 +3530,7 @@ function openClientForm(c = null) {
   v('cfAccount', c?.accountNumber); v('cfIban', c?.iban); v('cfCommission', c?.commission); v('cfTrade', c?.contractTradeName); v('cfCr', c?.contractCrNumber); v('cfVat', c?.contractVatNumber); v('cfSigner', c?.contractSignerName);
   $('cfEntity').value = c?.entityType && ENTITIES.includes(c.entityType) ? c.entityType : ENTITIES[0];
   $('cfCity').value = c?.city || '';
-  $('cfStage').value = normStage(c?.stage);
+  $('cfStage').value = normStage(c?.stage); $('cfStage').disabled = isLost(c); // المقفول يعود لنفس مرحلته عند إعادة فتحه
   $('cfMsg').textContent = '';
   renderDocSlots();
   $('clientModal').classList.add('hidden');
@@ -3307,12 +3600,13 @@ async function saveClientForm() {
     if (!c) {
       const existing = await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى');
       const k1 = keyFields(name, phone), byPhone = existing.filter(c => k1.phone9 && keyFields(c.name, c.phone).phone9 === k1.phone9), nameOnly = existing.filter(c => !byPhone.includes(c));
+      const shut = byPhone.find(isLost); if (shut) throw new Error(lostStopText(shut));
       if (byPhone.length) throw new Error(`هذا الرقم مسجّل مسبقًا للعميل «${byPhone[0].name}» باسم ${byPhone[0].addedBy || 'موظف آخر'}`);
       if (nameOnly.length && !confirm(`يوجد في البرنامج عميل بنفس الاسم:\n${nameOnly.slice(0, 3).map(c => `«${c.name}» · ${c.phone || 'بلا جوال'} · باسم ${c.addedBy || 'موظف'}`).join('\n')}\n\nهل هو عميل مختلف فعلًا وتريد تسجيله كعميل جديد؟`)) throw new Error('لم يُسجَّل العميل. راجع الاسم أولًا.');
     }
     if (c && keyFields(name, phone).phone9 !== keyFields(c.name, c.phone).phone9) {
       const ex = (await withTimeout(findExistingClient(name, phone), 10000, 'الاتصال بطيء، يرجى المحاولة مرة أخرى')).filter(x => x._docId !== c._docId);
-      if (ex.length) throw new Error(`هذا الرقم مسجّل مسبقًا للعميل «${ex[0].name}» باسم ${ex[0].addedBy || 'موظف آخر'}`);
+      if (ex.length) throw new Error(`هذا الرقم مسجّل مسبقًا للعميل «${ex[0].name}» باسم ${ex[0].addedBy || 'موظف آخر'}${isLost(ex[0]) ? '، وملفه مقفول (غير مهتم)' : ''}`);
     }
     // منع تكرار السجل التجاري: عميل موظف آخر يُمنع، وعميل لنفس الموظف (أو للمدير) يُسأل هل هو فرع آخر
     if (gOn()) {
@@ -3371,14 +3665,14 @@ function fillLossList() {
   try { const dl = $('lossList'); if (!dl) return; const seen = new Map(); for (const c of [...state.clients.values(), ...all.clients.values()]) { const r = String(c.lossReason || '').trim(); if (r && !seen.has(normName(r))) seen.set(normName(r), r); } dl.innerHTML = [...seen.values()].slice(0, 40).map(r => `<option value="${esc(r)}">`).join(''); } catch (e) {}
 }
 const EMPTYV = v => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
-const NOMERGE = new Set(['id', '_docId', 'deletedAt', 'deletedBy', 'updatedAt', 'createdAt', 'stage', 'stageHistory', 'stageUpdatedAt', 'stageAt', 'addedBy', 'addedById', 'ownerId', 'mergedInto', 'mergedTasks']);
+const NOMERGE = new Set(['id', '_docId', 'deletedAt', 'deletedBy', 'updatedAt', 'createdAt', 'stage', 'stageHistory', 'stageUpdatedAt', 'stageAt', 'addedBy', 'addedById', 'ownerId', 'mergedInto', 'mergedTasks', ...LOST_FIELDS]);
 const filled = c => Object.keys(c).filter(k => !NOMERGE.has(k) && !EMPTYV(c[k])).length;
 function dupGroups() {
   const list = [...all.clients.values()].filter(c => !c.deletedAt), parent = list.map((_, i) => i);
   const f = i => parent[i] === i ? i : (parent[i] = f(parent[i])), u = (a, b) => { parent[f(a)] = f(b); };
   const byKey = new Map(); list.forEach((c, i) => { const ks = []; const ph = phoneNorm(c.phone); if (ph.length === 9) ks.push('p' + ph); const nm = normName(c.name); if (nm.length > 3) ks.push('n' + nm); ks.forEach(k => { if (byKey.has(k)) u(i, byKey.get(k)); else byKey.set(k, i); }); });
   const g = new Map(); list.forEach((c, i) => { const r = f(i); if (!g.has(r)) g.set(r, []); g.get(r).push(c); });
-  return [...g.values()].filter(a => a.length > 1).map(a => a.sort((x, y) => (jSI(y) - jSI(x)) || (filled(y) - filled(x)) || ((x.createdAt || 0) - (y.createdAt || 0))));
+  return [...g.values()].filter(a => a.length > 1).map(a => a.sort((x, y) => (isLost(x) - isLost(y)) || (jSI(y) - jSI(x)) || (filled(y) - filled(x)) || ((x.createdAt || 0) - (y.createdAt || 0))));
 }
 // تجهيز السجلات القديمة لمنع التكرار مستقبلًا: يعمل في الخلفية دفعات متوازية ولا يؤخر ظهور النتائج
 let BACKFILLING = false;
@@ -3398,7 +3692,7 @@ async function scanDups() {
   DUPS = dupGroups();
   backfillKeys();
   if (!DUPS.length) { box.innerHTML = '<div class="empty small">لا يوجد عملاء مكررون</div>'; return; }
-  box.innerHTML = `<div class="small muted" style="margin-bottom:6px">وُجدت ${DUPS.length} مجموعة. الأول في كل مجموعة هو المقترح كأساسي (الأعلى مرحلة ثم الأكثر بيانات)، ويمكنك اختيار غيره.</div>` + DUPS.map((g, gi) => `<div class="fdbox" style="margin-bottom:8px" data-dg="${gi}">${g.map((c, ci) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:4px 0"><input type="radio" name="dp${gi}" value="${esc(c._docId)}" ${ci === 0 ? 'checked' : ''}><span><b>${esc(c.name)}</b> <span class="muted small">· ${esc(c.phone || 'بلا جوال')} · ${esc(normStage(c.stage))} · ${esc(c.addedBy || '')} · ${filled(c)} بيانات</span></span></label>`).join('')}<button class="btn sm primary" data-dmerge="${gi}" style="margin-top:6px"><i class="fa-solid fa-code-merge"></i> دمج الكل في الأساسي</button> <span class="small muted" id="dm${gi}"></span></div>`).join('');
+  box.innerHTML = `<div class="small muted" style="margin-bottom:6px">وُجدت ${DUPS.length} مجموعة. الأول في كل مجموعة هو المقترح كأساسي (الأعلى مرحلة ثم الأكثر بيانات)، ويمكنك اختيار غيره.</div>` + DUPS.map((g, gi) => `<div class="fdbox" style="margin-bottom:8px" data-dg="${gi}">${g.map((c, ci) => `<label style="display:flex;gap:8px;align-items:flex-start;padding:4px 0"><input type="radio" name="dp${gi}" value="${esc(c._docId)}" ${ci === 0 ? 'checked' : ''}><span><b>${esc(c.name)}</b> <span class="muted small">· ${esc(c.phone || 'بلا جوال')} · ${esc(normStage(c.stage))}${isLost(c) ? ' · <b>غير مهتم (ملف مقفول)</b>' : ''} · ${esc(c.addedBy || '')} · ${filled(c)} بيانات</span></span></label>`).join('')}<button class="btn sm primary" data-dmerge="${gi}" style="margin-top:6px"><i class="fa-solid fa-code-merge"></i> دمج الكل في الأساسي</button> <span class="small muted" id="dm${gi}"></span></div>`).join('');
 }
 async function mergeDup(gi, btn) {
   const g = DUPS[gi]; if (!g || !isMgr()) return;
@@ -3417,7 +3711,7 @@ async function mergeDup(gi, btn) {
         try { (await getDocs(query(col('clientFolders'), where('clientId', '==', id)))).forEach(d => setDoc(doc(col('clientFolders'), d.id), { clientId: P.id, updatedAt: upd }, { merge: true })); } catch (e) {}
       }
       for (const t of tids) { await setDoc(doc(col('tasks'), t), { id: t, clientId: P.id, updatedAt: upd, mergedFromClient: D.id }, { merge: true }); moved++; }
-      for (const k of Object.keys(D)) if (!NOMERGE.has(k) && EMPTYV(P[k]) && EMPTYV(patch[k]) && !EMPTYV(D[k])) patch[k] = D[k];
+      for (const k of Object.keys(D)) if (!NOMERGE.has(k) && !(isLost(D) && (k === 'lossReason' || k === 'lossAt')) && EMPTYV(P[k]) && EMPTYV(patch[k]) && !EMPTYV(D[k])) patch[k] = D[k];
       (Array.isArray(D.stageHistory) ? D.stageHistory : []).forEach(h => { const st = normStage(typeof h === 'string' ? h : h?.stage); if (!hist.some(x => normStage(typeof x === 'string' ? x : x?.stage) === st)) hist.push(h); });
       if (jSI(D) > jSI(best)) best = D;
       await setDoc(doc(col('clients'), D._docId), { id: D.id, deletedAt: at, updatedAt: upd, deletedBy: by, mergedInto: P.id, mergedTasks: tids }, { merge: true });
@@ -3435,8 +3729,8 @@ async function loadLoss() {
   try { (await getDocs(col('clients'))).forEach(d => putDoc(all.clients, d)); all.loaded = true; } catch (e) { box.innerHTML = '<div class="msg err">تعذّر التحميل: ' + esc(e.message) + '</div>'; return; }
   const m = new Map(); for (const c of all.clients.values()) { if (c.deletedAt) continue; const r = String(c.lossReason || '').trim(); if (!r) continue; const k = normName(r); if (!m.has(k)) m.set(k, { label: r, list: [] }); m.get(k).list.push(c); }
   const rows = [...m.values()].sort((a, b) => b.list.length - a.list.length), tot = rows.reduce((s, x) => s + x.list.length, 0);
-  if (!rows.length) { box.innerHTML = '<div class="empty small">لم يسجّل الموظفون أي سبب بعد. ستظهر الأسباب هنا بمجرد أن يبدأوا بكتابتها في «تسجيل إجراء».</div>'; return; }
-  box.innerHTML = `<div class="small muted" style="margin-bottom:6px">إجمالي العملاء الذين سُجّل لهم سبب: ${tot}</div>` + rows.map(x => `<details style="margin:6px 0"><summary><b>${esc(x.label)}</b> <span class="pill">${x.list.length}</span> <span class="small muted">${Math.round(x.list.length / tot * 100)}%</span></summary>${x.list.map(c => `<div class="small" style="padding:3px 12px">${esc(c.name)} <span class="muted">· ${esc(c.addedBy || '')} · ${esc(normStage(c.stage))}</span></div>`).join('')}</details>`).join('');
+  if (!rows.length) { box.innerHTML = '<div class="empty small">لم يسجّل الموظفون أي سبب بعد. ستظهر الأسباب هنا بمجرد تسجيل إجراء «عميل غير مهتم».</div>'; return; }
+  box.innerHTML = `<div class="small muted" style="margin-bottom:6px">إجمالي العملاء الذين سُجّل لهم سبب: ${tot}، منهم ${rows.reduce((s, x) => s + x.list.filter(isLost).length, 0)} ملف مقفول</div>` + rows.map(x => `<details style="margin:6px 0"><summary><b>${esc(x.label)}</b> <span class="pill">${x.list.length}</span> <span class="small muted">${Math.round(x.list.length / tot * 100)}%</span></summary>${x.list.map(c => `<div class="small" style="padding:3px 12px">${esc(c.name)} <span class="muted">· ${esc(c.addedBy || '')} · ${esc(normStage(c.stage))} · ${isLost(c) ? 'ملف مقفول' : 'ملف مفتوح'}</span></div>`).join('')}</details>`).join('');
 }
 document.addEventListener('click', e => {
   if (e.target.closest('#dupScan')) { scanDups(); return; }
@@ -3483,6 +3777,7 @@ document.addEventListener('click', e => {
 async function deleteTask(t) {
   if (!t) return;
   if (!isMgr() && !sameEmp(t.agent, t.agentId, state.me)) { toast('يمكنك حذف الإجراءات المسجلة باسمك فقط', 'err'); return; }
+  if (t.category === LOST_CAT) { toast('إجراء «عميل غير مهتم» لا يُحذف؛ يُلغى القفل من زر «إعادة فتح الملف»', 'err'); return; }
   if (!confirm('هل تريد حذف هذا الإجراء نهائيًا؟')) return;
   try {
     const id = t._docId || t.id;
@@ -3496,9 +3791,10 @@ function editTask(t) {
   if (!isMgr() && !sameEmp(t.agent, t.agentId, state.me)) { toast('يمكنك تعديل الإجراءات المسجلة باسمك فقط', 'err'); return; }
   const c = findClientForTask(t) || { id: t.clientId, _docId: t.clientId, name: t.customer, phone: t.phone, stage: t.category };
   openAction(c);
-  state.editTask = t; $('aLossWrap').classList.add('hidden');
+  state.editTask = t; fillCats();
   $('actionTitle').textContent = 'تعديل إجراء';
-  $('aCategory').value = STAGES.includes(normStage(t.category)) ? normStage(t.category) : STAGES[0];
+  $('aCategory').value = t.category === LOST_CAT ? LOST_CAT : STAGES.includes(normStage(t.category)) ? normStage(t.category) : STAGES[0];
+  if (t.category === LOST_CAT) setLossReason(t.lossReason);
   $('aChannel').value = CHANNELS.includes(t.channel) ? t.channel : CHANNELS[0];
   $('aStatus').value = STATUSES.includes(t.status) ? t.status : STATUSES[0];
   $('aPriority').value = PRIORITIES.includes(t.priority) ? t.priority : PRIORITIES[0];
@@ -3508,6 +3804,7 @@ function editTask(t) {
 async function saveEditedTask() {
   const t = state.editTask, msg = $('aMsg'); msg.className = 'msg err';
   const nextDate = $('aNextDate').value, nextTime = $('aNextTime').value;
+  if (t.category === LOST_CAT) return saveLostEdit(t);
   if (nextTime && !nextDate) { msg.textContent = 'يرجى تحديد تاريخ المتابعة أولًا'; return; }
   const btn = $('aSave'); btn.disabled = true;
   try {
@@ -3515,6 +3812,7 @@ async function saveEditedTask() {
     const upd = { category: $('aCategory').value, channel: $('aChannel').value, status: $('aStatus').value, priority: $('aPriority').value, notes: $('aNotes').value.trim(), clientStatusNote: $('aStatusNote').value.trim(), nextFollowUpDate: nextDate, nextFollowUpTime: nextTime, updatedAt: Date.now(), editedBy: actor(), editedAt: new Date().toISOString() };
     await withTimeout(setDoc(doc(col('tasks'), id), upd, { merge: true }), 12000, 'تأخر الحفظ، يرجى المحاولة مرة أخرى');
     state.tasks.set(id, { ...t, ...upd });
+    await lostRecheck(t, { ...t, ...upd });
     $('actionModal').classList.add('hidden'); toast('✓ تم تعديل الإجراء', 'ok'); render();
   } catch (e) { msg.textContent = e.message; } finally { btn.disabled = false; state.editTask = null; }
 }
@@ -3822,6 +4120,7 @@ function bellItems() {
   if (state.me?.id !== 'manager') for (const t of myInternalTasks()) if (itState(t) !== 'مكتملة') out.push({ key: 'it:' + t._docId, title: `مهمة مسندة: ${t.title || ''}`, sub: `من ${t.assignedBy || 'الإدارة'} · التسليم ${fmtDate(t.date)}`, at: t.createdAt || 0, go: () => { setTab('today'); openItDetail(t._docId); } });
   if (isMgr() || isSup()) for (const t of IT.map.values()) if (isInternal(t)) { const l = (t.activityLog || []).slice(-1)[0]; if (l && !['تعديل الإسناد', 'إعادة إسناد المهمة'].includes(l.type) && Date.now() - Date.parse(l.at) < 7 * 864e5) out.push({ key: 'itl:' + t._docId + ':' + l.at, title: `${l.type}: ${t.title || ''}`, sub: `${l.by || ''} — ${l.comment || ''}`, at: Date.parse(l.at), go: () => { setTab('itasks'); openItDetail(t._docId); } }); }
   try { if (MT.loaded && accessOf(state.me) !== 'manager') { const since = cairoDate(new Date(Date.now() - 3 * 864e5)); for (const x of myBriefs()) if (x.b.date >= since) out.push({ key: briefKey(x.b), title: `بريف اجتماع: ${x.b.client || x.b.title || ''}`, sub: `${fmtDate(x.b.date)}${x.o && x.o.id !== state.me.id ? ' · ' + x.o.name : ''}${x.b.next ? ' — ' + x.b.next : ''}`, at: Date.parse(x.b.date + 'T12:00:00+02:00') + (arTimeMin(x.b.timeEg) || 0) * 6e4, go: () => openBrief(x) }); } } catch (e) {}
+  if (state.me?.id !== 'manager') for (const c of state.clients.values()) if (!c.deletedAt && !isLost(c) && c.reopenedAt && c.reopenedById !== state.me.id && Date.now() - c.reopenedAt < 3 * 864e5) out.push({ key: 'reop:' + c._docId + ':' + c.reopenedAt, title: `أُعيد فتح ملف العميل: ${c.name || ''}`, sub: `عاد إلى مرحلة «${jStage(c)}»، يرجى متابعته`, at: c.reopenedAt, go: () => openClient(state.clients.get(c._docId) || c) });
   if (canSeeBulletins()) for (const b of BL.list.slice(0, 10)) out.push({ key: 'bul:' + b._docId, title: `تعميم: ${b.title}`, sub: b.assignedBy || '', at: b.createdAt || 0, go: () => setTab('support') });
   if (S.projects.size) {
     const recent = t => Date.now() - (Date.parse(t) || 0) < 3 * 864e5, mineName = normName(actor());
@@ -3952,9 +4251,9 @@ async function checkPhone(box) {
   try {
     const found = await lookupPhone(phone);
     const mine = found.find(c => owns('clients', c)), other = found.find(c => !owns('clients', c));
-    if (isMgr() && found.length) { res.innerHTML = found.map(c => `<div class="chkres-box mine"><i class="fa-solid fa-circle-info"></i><div>الرقم مسجّل للعميل «${esc(c.name)}» لدى الموظف <b>${esc(c.addedBy || '—')}</b><div class="s">المرحلة: ${esc(normStage(c.stage))}${c.createdAt ? ' · تاريخ التسجيل: ' + fmtDate(cairoDate(new Date(c.createdAt))) : ''}</div></div></div>`).join(''); return; }
-    if (mine) { res.innerHTML = `<div class="chkres-box mine"><i class="fa-solid fa-user-check"></i><div>هذا الرقم من عملائك: «${esc(mine.name)}»<div class="s">المرحلة الحالية: ${esc(normStage(mine.stage))}</div><button class="btn primary sm" style="margin-top:6px" data-chkopen="${esc(mine._docId)}">فتح ملف العميل</button></div></div>`; state.clients.has(mine._docId) || state.clients.set(mine._docId, mine); return; }
-    if (other) { res.innerHTML = `<div class="chkres-box taken"><i class="fa-solid fa-ban"></i><div>هذا الرقم مسجّل لدى الموظف <b>${esc(other.addedBy || 'موظف آخر')}</b>${other.createdAt ? ' منذ ' + fmtDate(cairoDate(new Date(other.createdAt))) : ''}<div class="s">لا يمكنك التواصل معه أو تسجيله باسمك. إذا كان هناك سبب للتحويل، يرجى الرجوع إلى المشرف.</div></div></div>`; return; }
+    if (isMgr() && found.length) { res.innerHTML = found.map(c => `<div class="chkres-box mine"><i class="fa-solid fa-circle-info"></i><div>الرقم مسجّل للعميل «${esc(c.name)}» لدى الموظف <b>${esc(c.addedBy || '—')}</b><div class="s">المرحلة: ${esc(normStage(c.stage))}${c.createdAt ? ' · تاريخ التسجيل: ' + fmtDate(cairoDate(new Date(c.createdAt))) : ''}</div>${isLost(c) ? `<div class="s"><b>ملفه مقفول (غير مهتم):</b> ${lostLine(c)}</div>` : ''}</div></div>`).join(''); return; }
+    if (mine) { res.innerHTML = `<div class="chkres-box mine"><i class="fa-solid fa-user-check"></i><div>هذا الرقم من عملائك: «${esc(mine.name)}»<div class="s">المرحلة الحالية: ${esc(normStage(mine.stage))}</div>${isLost(mine) ? `<div class="s"><b>ملفه مقفول (غير مهتم):</b> ${lostLine(mine)}</div>` : ''}<button class="btn primary sm" style="margin-top:6px" data-chkopen="${esc(mine._docId)}">فتح ملف العميل</button></div></div>`; state.clients.has(mine._docId) || state.clients.set(mine._docId, mine); return; }
+    if (other) { res.innerHTML = `<div class="chkres-box taken"><i class="fa-solid fa-ban"></i><div>هذا الرقم مسجّل لدى الموظف <b>${esc(other.addedBy || 'موظف آخر')}</b>${other.createdAt ? ' منذ ' + fmtDate(cairoDate(new Date(other.createdAt))) : ''}<div class="s">لا يمكنك التواصل معه أو تسجيله باسمك. إذا كان هناك سبب للتحويل، يرجى الرجوع إلى المشرف.</div>${isLost(other) ? `<div class="s"><b>ملفه مقفول (غير مهتم):</b> ${lostLine(other)}</div>` : ''}</div></div>`; return; }
     res.innerHTML = `<div class="chkres-box ok"><i class="fa-solid fa-circle-check"></i><div>الرقم غير مسجّل لدى أي موظف — يمكنك التواصل معه<div class="s">بعد التواصل، سجّل الإجراء ليُحفظ العميل باسمك.</div><button class="btn primary sm" style="margin-top:6px" data-chknew="${esc(phone)}">تسجيل إجراء لهذا الرقم</button></div></div>`;
   } catch (e) { res.innerHTML = `<div class="chkres-box taken"><i class="fa-solid fa-triangle-exclamation"></i><div>${esc(e.message)}</div></div>`; }
 }
@@ -3974,7 +4273,7 @@ async function checkByName(box, q) {
   try {
     const found = await lookupByName(q);
     if (!found.length) { res.innerHTML = '<div class="chkres-box ok"><i class="fa-solid fa-circle-check"></i><div>لا يوجد عميل بهذا الاسم لدى أي موظف<div class="s">جرّب البحث أيضًا برقم الجوال قبل التسجيل، فقد يكون مكتوبًا باسم مختلف.</div></div></div>'; return; }
-    res.innerHTML = `<div class="small" style="margin:8px 0;color:#92400e"><b>انتبه:</b> يوجد في البرنامج ${found.length > 1 ? found.length + ' عملاء بهذا الاسم أو قريب منه' : 'عميل بهذا الاسم'}. اسأل الموظف المسجَّل له قبل التسجيل.</div>` + found.map(c => { const mine = owns('clients', c); return `<div class="chkres-box ${mine ? 'mine' : 'taken'}"><i class="fa-solid ${mine ? 'fa-user-check' : 'fa-user-lock'}"></i><div><b>${esc(c.name)}</b> · ${esc(c.phone || 'بلا جوال')}<div class="s">${mine ? 'من عملائك' : `مسجّل لدى الموظف <b>${esc(c.addedBy || 'موظف آخر')}</b> — اسأله قبل التسجيل`} · المرحلة: ${esc(normStage(c.stage))}${c.createdAt ? ' · منذ ' + fmtDate(cairoDate(new Date(c.createdAt))) : ''}</div>${mine ? `<button class="btn primary sm" style="margin-top:6px" data-chkopen="${esc(c._docId)}">فتح ملف العميل</button>` : ''}</div></div>`; }).join('');
+    res.innerHTML = `<div class="small" style="margin:8px 0;color:#92400e"><b>انتبه:</b> يوجد في البرنامج ${found.length > 1 ? found.length + ' عملاء بهذا الاسم أو قريب منه' : 'عميل بهذا الاسم'}. اسأل الموظف المسجَّل له قبل التسجيل.</div>` + found.map(c => { const mine = owns('clients', c); return `<div class="chkres-box ${mine ? 'mine' : 'taken'}"><i class="fa-solid ${mine ? 'fa-user-check' : 'fa-user-lock'}"></i><div><b>${esc(c.name)}</b> · ${esc(c.phone || 'بلا جوال')}<div class="s">${mine ? 'من عملائك' : `مسجّل لدى الموظف <b>${esc(c.addedBy || 'موظف آخر')}</b> — اسأله قبل التسجيل`} · المرحلة: ${esc(normStage(c.stage))}${c.createdAt ? ' · منذ ' + fmtDate(cairoDate(new Date(c.createdAt))) : ''}</div>${isLost(c) ? `<div class="s"><b>ملفه مقفول (غير مهتم):</b> ${lostLine(c)}</div>` : ''}${mine ? `<button class="btn primary sm" style="margin-top:6px" data-chkopen="${esc(c._docId)}">فتح ملف العميل</button>` : ''}</div></div>`; }).join('');
     found.forEach(c => { if (owns('clients', c) && !state.clients.has(c._docId)) state.clients.set(c._docId, c); });
   } catch (e) { res.innerHTML = `<div class="chkres-box taken"><i class="fa-solid fa-triangle-exclamation"></i><div>${esc(e.message)}</div></div>`; }
 }
@@ -3986,7 +4285,9 @@ async function checkActionPhone() {
   try {
     const found = await lookupPhone(phone);
     const mine = found.find(c => owns('clients', c)), other = found.find(c => !owns('clients', c));
-    if (mine) { el.className = 'small'; el.style.color = '#1e40af'; el.textContent = `هذا الرقم من عملائك: «${mine.name}» — اختره من البحث بالأعلى`; }
+    const shut = found.find(isLost);
+    if (shut) { el.className = 'small'; el.style.color = '#be123c'; el.textContent = '⛔ ' + lostStopText(shut); }
+    else if (mine) { el.className = 'small'; el.style.color = '#1e40af'; el.textContent = `هذا الرقم من عملائك: «${mine.name}» — اختره من البحث بالأعلى`; }
     else if (other) { el.className = 'small'; el.style.color = '#be123c'; el.textContent = `⛔ هذا الرقم مسجّل لدى الموظف ${other.addedBy || 'آخر'} — لا يمكن تسجيله باسمك`; }
     else { el.className = 'small'; el.style.color = '#15803d'; el.textContent = '✓ الرقم غير مسجّل لدى أي موظف'; }
   } catch (e) { el.textContent = ''; }
@@ -4029,7 +4330,7 @@ async function loadKpi() {
     const [pack, fu] = await Promise.all([loadPack(from, to), getDocs(query(col('tasks'), where('nextFollowUpDate', '>=', from), where('nextFollowUpDate', '<=', to))).catch(() => null)]);
     startItasks();
     if (run !== KP.busy) return;
-    const fus = []; fu?.forEach(d => { const t = d.data(); if (!t.deletedAt && t.taskType !== 'internal') fus.push(t); });
+    const fus = []; fu?.forEach(d => { const t = d.data(); if (!t.deletedAt && t.taskType !== 'internal' && !t.followUpCancelled) fus.push(t); });
     KP.last = computeKpi({ m, from, to, last, pack, fus }); KP.ctx = { m, from, to, last, pack, fus };
     renderKpi();
   } catch (e) { $('kpiNote').textContent = 'تعذّر حساب التقييم: ' + e.message; }
@@ -4195,12 +4496,12 @@ function initVoiceCrm() {
     if (!r.ok) throw new Error(r.error || 'تعذّر الاتصال بالخدمة');
     return r.result;
   };
-  import('./voice-crm.js?v=20261219g').then(m => m.init({ $, esc, aiCall, cairoTime: () => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()),
+  import('./voice-crm.js?v=20261227a').then(m => m.init({ $, esc, aiCall, cairoTime: () => new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()),
     transcribe: async (blob, hints) => { const { blobToBase64 } = await import('../admin/stt.js?v=20261216d'); const r = await aiCall('transcribe', { audio: await blobToBase64(blob), mime: blob.type, hints: hints || [] }); return r.text; },
     hints: () => liveClients().slice(0, 40).map(c => c.name), cairoDate: () => cairoDate(),
     voiceOk: () => !!state.me && !$('appView').classList.contains('hidden') && feat('voiceCrm'),
-    lists: () => ({ stages: STAGES, channels: CHANNELS, statuses: STATUSES, priorities: PRIORITIES, entities: ENTITIES, cities: CITIES }),
-    match: voiceMatch, choose: c => setChosen(c), search: () => searchMatches(),
+    lists: () => ({ stages: feat('lost') ? [...STAGES, LOST_CAT] : STAGES, channels: CHANNELS, statuses: STATUSES, priorities: PRIORITIES, entities: ENTITIES, cities: CITIES }),
+    afterFill: () => updateActionGuide(), match: voiceMatch, choose: c => setChosen(c), search: () => searchMatches(),
     actionIsNew: () => !state.editTask, clientIsNew: () => !CF.client })).catch(() => { VOICE_CRM_ON = false; });
 }
 // ---------------- التشغيل ----------------
@@ -4256,7 +4557,7 @@ function setTab(tab) {
   document.body.classList.remove('menu');
   ['dash', 'kpi', 'reports', 'itasks', 'support', 'accounts', 'today', 'clients', 'log', 'team', 'allclients', 'alllog'].forEach(t => $('tab-' + t).classList.toggle('hidden', t !== tab));
   if (tab === 'team') startTeam(); else { teamUnsubs.forEach(u => u()); teamUnsubs = []; }
-  if (tab === 'allclients') loadAllClients();
+  if (tab === 'allclients') loadAllClients(); if (tab === 'dash') renderLost();
   if (tab === 'dash') loadDash();
   if (tab === 'reports' && !window._keepRep) { $('repOut').classList.add('hidden'); document.querySelector('.repbuilder').classList.remove('hidden'); }
   if (tab === 'kpi' && isSup() && !supIsCS(state.me)) { setTab('dash'); return; }
@@ -4269,7 +4570,7 @@ function setTab(tab) {
   render();
 }
 
-fillCityList(); fillSelect('aEntity', ENTITIES); fillSelect('aCategory', STAGES); $('aCategory').addEventListener('change', () => updateActionGuide()); fillSelect('aChannel', CHANNELS); fillSelect('aStatus', STATUSES); fillSelect('aPriority', PRIORITIES);
+fillCityList(); fillSelect('aEntity', ENTITIES); fillSelect('aCategory', STAGES); fillSelect('aLossSel', [...LOST_REASONS, LOST_OTHER], '— اختر السبب —'); $('aCategory').addEventListener('change', () => updateActionGuide()); fillSelect('aChannel', CHANNELS); fillSelect('aStatus', STATUSES); fillSelect('aPriority', PRIORITIES);
 $('loginBtn').onclick = login;
 $('lockCheck').onclick = checkLockReady;
 $('lockWipe').onclick = wipePins;

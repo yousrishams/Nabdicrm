@@ -9,7 +9,7 @@ const code = [
   cut('const fmtDate =', 'const fmtTime'), cut('const rk =', 'function kpiBlock'),
   cut('// ---------- تقرير التحويل والمبيعات', '// ---------- تقرير خط المبيعات الحالي')
 ].join('\n');
-const ctx = { esc: s => String(s ?? ''), RP: {} };
+const ctx = { esc: s => String(s ?? ''), RP: {}, isLost: c => !!(c && c.closedAt), LOST_CAT: 'عميل غير مهتم' };
 vm.createContext(ctx); vm.runInContext(code + '\nthis.convCompute=convCompute;this.repConv=repConv;this.convFunnelSec=convFunnelSec;', ctx);
 const t = (id, client, cat, date, agent = 'أماني', extra = {}) => ({ id, clientId: client, customer: client, phone: '05', city: 'الرياض', entityType: 'عيادة', agent, category: cat, date, createdAt: Date.parse(date + 'T10:00:00Z') + id, ...extra });
 const T = [

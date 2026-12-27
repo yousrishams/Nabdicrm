@@ -242,7 +242,7 @@ V.contracts = () => {
 };
 V.sales = () => {
   if (!S.loaded) return head('مسار المبيعات', '') + loadingCard();
-  const cl = S.clients.filter(c => byScope(c.addedBy)); const cnt = STAGES.map(s => [s, cl.filter(c => normStage(c.stage) === s).length]); const mx = Math.max(1, ...cnt.map(x => x[1]));
+  const all = S.clients.filter(c => byScope(c.addedBy)), cl = all.filter(c => !c.closedAt); const cnt = STAGES.map(s => [s, cl.filter(c => normStage(c.stage) === s).length]); if (all.length > cl.length) cnt.push(['غير مهتم (ملف مقفول)', all.length - cl.length]); const mx = Math.max(1, ...cnt.map(x => x[1]));
   return head('مسار المبيعات', 'توزيع جميع العملاء على مراحل البيع في نبضي CRM.') + `<div class="card">${cnt.map(([s, n]) => bar(s, n, mx)).join('')}</div>`;
 };
 V.apps = () => head('جميع البرامج', 'كل أنظمة العمل في مكان واحد. البرامج التي لا يظهر رابطها يمكنك إضافة رابطها مرة واحدة فيُحفظ على جهازك.') + `
