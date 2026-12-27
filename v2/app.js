@@ -1940,7 +1940,7 @@ function finOf(c) {
   return null;
 }
 // ===== ربط برنامج الاجتماعات (قراءة فقط) =====
-const MT = { meetings: [], briefs: [], loaded: false, loading: null };
+const MT = { meetings: [], briefs: [], held: null, scope: '', loaded: false, loading: null };
 function loadMeetings(force) {
   if (!AI_URL || !auth.currentUser || auth.currentUser.isAnonymous || !(feat('meetings') || briefsOn())) return Promise.resolve();
   if (MT.loading && !force) return MT.loading;
@@ -1950,7 +1950,7 @@ function loadMeetings(force) {
       const idToken = await auth.currentUser.getIdToken();
       const res = await withTimeout(fetch(AI_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'meetingsAll', idToken }) }).then(r => r.json()), 30000, 'تأخر التحميل');
       if (!res.ok) throw new Error(res.error);
-      MT.meetings = res.result.meetings || []; MT.briefs = res.result.briefs || []; MT.loaded = true; MT.err = null;
+      MT.meetings = res.result.meetings || []; MT.briefs = res.result.briefs || []; MT.held = res.result.held || null; MT.scope = res.result.scope || ''; MT.loaded = true; MT.err = null;
       refreshActionCenters(); updateBell();
     } catch (e) { MT.err = e.message; try { renderBriefs(); } catch (e2) {} }
     setTimeout(() => { MT.loading = null; }, 5 * 60 * 1000);
@@ -1977,7 +1977,7 @@ function arTimeMin(t) {
 // الاجتماع انتهى: موعده اليوم ومرّ وقت بدايته + مدته (أو ساعة إن لم تُحدد)
 function briefOfMeeting(b, m) { const o = normName(m.org); return b.date === m.date && !!o && (nmExact(b.client, m.org) || (o.length > 4 && normName(b.title).includes(o))); }
 function meetEnded(m) {
-  if (MT.briefs.some(b => briefOfMeeting(b, m))) return true;
+  if ((MT.held || MT.briefs).some(b => briefOfMeeting(b, m))) return true;
   const today = cairoDate(); if (m.date < today) return true; if (m.date > today) return false;
   const st = arTimeMin(m.timeEg); if (st == null) return false;
   const now = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: 'numeric', hour12: false }).format(new Date())) * 60 + new Date().getMinutes();
@@ -1992,7 +1992,7 @@ function meetPanelHtml(clients, showOwner) {
   const upcoming = mine.filter(m => (m.date === today || m.date === tmr) && !meetEnded(m) && !/ملغ/.test(m.status || '')).sort((a, b) => (a.date + a.timeEg).localeCompare(b.date + b.timeEg));
   const iMeet = SI('عقد اجتماع');
   const stale = mine.filter(m => m.date < today && m.date >= old && !/ملغ/.test(m.status || '')).map(m => ({ m, c: meetClientOf(m, clients) })).filter(x => x.c && SI(x.c.stage) < iMeet)
-    .map(x => ({ ...x, held: MT.briefs.some(b => b.date === x.m.date && (nmMatch(b.client, x.m.org) || normName(b.title).includes(normName(x.m.org)))) }));
+    .map(x => ({ ...x, held: (MT.held || MT.briefs).some(b => b.date === x.m.date && (nmMatch(b.client, x.m.org) || normName(b.title).includes(normName(x.m.org)))) }));
   const seen = new Set(), staleU = stale.filter(x => !seen.has(x.c._docId) && seen.add(x.c._docId));
   const mRow = m => { const c = meetClientOf(m, clients); return `<div class="acrow" ${c ? `data-aopen="${esc(c._docId)}"` : ''}><div><b>${esc(m.org)}</b> <span class="tag">${esc(m.type || 'اجتماع')}</span>${showOwner && m.staff ? ` <span class="muted small">· ${esc(m.staff)}</span>` : ''}<div class="small muted">${m.date === today ? 'اليوم' : 'غدًا'} ${esc(m.timeEg)} (مصر) · ${esc(m.timeSa)} (الرياض)${m.contact ? ' · ' + esc(m.contact) : ''}</div></div>${m.link ? `<a class="btn line sm" target="_blank" rel="noopener" href="${esc(m.link)}" onclick="event.stopPropagation()"><i class="fa-solid fa-video"></i> دخول</a>` : ''}</div>`; };
   const sRow = x => `<div class="acrow" data-aopen="${esc(x.c._docId)}"><div><b>${esc(x.c.name)}</b>${showOwner && x.c.addedBy ? ` <span class="muted small">· ${esc(x.c.addedBy)}</span>` : ''}<div class="small muted">${x.held ? `<b style="color:#16a34a">انعقد</b> بتاريخ ${esc(x.m.date)} (يوجد بريف للاجتماع)` : `كان مجدولًا بتاريخ ${esc(x.m.date)} — <b class="amber">لم يُتأكد من انعقاده</b>`} · المرحلة الآن: ${esc(normStage(x.c.stage))}</div></div></div>`;
@@ -2143,7 +2143,8 @@ function meetClientBox(c) {
 }
 // ===== بريفات الاجتماعات: تصل للموظفة صاحبة الاجتماع ومشرفتها =====
 // المصدر: سجل بريفات اجتماعات نبضي (عبر خدمة نبضي الذكية). صاحبة البريف = الموظفة المكتوب اسمها في الاجتماع،
-// وإن تعذّر التعرف عليها فصاحب العميل في الـCRM. الموظفة ترى بريفاتها فقط، والمشرف يرى بريفات فريقه، والمدير يرى الكل.
+// وإن تعذّر التعرف عليها فصاحب العميل في الـCRM. الموظفة ترى بريفاتها فقط، والمدير يرى الكل، ومن المشرفين يمنى فقط ترى الكل
+// (يحدد الخادم النطاق ويرسله: all / own؛ وباقي المشرفين يرون بريفات اجتماعاتهم هم فقط).
 const BRF_DAYS = 30;
 const MTMAP = { map: {}, loaded: false };
 function briefsOn() { return !!state.me; }
@@ -2172,12 +2173,14 @@ function briefOwner(b, clients) {
   return state.employees.find(x => (c.addedById && x.id === c.addedById) || (!c.addedById && normName(x.name) === normName(c.addedBy))) || null;
 }
 function briefClients() { return accessOf(state.me) === 'employee' ? liveClients() : (all.clients.size ? [...all.clients.values()] : liveClients()); }
+// نطاق البريفات كما حدده الخادم: all (المدير ومن سمح لها المدير) / own (بريفاتي فقط) / team (نسخة الخادم القديمة)
+function briefScope() { const lvl = state.me ? accessOf(state.me) : ''; return lvl === 'manager' ? 'all' : (MT.scope || (lvl === 'supervisor' ? 'team' : 'own')); }
 function myBriefs() {
   if (!state.me || !MT.loaded || !briefsOn()) return [];
-  const since = cairoDate(new Date(Date.now() - BRF_DAYS * 864e5)), lvl = accessOf(state.me), clients = briefClients();
-  const team = lvl === 'supervisor' ? new Set(supTeamOf(state.me).map(e => e.id)) : null;
+  const since = cairoDate(new Date(Date.now() - BRF_DAYS * 864e5)), sc = briefScope(), clients = briefClients();
+  const team = sc === 'team' ? new Set(supTeamOf(state.me).map(e => e.id)) : null;
   return MT.briefs.filter(b => b.date >= since).map(b => ({ b, o: briefOwner(b, clients) })).filter(x => {
-    if (lvl === 'manager') return true;
+    if (sc === 'all') return true;
     if (!x.o) return false;
     return x.o.id === state.me.id || (team && team.has(x.o.id));
   }).sort((a, b) => (b.b.date + arTimeKey(b.b.timeEg)).localeCompare(a.b.date + arTimeKey(a.b.timeEg)));
@@ -2187,8 +2190,8 @@ const isEmptyBrief = b => /فاضي|لم يُسجَّل|بدون تسجيل/.tes
 const briefHtml = t => esc(t).replace(/\*([^*\n]+)\*/g, '<b>$1</b>');
 function briefsCardHtml(list, showOwner) {
   const read = getRead(), fresh = list.filter(x => !read.has(briefKey(x.b))).length;
-  const lvl = accessOf(state.me);
-  const head = lvl === 'employee' ? 'بريفات اجتماعاتي' : lvl === 'supervisor' ? 'بريفات اجتماعات الفريق' : 'بريفات الاجتماعات';
+  const lvl = accessOf(state.me), sc = briefScope();
+  const head = sc === 'own' ? 'بريفات اجتماعاتي' : lvl === 'manager' ? 'بريفات الاجتماعات' : 'بريفات اجتماعات الفريق';
   const row = (x, i) => { const b = x.b, empty = isEmptyBrief(b), nw = !read.has(briefKey(b));
     return `<div class="acrow" data-brf="${i}"><div><b>${esc(b.client || b.title)}</b>${nw ? ' <span class="tag" style="background:#dcfce7;color:#166534">جديد</span>' : ''}${empty ? ' <span class="tag" style="background:#fef3c7;color:#92400e">بدون تسجيل</span>' : ''}${showOwner ? ` <span class="muted small">· ${esc(x.o ? x.o.name : (b.staff || '—'))}</span>` : ''}
       <div class="small muted">${esc(fmtDate(b.date))}${b.timeEg ? ' · ' + esc(b.timeEg) + ' (مصر)' : ''}${b.next ? ' · <b>الخطوة التالية:</b> ' + esc(b.next) : ''}</div></div><button class="btn line sm" data-brf="${i}"><i class="fa-solid fa-file-lines"></i> عرض البريف</button></div>`; };
@@ -2201,12 +2204,16 @@ function renderBriefs() {
   const lvl = state.me ? accessOf(state.me) : '';
   for (const [id, mgrBox] of targets) {
     const el = $(id); if (!el) continue;
-    const show = briefsOn() && (!mgrBox || lvl !== 'employee') && (mgrBox || lvl !== 'manager');
+    const sc = briefScope();
+    // لوحة المتابعة: للمدير ولمن ترى بريفات الفريق فقط؛ وصفحة اليوم: لغير المدير
+    let show = briefsOn() && (mgrBox ? (lvl === 'manager' || (lvl !== 'employee' && MT.loaded && sc !== 'own')) : lvl !== 'manager');
+    // المشرف الذي يرى بريفاته فقط ولا يوجد له بريف: لا يُعرض صندوق فارغ
+    if (show && !mgrBox && lvl === 'supervisor' && MT.loaded && sc === 'own' && !myBriefs().length) show = false;
     if (!show) { el.classList.add('hidden'); el.innerHTML = ''; continue; }
     el.classList.remove('hidden');
     if (!MT.loaded) { el.innerHTML = MT.err ? `<div class="small muted">تعذّر تحميل بريفات الاجتماعات: ${esc(MT.err)}</div>` : '<div class="small muted"><i class="fa-solid fa-spinner fa-spin"></i> جارٍ تحميل بريفات الاجتماعات…</div>'; continue; }
     BRF.list = myBriefs();
-    el.innerHTML = briefsCardHtml(BRF.list, lvl !== 'employee') + (mgrBox && lvl === 'manager' ? staffMapHtml() : '');
+    el.innerHTML = briefsCardHtml(BRF.list, sc !== 'own') + (mgrBox && lvl === 'manager' ? staffMapHtml() : '');
   }
 }
 function openBrief(x) {
