@@ -98,7 +98,7 @@ function reviewDoc_(b, user) {
     'قواعد: حوّل التواريخ الهجرية إلى الميلادي. nameMatches تكون true إذا كان الاسم هو نفس المنشأة ولو اختلفت الصياغة قليلًا. أضف إلى problems: المستند غير المقروء، أو المنتهي، أو غير المطابق للنوع المتوقع، أو الاسم المختلف. لا تخترع أي معلومة غير موجودة في المستند.'
   ].join('\n');
 
-  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+  const res = anthropicFetch_({
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
     payload: JSON.stringify({ model: CFG.model, max_tokens: 1200, messages: [{ role: 'user', content: [block, { type: 'text', text: prompt }] }] })
@@ -474,7 +474,7 @@ function analyzeDoc_(b, user) {
     b.text ? 'محتوى الملف:\n' + String(b.text).slice(0, 60000) : 'المستند مرفق.'
   ].join('\n');
   content.push({ type: 'text', text: prompt });
-  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+  const res = anthropicFetch_({
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
     payload: JSON.stringify({ model: CFG.model, max_tokens: 8000, messages: [{ role: 'user', content }] })
@@ -492,7 +492,7 @@ function analyzeDoc_(b, user) {
 function claudeCall_(content, system, maxTokens) {
   const apiKey = prop('ANTHROPIC_API_KEY'); if (!apiKey) throw new Error('لم يتم إعداد مفتاح Claude بعد');
   const payload = { model: CFG.model, max_tokens: maxTokens || 4000, messages: [{ role: 'user', content }] }; if (system) payload.system = system;
-  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify(payload) });
+  const res = anthropicFetch_({ method: 'post', contentType: 'application/json', muteHttpExceptions: true, headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify(payload) });
   const out = JSON.parse(res.getContentText());
   if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
   return { text: (out.content || []).filter(c => c.type === 'text').map(c => c.text).join(''), stop: out.stop_reason };
@@ -786,7 +786,7 @@ function voiceMeetingParse_(b) {
     'قواعد صارمة: لا تخترع أي قيمة لم تُذكر. type=demo إذا قيل «ديمو» أو «عرض تجريبي»، وmeeting إذا قيل «اجتماع»، وإلا فارغ. التواريخ النسبية (بكرة، بعد بكرة، الخميس الجاي) احسبها من تاريخ اليوم. الوقت: إذا لم يُذكر ما يحدد صباحًا أو مساءً وكانت الساعة من 1 إلى 11 فاترك time فارغًا وأضف سؤالًا في unclear؛ «الظهر» = 12:00. tz=riyadh فقط إذا قيل صراحة «بتوقيت السعودية/الرياض»، وإلا cairo، والوقت المكتوب يبقى كما قيل. employee يجب أن تطابق إحدى الأسماء في القائمة وإلا فارغ. الإيميل المنطوق اكتبه بصيغته الصحيحة فقط إذا كان واضحًا. record=yes فقط إذا طُلب التسجيل. إذا ذُكر وقتان متعارضان فاترك time فارغًا واكتب السؤال في unclear باختصار. اجعل كل سؤال في unclear جملة قصيرة جدًا، ولا تكتب أي شرح خارج JSON. إذا لم يكن الكلام طلب اجتماع فاجعل intent=unsupported.',
     'الكلام: «' + text.replace(/[«»]/g, '') + '»'
   ].join('\n');
-  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+  const res = anthropicFetch_({
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
     payload: JSON.stringify({ model: CFG.model, max_tokens: 2000, messages: [{ role: 'user', content: prompt }] })
@@ -871,7 +871,7 @@ function voiceCrmParse_(b) {
       'إذا ذُكرت معلومتان متعارضتان فاتركها فارغة واكتب سؤالًا قصيرًا في unclear. لا تكتب أي شرح خارج JSON. إذا لم يكن الكلام ' + (mode === 'client' ? 'تسجيل عميل' : 'تسجيل إجراء') + ' فاجعل intent=unsupported.',
     'الكلام: «' + text.replace(/[«»]/g, '') + '»'
   ].filter(Boolean).join('\n');
-  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
+  const res = anthropicFetch_({
     method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
     payload: JSON.stringify({ model: CFG.model, max_tokens: 2000, messages: [{ role: 'user', content: prompt }] })
@@ -937,7 +937,7 @@ const TRAIN_LEVELS_ = { easy: 'سهل: متعاون نسبيًا، اعتراض�
 function trainClean_(v, n) { return String(v == null ? '' : v).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n); }
 function trainCall_(prompt, maxTokens) {
   const apiKey = prop('ANTHROPIC_API_KEY'); if (!apiKey) throw new Error('لم يتم إعداد مفتاح Claude بعد');
-  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+  const res = anthropicFetch_({ method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify({ model: CFG.model, max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] }) });
   const out = JSON.parse(res.getContentText());
   if (res.getResponseCode() !== 200) throw new Error('Claude: ' + ((out.error && out.error.message) || res.getResponseCode()));
@@ -996,4 +996,49 @@ function trainEval_(b) {
     mistakes: arr(o.mistakes, 5).filter(m => m && inMine(m.said)).map(m => ({ said: trainClean_(m.said, 300), issue: trainClean_(m.issue, 240), better: trainClean_(m.better, 300) })),
     kbConflicts: arr(o.kbConflicts, 4).filter(m => m && inMine(m.said)).map(m => ({ said: trainClean_(m.said, 300), kb: trainClean_(m.kb, 300) })),
     nextSteps: arr(o.nextSteps, 4).map(x => trainClean_(x, 200)).filter(Boolean) };
+}
+
+// ================= (10) تنبيه مفتاح Claude: رسالة لصاحب الحساب إذا رفضت Claude المفتاح =================
+const KEY_ALERT_EVERY_ = 20 * 3600 * 1000;
+/** كل طلبات Claude تمر من هنا: نفس الرد السابق تمامًا، مع تنبيه إذا رُفض المفتاح */
+function anthropicFetch_(opts) {
+  const res = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', opts);
+  try { keyWatch_(res); keyCheckOn_(); } catch (e) { console.error('keyWatch: ' + e); }
+  return res;
+}
+/** يتعرّف على رفض المفتاح (منتهٍ أو موقوف أو محذوف أو بلا صلاحية) ولا ينبّه على الأعطال الأخرى */
+function keyWatch_(res) {
+  const code = res.getResponseCode(); if (code !== 401 && code !== 403) return false;
+  let err = {}; try { err = JSON.parse(res.getContentText()).error || {}; } catch (e) {}
+  if (code === 403 && err.type !== 'permission_error') return false;
+  keyAlert_(String(err.message || ('HTTP ' + code)).slice(0, 200)); return true;
+}
+/** رسالة واحدة على الأكثر كل 20 ساعة، إلى صاحب الحساب فقط، ولا تحتوي على المفتاح */
+function keyAlert_(reason) {
+  const P = PropertiesService.getScriptProperties(), last = Number(P.getProperty('KEY_ALERT_AT') || 0);
+  if (Date.now() - last < KEY_ALERT_EVERY_) return;
+  P.setProperty('KEY_ALERT_AT', String(Date.now()));
+  try {
+    MailApp.sendEmail({ to: Session.getEffectiveUser().getEmail(), name: 'منصة نبضي', subject: 'تنبيه: مفتاح Claude في نظام نبضي متوقف', htmlBody:
+      '<div dir="rtl" style="text-align:right;font-family:Tahoma,Arial,sans-serif;line-height:1.9">' +
+      '<p><b>رفضت Claude مفتاح نظام نبضي (الـCRM والبوابة الإدارية).</b></p>' +
+      '<p>المتوقف الآن: مراجعة المستندات والمساعد الذكي والأوامر الصوتية. أما بيانات العملاء وباقي النظام فتعمل كالمعتاد.</p>' +
+      '<p>الحل: مفتاح جديد من صفحة API keys في موقع Claude بمدة انتهاء Never، ثم يوضع مكان القديم أمام ANTHROPIC_API_KEY في إعدادات مشروع «خدمة نبضي الذكية».</p>' +
+      '<p style="color:#666">سبب الرفض كما ورد: ' + String(reason).replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p></div>' });
+  } catch (e) { P.deleteProperty('KEY_ALERT_AT'); throw e; }
+}
+/** فحص يومي بلا تكلفة، حتى يصل التنبيه ولو لم يستخدم أحد المساعد */
+function claudeKeyCheck() {
+  const key = prop('ANTHROPIC_API_KEY'); if (!key) { keyAlert_('لا يوجد مفتاح محفوظ'); return; }
+  keyWatch_(UrlFetchApp.fetch('https://api.anthropic.com/v1/models?limit=1', { muteHttpExceptions: true, headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' } }));
+}
+/** يشغّل الفحص اليومي مرة واحدة تلقائيًا (9 صباحًا بتوقيت القاهرة) */
+function keyCheckOn_() {
+  const P = PropertiesService.getScriptProperties(); if (P.getProperty('KEY_CHECK_ON')) return;
+  const lock = LockService.getScriptLock(); if (!lock.tryLock(1000)) return;
+  try {
+    if (P.getProperty('KEY_CHECK_ON')) return;
+    if (!ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'claudeKeyCheck')) ScriptApp.newTrigger('claudeKeyCheck').timeBased().everyDays(1).atHour(9).inTimezone('Africa/Cairo').create();
+    P.setProperty('KEY_CHECK_ON', '1');
+  } finally { lock.releaseLock(); }
 }
